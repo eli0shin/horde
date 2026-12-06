@@ -177,7 +177,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .or_else(|| view::copy::view(s))
         .map(|e| e.mark(over::OVER));
     let peek = view::peek::view(s, cx).map(|e| e.mark(over::OVER));
-    let toasts = toast::view(s, ios::view::toast_lift(s, cx));
+    let toasts = toast::view(s, ios::view::toast_insets(s, cx));
     let which_key = view::which_key::view(s, cx).map(|e| e.mark(over::OVER));
     let zoom = s.zoom();
     still(el().key("window").fill(s.background().alpha(0.0)))

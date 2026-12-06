@@ -101,6 +101,33 @@ fn the_prefix_shows_its_keys_in_the_top_right_at_once_and_backspace_or_esc_close
 }
 
 #[test]
+fn which_key_draws_over_the_toasts_in_the_top_right_and_leaves_them_when_it_closes() {
+    use herdr_frontend::over::split_at;
+    use model::{Level, Toast};
+    let mut rt = runtime();
+    rt.track_marks = true;
+    rt.update(|s, _| s.toast(Toast::new(Level::Success, "Copied", "hello")));
+    frames(&mut rt, 2);
+    let toasts = element(&rt, "toasts").expect("the toast").rect;
+    press(&mut rt, Key::Text("g".into()), CTRL);
+    let popup = element(&rt, "which-key").expect("shown").rect;
+    let overlap = |a: [f32; 4], b: [f32; 4]| {
+        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+    };
+    assert!(overlap(toasts, popup), "{toasts:?} under {popup:?}");
+    let all = rt.elements();
+    let at = |key: &str| all.iter().position(|e| e.key.as_deref() == Some(key));
+    assert!(at("toasts") < at("which-key"), "drawn after the toasts");
+    assert!(
+        split_at(&rt.instances, &rt.marks).is_some(),
+        "which-key goes to the layer above"
+    );
+    press(&mut rt, Key::Escape, NONE);
+    assert!(element(&rt, "which-key").is_none());
+    assert_eq!(element(&rt, "toasts").map(|e| e.rect), Some(toasts));
+}
+
+#[test]
 fn ctrl_held_alone_shows_its_keys_after_100_ms_and_letting_go_closes_it() {
     let mut rt = runtime();
     let keyboard = focused(&rt);

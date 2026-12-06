@@ -988,7 +988,7 @@ fn a_long_press_selection_leaves_the_keyboard_up() {
 }
 
 #[test]
-fn on_iphone_a_toast_stands_above_the_key_bar() {
+fn on_iphone_toasts_stand_in_the_top_right_below_the_header_and_clear_of_the_key_bar() {
     use model::{Level, Toast};
     let phone = (402.0, 874.0);
     let (mut rt, _, _) = runtime_at("toast-phone", phone);
@@ -996,17 +996,38 @@ fn on_iphone_a_toast_stands_above_the_key_bar() {
     rt.update(|s, _| s.toast(Toast::new(Level::Success, "Copied", "hello")));
     frames(&mut rt, 2);
     let toasts = rt.presented("toasts").expect("the toast").0;
-    let bar = rt.presented("keybar").unwrap().0;
+    let header = rt.presented("tabs").unwrap().0;
+    assert!(header[1] >= 62.0, "{header:?}");
     assert!(
-        toasts[1] + toasts[3] <= bar[1],
-        "the toast {toasts:?} clears the key bar {bar:?}"
+        (toasts[1] - (header[1] + header[3] + 16.0)).abs() < 0.5,
+        "the toast {toasts:?} is 16 below the header {header:?}"
     );
+    assert!(
+        (toasts[0] + toasts[2] - (phone.0 - 16.0)).abs() < 0.5,
+        "{toasts:?}"
+    );
+    let bar = rt.presented("keybar").unwrap().0;
+    assert!(toasts[1] + toasts[3] <= bar[1], "{toasts:?} over {bar:?}");
+
+    for i in 0..3 {
+        rt.update(|s, _| s.toast(Toast::new(Level::Info, format!("{i}"), "")));
+    }
     tap(&mut rt, "keybar-keyboard");
-    rt.set_keyboard_inset(336.0);
+    rt.set_keyboard_inset(500.0);
     frames(&mut rt, 2);
     let toasts = rt.presented("toasts").unwrap().0;
     let bar = rt.presented("keybar").unwrap().0;
     assert!(toasts[1] + toasts[3] <= bar[1], "{toasts:?} over {bar:?}");
+    let newest = rt.state.toasts.shown.last().unwrap().id;
+    let oldest = rt.state.toasts.shown[0].id;
+    assert!(
+        rt.presented(&format!("toast-{newest}")).is_some(),
+        "the newest shows"
+    );
+    assert!(
+        rt.presented(&format!("toast-{oldest}")).is_none(),
+        "the oldest gives way to the key bar"
+    );
 }
 
 fn strip_scrolled(rt: &Runtime<State>) -> f32 {

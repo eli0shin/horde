@@ -52,14 +52,15 @@ pub(crate) fn bar_shown(s: &State) -> bool {
     s.ios().is_some_and(|ios| !ios.hardware_keyboard) && s.keyboard_surface().is_some()
 }
 
-pub fn toast_lift(s: &State, cx: &Cx<State>) -> (f32, f32) {
+pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
     if s.ios().is_none() {
-        return (0.0, 0.0);
+        return [0.0; 3];
     }
-    let [_, right, bottom, _] = cx.safe_area();
+    let [top, right, bottom, _] = cx.safe_area();
+    let header = crate::view::shell::top_bar(s, cx).height;
     let keyboard = cx.keyboard_inset();
     let bar = if bar_shown(s) { KEYBAR } else { 0.0 };
-    (right, bottom.max(keyboard) + bar)
+    [top + header, right, bottom.max(keyboard) + bar]
 }
 
 pub fn which_key_lift(s: &State, cx: &Cx<State>) -> (f32, f32, f32) {
@@ -67,7 +68,7 @@ pub fn which_key_lift(s: &State, cx: &Cx<State>) -> (f32, f32, f32) {
         return (0.0, 0.0, 0.0);
     }
     let [top, right, _, _] = cx.safe_area();
-    let (_, bottom) = toast_lift(s, cx);
+    let [_, _, bottom] = toast_insets(s, cx);
     (top, right, bottom)
 }
 
