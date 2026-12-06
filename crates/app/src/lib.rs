@@ -168,7 +168,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         fixture_panes(s, cx)
     } else if s.ios().is_some() {
         ios::view::view(s, view::shell::view, cx)
-    } else if s.status == state::Status::Offline && s.model.shown_tab().is_none() {
+    } else if !shows_shell(s) {
         hello(s, cx)
     } else {
         view::shell::view(s, cx)
@@ -177,7 +177,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .or_else(|| view::copy::view(s))
         .map(|e| e.mark(over::OVER));
     let peek = view::peek::view(s, cx).map(|e| e.mark(over::OVER));
-    let toasts = toast::view(s, ios::view::toast_lift(s, cx));
+    let toasts = toast::view(s, ios::view::toast_insets(s, cx));
     let which_key = view::which_key::view(s, cx).map(|e| e.mark(over::OVER));
     let zoom = s.zoom();
     still(el().key("window").fill(s.background().alpha(0.0)))
@@ -199,6 +199,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(popup)
         .children(toasts)
         .children(which_key)
+}
+
+pub(crate) fn shows_shell(s: &State) -> bool {
+    s.panes.is_empty()
+        && (s.ios().is_some()
+            || s.status != state::Status::Offline
+            || s.model.shown_tab().is_some())
 }
 
 fn still(root: El) -> El {

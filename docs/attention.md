@@ -43,9 +43,11 @@ agent:
 
 ## Toasts
 
-- Cards are 340 × 72 pt at the window's bottom right, 16 pt in, with 8 pt gaps. As in Herdr app,
-  the oldest is at the bottom and newer ones stack above it. At most four show at a time; the
-  oldest goes first.
+- Cards are 340 × 72 pt at the window's top right, 16 pt below the tab bar and 16 pt in from the
+  right, with 8 pt gaps. The newest is on top and older ones stack below it. At most four show at
+  a time; the oldest goes first.
+- On iPhone and iPad they sit at the top right of the terminal area, 16 pt below the tab bar, and
+  only as many show as fit above the key bar.
 - Each card has a level dot (error is `blocked`, warning `working`, success `done`, info
   `accent`), a 13 pt semibold title and a 12 pt muted body, one line each. It uses the popover
   color, takes the hover color under the pointer, and has an 8 pt radius and a border.

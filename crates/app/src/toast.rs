@@ -118,12 +118,18 @@ fn dot(level: Level, chrome: &Chrome) -> rune::Color {
     }
 }
 
-pub fn view(s: &crate::State, (right, bottom): (f32, f32)) -> Option<El> {
+fn fit(room: f32) -> usize {
+    ((room + GAP) / (HEIGHT + GAP)).floor().max(0.0) as usize
+}
+
+pub fn view(s: &crate::State, [top, right, bottom]: [f32; 3]) -> Option<El> {
     let (toasts, chrome) = (&s.toasts, &s.chrome);
-    if toasts.shown.is_empty() {
+    let (_, vh) = s.view_size();
+    let fit = fit(vh - top - bottom - 2.0 * INSET);
+    if toasts.shown.is_empty() || fit == 0 {
         return None;
     }
-    let cards = toasts.shown.iter().rev().map(|t| {
+    let cards = toasts.shown.iter().rev().take(fit).map(|t| {
         let id = t.id;
         let body = (!t.toast.body.is_empty()).then(|| {
             text(t.toast.body.clone())
@@ -186,7 +192,7 @@ pub fn view(s: &crate::State, (right, bottom): (f32, f32)) -> Option<El> {
     Some(
         col()
             .key("toasts")
-            .pin(None, None, Some(INSET + right), Some(INSET + bottom))
+            .pin(None, Some(INSET + top), Some(INSET + right), None)
             .w(WIDTH)
             .gap(GAP)
             .children(cards),
@@ -263,6 +269,15 @@ mod tests {
         assert!(about_hidden_machine(&note("t3"), &["".to_owned()].into()));
         let plain = Toast::new(Level::Info, "Keys reset", "");
         assert!(!about_hidden_machine(&plain, &["".to_owned()].into()));
+    }
+
+    #[test]
+    fn only_the_cards_that_fit_the_room_show() {
+        assert_eq!(fit(HEIGHT - 1.0), 0);
+        assert_eq!(fit(HEIGHT), 1);
+        assert_eq!(fit(2.0 * HEIGHT + GAP - 1.0), 1);
+        assert_eq!(fit(2.0 * HEIGHT + GAP), 2);
+        assert_eq!(fit(-50.0), 0);
     }
 
     #[test]

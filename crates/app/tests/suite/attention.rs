@@ -84,8 +84,17 @@ fn an_agent_elsewhere_alerts_with_a_toast_that_goes_to_it() {
         let id = rt.state.toasts.shown[i].id;
         element(&rt, &format!("toast-{id}")).expect("a card")
     });
-    assert_eq!(old.rect[1] + old.rect[3], SIZE.1 - 16.0);
-    assert_eq!(new.rect[1] + new.rect[3], old.rect[1] - 8.0);
+    let tabs = element(&rt, "tabs").expect("the tab bar").rect;
+    assert!(tabs[3] > 0.0, "{tabs:?}");
+    assert_eq!(
+        new.rect[1],
+        tabs[1] + tabs[3] + 16.0,
+        "the newest on top, 16 below the tab bar"
+    );
+    assert_eq!(old.rect[1], new.rect[1] + new.rect[3] + 8.0);
+    for card in [&old, &new] {
+        assert_eq!(card.rect[0] + card.rect[2], SIZE.0 - 16.0, "{card:?}");
+    }
 
     let id = rt.state.toasts.shown[0].id;
     let (x, y) = rt.find(&format!("toast-{id}")).expect("on screen");
