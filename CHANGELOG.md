@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.8.1
+
+### Patch Changes
+
+- [#204](https://github.com/eli0shin/horde/pull/204) [`51d24d1`](https://github.com/eli0shin/horde/commit/51d24d1c1360f9629877d24d2af88c17e13b9c72) Thanks [@eli0shin](https://github.com/eli0shin)! - The Agents sidebar's tree lines join up. Each parent has one unbroken line from under its icon down to its last child, with ├ for a child that has siblings after it and └ for the last. A worker's terminals and sub-agents hang from a line under the worker's icon, and an agent's own sub-agents sit one step in, under their parent's icon. Every row draws each line in the same column at every scale and zoom.
+
 ## 0.8.0
 
 ### Minor Changes
