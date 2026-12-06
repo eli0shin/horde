@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.8.2
+
+### Patch Changes
+
+- [#206](https://github.com/eli0shin/horde/pull/206) [`05af0b3`](https://github.com/eli0shin/horde/commit/05af0b3b4ddabf1f2a0d269a78586f9a6651209d) Thanks [@eli0shin](https://github.com/eli0shin)! - Toasts now show in the top right of the window, just below the tab bar, newest on top, stacking downward. On iPhone and iPad they sit in the top right of the terminal area, below the tab bar, and only as many show as fit above the key bar. The which-key popup draws over them while it is open.
+
 ## 0.8.1
 
 ### Patch Changes
