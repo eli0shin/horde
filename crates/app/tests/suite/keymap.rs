@@ -229,7 +229,12 @@ fn unbuilt_actions_show_a_not_yet_toast_that_goes() {
     let card = element(&rt, &format!("toast-{}", shown.id)).expect("the toast card");
     assert_eq!(card.rect[2..], [340.0, 72.0]);
     assert_eq!(card.rect[0] + card.rect[2], SIZE.0 - 16.0);
-    assert_eq!(card.rect[1], 16.0);
+    let tabs = element(&rt, "tabs").expect("the tab bar").rect;
+    assert_eq!(
+        card.rect[1],
+        tabs[1] + tabs[3] + 16.0,
+        "16 below the tab bar"
+    );
     for _ in 0..6 {
         rt.invalidate();
         rt.frame(1.0);

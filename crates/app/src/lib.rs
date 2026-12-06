@@ -168,7 +168,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         fixture_panes(s, cx)
     } else if s.ios().is_some() {
         ios::view::view(s, view::shell::view, cx)
-    } else if s.status == state::Status::Offline && s.model.shown_tab().is_none() {
+    } else if !shows_shell(s) {
         hello(s, cx)
     } else {
         view::shell::view(s, cx)
@@ -199,6 +199,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(popup)
         .children(toasts)
         .children(which_key)
+}
+
+pub(crate) fn shows_shell(s: &State) -> bool {
+    s.panes.is_empty()
+        && (s.ios().is_some()
+            || s.status != state::Status::Offline
+            || s.model.shown_tab().is_some())
 }
 
 fn still(root: El) -> El {
