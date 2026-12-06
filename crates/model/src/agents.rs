@@ -130,7 +130,6 @@ pub struct SubRow {
     pub address: String,
     pub name: String,
     pub lines: Vec<Tree>,
-    pub lead: Option<bool>,
     pub status: Option<Displayed>,
     pub compact: bool,
     pub on: bool,
@@ -661,13 +660,13 @@ impl Tracker {
             });
             status.map(reported)
         };
-        let tree = |root: &str| -> Vec<(&Terminal, Vec<Tree>)> {
+        let tree = |root: &str, lead: &[Tree], more: bool| -> Vec<(&Terminal, Vec<Tree>)> {
             let mut out = Vec::new();
-            walk(&kids, root, &[], &mut out);
+            walk(&kids, root, lead, more, &mut out);
             out
         };
         let kids_rank = |address: &str| -> u8 {
-            tree(address)
+            tree(address, &[], false)
                 .iter()
                 .map(|(t, _)| rank(kid_status(t)))
                 .max()
@@ -871,7 +870,7 @@ impl Tracker {
             })
             .collect();
 
-        let sub_row = |t: &Terminal, lines: Vec<Tree>, lead: Option<bool>| -> Row {
+        let sub_row = |t: &Terminal, lines: Vec<Tree>| -> Row {
             let prog = program(t);
             let name = [t.name.as_deref(), t.template.as_deref()]
                 .into_iter()
@@ -884,7 +883,6 @@ impl Tracker {
                 address: t.address.clone(),
                 name,
                 lines,
-                lead,
                 status: kid_status(t),
                 compact: by_priority,
                 on: input.peeked == Some(t.address.as_str()),
@@ -948,19 +946,20 @@ impl Tracker {
                 }
             };
         let with_kids = |a: &Agent| -> Vec<Row> {
-            let subs = tree(a.address);
             let ws = workers_of(a.address);
+            let subs = tree(a.address, &[], !ws.is_empty());
             let mut out = vec![Row::Agent(Box::new(agent_row(a, &subs, ws.len(), None)))];
             if !open(a) {
                 return out;
             }
-            out.extend(subs.into_iter().map(|(t, lines)| sub_row(t, lines, None)));
+            out.extend(subs.into_iter().map(|(t, lines)| sub_row(t, lines)));
             for (i, w) in ws.iter().enumerate() {
                 let last = i + 1 == ws.len();
                 let branch = if last { Branch::Last } else { Branch::Middle };
                 out.push(Row::Agent(Box::new(agent_row(w, &[], 0, Some(branch)))));
-                for (t, lines) in tree(w.address) {
-                    out.push(sub_row(t, lines, Some(!last)));
+                let lead = if last { Tree::Blank } else { Tree::Pipe };
+                for (t, lines) in tree(w.address, &[lead], false) {
+                    out.push(sub_row(t, lines));
                 }
             }
             out
@@ -1058,6 +1057,7 @@ fn walk<'t>(
     kids: &BTreeMap<&str, Vec<&'t Terminal>>,
     address: &str,
     lead: &[Tree],
+    more: bool,
     out: &mut Vec<(&'t Terminal, Vec<Tree>)>,
 ) {
     if lead.len() >= 32 {
@@ -1067,13 +1067,13 @@ fn walk<'t>(
         return;
     };
     for (i, k) in list.iter().enumerate() {
-        let last = i + 1 == list.len();
+        let last = i + 1 == list.len() && !more;
         let mut lines = lead.to_vec();
         lines.push(if last { Tree::Last } else { Tree::Middle });
         out.push((*k, lines));
         let mut next = lead.to_vec();
         next.push(if last { Tree::Blank } else { Tree::Pipe });
-        walk(kids, &k.address, &next, out);
+        walk(kids, &k.address, &next, false, out);
     }
 }
 

@@ -23,6 +23,16 @@ const CHIP: Color = Color {
 };
 pub const SORT_MENU: (f32, f32) = (200.0, 140.0);
 const EDGE: f32 = 6.0;
+const ROW_PAD: f32 = 8.0;
+const ICON_SLOT: f32 = 16.0;
+const STEP: f32 = 21.0;
+const LINE: f32 = 1.5;
+const LINE_GAP: f32 = 4.0;
+const AGENT_PAD: f32 = 4.0;
+const LINE1: f32 = 22.0;
+const LINE2: f32 = 19.0;
+const AGENT_ARM: f32 = AGENT_PAD + LINE1 / 2.0;
+const SUB_ARM: f32 = 12.0;
 
 pub(crate) fn a(c: Color, a: u8) -> Color {
     c.alpha(f32::from(a) / 255.0)
@@ -137,10 +147,17 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
     let rows: Vec<El> = list
         .rows
         .iter()
-        .map(|r| match r {
-            Row::Header(h) => header(s, h),
-            Row::Agent(a) => agent(s, list, a, jumping, cx),
-            Row::Sub(k) => sub(s, k, cx),
+        .enumerate()
+        .map(|(i, r)| {
+            let stem = list
+                .rows
+                .get(i + 1)
+                .is_some_and(|next| depth(next) > depth(r));
+            match r {
+                Row::Header(h) => header(s, h),
+                Row::Agent(a) => agent(s, list, a, stem, jumping, cx),
+                Row::Sub(k) => sub(s, k, stem, cx),
+            }
         })
         .collect();
     let empty = list.empty.map(|why| {
@@ -241,27 +258,53 @@ pub(crate) fn program_pic(s: &State, address: &str, size: f32, cx: &Cx<State>) -
     program_icon(s, &program, size, s.chrome.foreground, cx)
 }
 
-fn tree_line(c: &Chrome, branch: Branch) -> El {
-    let elbow = el()
-        .mt(-4.0)
-        .h(14.0)
-        .w_full()
-        .border_sides([0.0, 0.0, 1.5, 1.5], c.dim)
-        .corners([0.0, 0.0, 0.0, 6.0]);
-    let on = (branch == Branch::Middle).then(|| {
-        el().w_full()
-            .grow(1.0)
-            .mb(-4.0)
-            .border_sides([0.0, 0.0, 0.0, 1.5], c.dim)
-    });
-    col()
-        .key("tree")
-        .w(9.0)
-        .ml(8.0)
-        .mr(4.0)
-        .self_stretch()
-        .child(elbow)
-        .children(on)
+fn agent_lines(r: &AgentRow) -> &'static [Tree] {
+    match r.line {
+        Some(Branch::Middle) => &[Tree::Middle],
+        Some(Branch::Last) => &[Tree::Last],
+        None => &[],
+    }
+}
+
+fn depth(r: &Row) -> usize {
+    match r {
+        Row::Header(_) => 0,
+        Row::Agent(a) => agent_lines(a).len(),
+        Row::Sub(k) => k.lines.len(),
+    }
+}
+
+fn indent(depth: usize) -> f32 {
+    ROW_PAD + STEP * depth as f32
+}
+
+fn guides(c: &Chrome, lines: &[Tree], stem: Option<f32>, arm: f32) -> Vec<El> {
+    let left = |k: usize| indent(k) + (ICON_SLOT - LINE) / 2.0;
+    let rule = |k: usize, top: f32| {
+        el().pin(Some(left(k)), Some(top), None, Some(-1.0))
+            .w(LINE)
+            .border_sides([0.0, 0.0, 0.0, LINE], c.dim)
+    };
+    let mut out = Vec::new();
+    for (k, line) in lines.iter().enumerate() {
+        if matches!(line, Tree::Pipe | Tree::Middle) {
+            out.push(rule(k, -1.0).key(format!("trunk-{k}")));
+        }
+        if matches!(line, Tree::Middle | Tree::Last) {
+            out.push(
+                el().key("elbow")
+                    .pin(Some(left(k)), Some(-1.0), None, None)
+                    .w(STEP - (ICON_SLOT - LINE) / 2.0 - LINE_GAP)
+                    .h(1.0 + arm + LINE / 2.0)
+                    .border_sides([0.0, 0.0, LINE, LINE], c.dim)
+                    .corners([0.0, 0.0, 0.0, 6.0]),
+            );
+        }
+    }
+    if let Some(top) = stem {
+        out.push(rule(lines.len(), top).key("stem"));
+    }
+    out
 }
 
 fn fold_control(s: &State, address: &str, fold: &Fold) -> El {
@@ -309,7 +352,7 @@ pub(crate) fn chip(key: &str) -> El {
         .fill(CHIP)
 }
 
-fn agent(s: &State, list: &List, r: &AgentRow, jumping: bool, cx: &Cx<State>) -> El {
+fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &Cx<State>) -> El {
     let c = &s.chrome;
     let live = r.status != Displayed::Idle;
     let own = live.then(|| tone(c, r.status));
@@ -333,7 +376,7 @@ fn agent(s: &State, list: &List, r: &AgentRow, jumping: bool, cx: &Cx<State>) ->
     let line1 = row()
         .key("line1")
         .w_full()
-        .h(22.0)
+        .h(LINE1)
         .gap(9.0)
         .items_center()
         .children(pic)
@@ -420,7 +463,7 @@ fn agent(s: &State, list: &List, r: &AgentRow, jumping: bool, cx: &Cx<State>) ->
     let line2 = row()
         .key("line2")
         .w_full()
-        .h(19.0)
+        .h(LINE2)
         .gap(6.0)
         .items_center()
         .child(
@@ -463,12 +506,18 @@ fn agent(s: &State, list: &List, r: &AgentRow, jumping: bool, cx: &Cx<State>) ->
                     .group_opacity(1.0, 0.0),
             )
     });
+    let stem_top = if r.space.is_none() && r.ticket.is_none() {
+        AGENT_ARM + ICON_SLOT / 2.0 + LINE_GAP
+    } else {
+        AGENT_PAD + LINE1 + LINE2
+    };
     let target = r.address.clone();
     row()
         .key(key("ag", &r.address))
         .w_full()
-        .px(8.0)
-        .py(4.0)
+        .pl(indent(agent_lines(r).len()))
+        .pr(ROW_PAD)
+        .py(AGENT_PAD)
         .radius(8.0)
         .border(1.0, Color::TRANSPARENT)
         .border_layout()
@@ -478,47 +527,45 @@ fn agent(s: &State, list: &List, r: &AgentRow, jumping: bool, cx: &Cx<State>) ->
         .on_press_tx(move |s: &mut State, tx| s.act(Action::FocusAgent(target.clone()), tx))
         .children(selected)
         .children(edge)
-        .children(r.line.map(|b| tree_line(c, b)))
+        .children(guides(
+            c,
+            agent_lines(r),
+            stem.then_some(stem_top),
+            AGENT_ARM,
+        ))
         .child(body)
 }
 
-fn sub(s: &State, r: &SubRow, cx: &Cx<State>) -> El {
+fn sub(s: &State, r: &SubRow, stem: bool, cx: &Cx<State>) -> El {
     let c = &s.chrome;
-    let lead = r.lead.map(|goes_on| {
-        el().key("lead")
-            .w(9.0)
-            .ml(8.0)
-            .mr(35.0)
-            .self_stretch()
-            .border_sides([0.0, 0.0, 0.0, if goes_on { 1.5 } else { 0.0 }], c.dim)
-    });
-    let lines = r.lines.iter().map(|line| {
-        let piece = el().self_start().mt(-4.0).w(9.0).h(17.0).mr(4.0);
-        match line {
-            Tree::Blank => piece,
-            Tree::Pipe => piece.border_sides([0.0, 0.0, 0.0, 1.5], c.input),
-            Tree::Middle | Tree::Last => piece
-                .border_sides([0.0, 0.0, 1.5, 1.5], c.input)
-                .corners([0.0, 0.0, 0.0, 6.0]),
-        }
-    });
-    let pic = program_pic(s, &r.address, 14.0, cx).map(|p| el().mr(8.0).child(p));
+    let pic = el()
+        .key("icon")
+        .w(ICON_SLOT)
+        .h(2.0 * SUB_ARM)
+        .mr(8.0)
+        .center()
+        .children(program_pic(s, &r.address, 14.0, cx));
     let target = r.address.clone();
     row()
         .key(key("sub", &r.address))
         .w_full()
-        .h(26.0)
-        .pl(if r.lead.is_some() { 8.0 } else { 39.0 })
-        .pr(8.0)
+        .pl(indent(r.lines.len()))
+        .pr(ROW_PAD)
+        .border(1.0, Color::TRANSPARENT)
+        .border_layout()
         .radius(8.0)
         .items_center()
         .fill(if r.on { c.raised } else { Color::TRANSPARENT })
         .hover_fill(c.hover)
         .cursor(Cursor::Pointer)
         .on_press_tx(move |s: &mut State, tx| s.act(Action::Peek(target.clone()), tx))
-        .children(lead)
-        .children(lines)
-        .children(pic)
+        .children(guides(
+            c,
+            &r.lines,
+            stem.then_some(SUB_ARM + ICON_SLOT / 2.0 + LINE_GAP),
+            SUB_ARM,
+        ))
+        .child(pic)
         .child(
             text(r.name.clone())
                 .key("name")

@@ -46,6 +46,7 @@ mod tabs;
 mod terminal_view;
 mod tool_calls;
 mod top_bar;
+mod tree_lines;
 mod two_viewers;
 mod updates;
 mod version;

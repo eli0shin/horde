@@ -423,6 +423,34 @@ pub fn agents_core() -> crate::link::Fake {
     fake
 }
 
+pub fn agents_tree_core() -> crate::link::Fake {
+    use herdr_proto::StatusState::*;
+    let fake = agents_core();
+    let shell = |address: &str, parent: &str, name: &str| herdr_proto::Terminal {
+        parent: Some(parent.into()),
+        name: Some(name.into()),
+        ..terminal(address, COLS, ROWS)
+    };
+    let sub = |address: &str, parent: &str, name: &str, state| herdr_proto::Terminal {
+        parent: Some(parent.into()),
+        name: Some(name.into()),
+        ..agent(address, "claude", state, "")
+    };
+    {
+        let mut core = fake.core();
+        for t in [
+            shell("t30", "t12", "watch-ci"),
+            shell("t31", "t13", "cadv-wait2"),
+            sub("t32", "t31", "render", Working),
+            sub("t33", "t13", "review", Idle),
+            shell("t34", "t14", "render-f05f84b"),
+        ] {
+            core.terminals.insert(t.address.clone(), t);
+        }
+    }
+    fake
+}
+
 fn pi_agent(address: &str, state: herdr_proto::StatusState) -> herdr_proto::Terminal {
     herdr_proto::Terminal {
         argv: vec!["pi".into()],

@@ -33,6 +33,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-spaces", busy),
     ("shell-agents", shell_agents),
     ("shell-agents-grouped", shell_agents_grouped),
+    ("shell-agents-tree", shell_agents_tree),
     ("shell-sort-menu", shell_sort_menu),
     ("shell-agent-jump", shell_agent_jump),
     ("shell-peek", shell_peek),
@@ -153,6 +154,13 @@ fn shell_agents(s: &mut State) {
         );
     }
     s.connect(Box::new(fixtures::agents_core()));
+    s.settle();
+    s.step(0.0, model::Action::FocusAgent("t13".into()));
+    s.settle();
+}
+
+fn shell_agents_tree(s: &mut State) {
+    s.connect(Box::new(fixtures::agents_tree_core()));
     s.settle();
     s.step(0.0, model::Action::FocusAgent("t13".into()));
     s.settle();

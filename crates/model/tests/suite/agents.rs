@@ -526,6 +526,47 @@ fn pi_workers_nest_under_their_orchestrator_while_it_or_a_worker_is_focused() {
     assert_eq!(row(&list, "t1").workers, 1);
 }
 
+#[test]
+fn an_orchestrations_terminals_carry_its_trunk_and_their_workers() {
+    let mut core = orchestration();
+    let mut m = connected(&mut core);
+    let kid = |address: &str, parent: &str, created: u64| Terminal {
+        parent: Some(parent.into()),
+        created_ms: created,
+        name: Some(format!("{address}-name")),
+        ..agent(address, Idle)
+    };
+    update(
+        &mut m,
+        &mut core,
+        vec![
+            kid("t6", "t1", 1),
+            kid("t7", "t2", 2),
+            kid("t8", "t7", 3),
+            kid("t9", "t2", 4),
+            kid("t10", "t4", 5),
+        ],
+    );
+    drive(&mut m, &mut core, Action::FocusAgent("t4".into()));
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    let guides: Vec<(&str, &[Tree])> = subs(&list)
+        .into_iter()
+        .map(|k| (k.address.as_str(), k.lines.as_slice()))
+        .collect();
+    use Tree::*;
+    assert_eq!(
+        guides,
+        [
+            ("t6", &[Middle][..]),
+            ("t7", &[Pipe, Middle][..]),
+            ("t8", &[Pipe, Pipe, Last][..]),
+            ("t9", &[Pipe, Last][..]),
+            ("t10", &[Blank, Last][..]),
+        ],
+        "the orchestrator's terminal is followed by its workers; the last worker's trunk ends"
+    );
+}
+
 fn edges(list: &List) -> Vec<String> {
     agent_rows(list)
         .iter()
