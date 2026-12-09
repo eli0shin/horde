@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.8.3
+
+### Patch Changes
+
+- [#208](https://github.com/eli0shin/horde/pull/208) [`fa24019`](https://github.com/eli0shin/horde/commit/fa24019675fca1cd9964918f5abf46eb2597a2dd) Thanks [@eli0shin](https://github.com/eli0shin)! - Closing the tab or space you're on now takes you back to where you were before, the same place `ctrl-g o` goes, instead of the tab beside it. This holds whether the tab closes with `ctrl-g q` or because its last terminal exits. Closing one pane of a split still keeps you in that tab.
+
 ## 0.8.2
 
 ### Patch Changes
