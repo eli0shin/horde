@@ -268,6 +268,120 @@ fn closing_an_agents_tab_focuses_the_next_agent_across_spaces() {
     assert_eq!(m.focused_terminal(), Some("a3"));
 }
 
+fn agent_then_terminals() -> Core {
+    Core::new(
+        doc(vec![
+            space(
+                "sp1",
+                vec![
+                    tab("tb1", vec![pane("p1", "t1")]),
+                    tab("tb2", vec![pane("p2", "a2")]),
+                    tab("tb3", vec![pane("p3", "t3")]),
+                    tab("tb4", vec![pane("p4", "t4")]),
+                ],
+            ),
+            space("sp2", vec![tab("tb5", vec![pane("p5", "t5")])]),
+            space("sp3", vec![tab("tb6", vec![pane("p6", "t6")])]),
+        ]),
+        vec![
+            shell("t1", "/"),
+            agent("a2", StatusState::Working),
+            shell("t3", "/"),
+            shell("t4", "/"),
+            shell("t5", "/"),
+            shell("t6", "/"),
+        ],
+    )
+}
+
+fn visit(m: &mut model::Model, core: &mut Core, tabs: &[&str]) {
+    for tab in tabs {
+        core.now += 2.0;
+        drive(m, core, Action::ShowTab((*tab).into()));
+    }
+}
+
+fn exit(m: &mut model::Model, core: &mut Core, address: &str) {
+    core.terminals.get_mut(address).unwrap().state = herdr_proto::TerminalState::Finished;
+    drive(
+        m,
+        core,
+        Event::StreamClosed {
+            address: address.into(),
+            reason: CloseReason {
+                reason: Some(Reason::Exited),
+                ..Default::default()
+            },
+        },
+    );
+}
+
+#[test]
+fn closing_a_tab_with_prefix_q_goes_back_in_the_jump_list() {
+    let mut core = agent_then_terminals();
+    let mut m = connected(&mut core);
+    visit(&mut m, &mut core, &["tb2", "tb4"]);
+    key(&mut m, &mut core, "ctrl-g q", true);
+    assert_eq!(core.kills(), ["t4"]);
+    assert_eq!(
+        shown(&m).as_deref(),
+        Some("tb2"),
+        "where ctrl-g o goes, not tb3 beside it"
+    );
+    assert_eq!(m.focused_terminal(), Some("a2"));
+}
+
+#[test]
+fn a_tab_whose_terminal_exits_goes_back_in_the_jump_list_across_spaces() {
+    let mut core = agent_then_terminals();
+    let mut m = connected(&mut core);
+    visit(&mut m, &mut core, &["tb5", "tb2", "tb3"]);
+    exit(&mut m, &mut core, "t3");
+    assert!(core.doc(None).tab("tb3").is_none(), "its tab goes");
+    assert_eq!(shown(&m).as_deref(), Some("tb2"));
+
+    visit(&mut m, &mut core, &["tb5", "tb4"]);
+    exit(&mut m, &mut core, "t4");
+    assert_eq!(shown_space(&m).as_deref(), Some("sp2"));
+    assert_eq!(m.focused_terminal(), Some("t5"));
+
+    core.now += 2.0;
+    key(&mut m, &mut core, "ctrl-g o", true);
+    assert_eq!(
+        shown(&m).as_deref(),
+        Some("tb2"),
+        "the jump list carries on from there"
+    );
+}
+
+#[test]
+fn closing_a_space_goes_back_in_the_jump_list() {
+    let mut core = agent_then_terminals();
+    let mut m = connected(&mut core);
+    visit(&mut m, &mut core, &["tb2", "tb5"]);
+    drive(&mut m, &mut core, Action::SpaceClose);
+    key(&mut m, &mut core, "enter", false);
+    assert!(core.doc(None).space("sp2").is_none());
+    assert_eq!(
+        shown(&m).as_deref(),
+        Some("tb2"),
+        "where ctrl-g o goes, not sp3 sliding into its place"
+    );
+}
+
+#[test]
+fn closing_a_split_pane_stays_in_its_tab() {
+    let mut core = agent_then_terminals();
+    let mut m = connected(&mut core);
+    visit(&mut m, &mut core, &["tb2", "tb4"]);
+    drive(&mut m, &mut core, Action::PaneSplit(Split::Right));
+    core.now += 2.0;
+    key(&mut m, &mut core, "ctrl-g q", true);
+    assert_eq!(core.kills().len(), 1);
+    assert_eq!(shown(&m).as_deref(), Some("tb4"));
+    assert_eq!(m.focused_pane().as_deref(), Some("p4"));
+}
+
 fn review_queue() -> Core {
     let mut queue = shell("r1", "/");
     queue.labels.insert(model::REVIEW_LABEL.into(), "1".into());
