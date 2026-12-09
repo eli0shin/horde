@@ -121,6 +121,11 @@ impl JumpList {
         self.jump(self.pos as isize - 1, -1, &live)
     }
 
+    pub fn back_from_closed(&mut self, live: impl Fn(&str) -> bool) -> Option<String> {
+        let from = self.pos.min(self.list.len()) as isize - 1;
+        self.jump(from, -1, &live)
+    }
+
     pub fn forward(&mut self, live: impl Fn(&str) -> bool) -> Option<String> {
         self.jump(self.pos as isize + 1, 1, &live)
     }
@@ -486,6 +491,27 @@ mod tests {
         j.shown(Some("x"), now);
         assert_eq!(j.entries(), ["a", "c", "b"], "b moved to the end; c stays");
         assert_eq!(j.position(), 3);
+    }
+
+    #[test]
+    fn back_from_a_closed_tab_goes_where_back_would_without_keeping_it() {
+        let mut j = JumpList::default();
+        let mut now = 0.0;
+        visit(&mut j, &["a", "b", "c"], &mut now);
+        let no_c = live(&["a", "b"]);
+        assert_eq!(j.back_from_closed(&no_c).as_deref(), Some("b"));
+        j.shown(Some("b"), now);
+        assert_eq!(j.entries(), ["a", "b"], "c isn't remembered");
+
+        let mut j = JumpList::default();
+        visit(&mut j, &["a", "b", "c", "d"], &mut now);
+        let all = live(&["a", "b", "c", "d"]);
+        assert_eq!(j.back(&all).as_deref(), Some("c"));
+        j.shown(Some("c"), now);
+        let no_c = live(&["a", "b", "d"]);
+        assert_eq!(j.back_from_closed(&no_c).as_deref(), Some("b"));
+        j.shown(Some("b"), now);
+        assert_eq!(j.back_from_closed(|_| false), None);
     }
 
     #[test]

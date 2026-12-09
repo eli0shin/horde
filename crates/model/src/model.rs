@@ -1840,12 +1840,18 @@ impl Model {
         let Some(space_id) = before.active.as_deref() else {
             return;
         };
-        if self.active_space().map(|s| s.id.as_str()) != Some(space_id) {
-            return;
-        }
         let Some(closed) = before.selected.get(space_id) else {
             return;
         };
+        if self.world.tab(closed).is_none()
+            && self.world.loaded_for(closed)
+            && self.jump_back_from_closed()
+        {
+            return;
+        }
+        if self.active_space().map(|s| s.id.as_str()) != Some(space_id) {
+            return;
+        }
         let Some(space) = self.world.space(space_id) else {
             return;
         };
@@ -1894,6 +1900,14 @@ impl Model {
         if let Some(target) = target {
             self.view.select_tab(&self.world, &target);
         }
+    }
+
+    fn jump_back_from_closed(&mut self) -> bool {
+        let world = &self.world;
+        self.view
+            .jumps
+            .back_from_closed(|t| world.tab(t).is_some())
+            .is_some_and(|tab| self.view.select_tab(world, &tab))
     }
 
     fn close_to(&mut self, before: &Before) -> bool {
