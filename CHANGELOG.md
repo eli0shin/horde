@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.8.6
+
+### Patch Changes
+
+- [#214](https://github.com/eli0shin/horde/pull/214) [`714139b`](https://github.com/eli0shin/horde/commit/714139b80bbcc9bef3bdd128ffe4eb101441b42f) Thanks [@eli0shin](https://github.com/eli0shin)! - The which-key popup opens 250 ms after a prefix or a held modifier, so a quick shortcut never flashes it, and closes 5 s after it opens if the shortcut isn't finished. The prefix still waits for its next key.
+
 ## 0.8.5
 
 ### Patch Changes
