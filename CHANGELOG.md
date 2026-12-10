@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.11.1
+
+### Patch Changes
+
+- [#227](https://github.com/eli0shin/horde/pull/227) [`c78e2b3`](https://github.com/eli0shin/horde/commit/c78e2b3be875a97d4794c10664740a6922401e61) Thanks [@eli0shin](https://github.com/eli0shin)! - An orchestrator with no workers running shows an "orchestrator" chip in the sidebar where its worker count goes, so it stands apart from a plain session at a glance.
+
 ## 0.11.0
 
 ### Minor Changes
