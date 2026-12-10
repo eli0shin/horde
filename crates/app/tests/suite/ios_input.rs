@@ -285,6 +285,45 @@ fn a_key_typed_after_the_key_bar_s_prefix_keeps_its_popup_open() {
 }
 
 #[test]
+fn text_typed_after_an_armed_modifier_spends_its_popup_timing() {
+    let (mut rt, _) = runtime("keybar-which-key-text");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    tap(&mut rt, "keybar-ctrl");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
+    for press in rt.state.ios_typed(KeyEvent {
+        key: Key::Text("hello".into()),
+        mods: Mods::default(),
+    }) {
+        rt.key(press.event);
+    }
+    frames(&mut rt, 1);
+    assert_eq!(
+        rt.state.model.key_bar(),
+        (model::Mods::NONE, false),
+        "spent"
+    );
+    assert_eq!(title(&rt), None);
+    tap(&mut rt, "keybar-ctrl");
+    assert_eq!(title(&rt), None, "a new chord: not at once");
+    frames(&mut rt, 16);
+    assert_eq!(
+        title(&rt).as_deref(),
+        Some("ctrl"),
+        "250 ms after the new tap"
+    );
+}
+
+#[test]
 fn a_latched_ctrl_s_popup_stays_open_into_the_prefix_its_key_starts() {
     let (mut rt, _) = runtime("keybar-which-key-latched");
     let key = focused_pane_key(&rt);

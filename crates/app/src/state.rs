@@ -3045,6 +3045,7 @@ impl State {
 
     pub fn keymap_key(&mut self, ev: &KeyEvent, terminal: bool, tx: &mut Tx) -> bool {
         let Some(press) = chord::press(ev, tx.key_base()) else {
+            self.arm_which_key();
             return false;
         };
         let before = (
