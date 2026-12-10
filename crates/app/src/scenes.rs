@@ -216,6 +216,11 @@ What I verified:
 - CI on #21 passed on macOS and Linux (run 8812).
 - A rebase onto `main` conflicts in `view/sidebar.rs` only; I read both sides and the fix is mechanical.
 
+| Job | Runs | Failed |
+| --- | ---: | ---: |
+| macOS | 12 | 0 |
+| Linux | 12 | 0 |
+
 What I haven't verified: whether the e2e scenarios still pass after the rebase.
 
 It needs you because merging before the cut changes what ships tomorrow.

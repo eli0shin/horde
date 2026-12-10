@@ -966,7 +966,13 @@ impl Model {
         fx: &mut Effects,
     ) {
         match lookup {
-            questions::Lookup::List(machine) => self.questions.listed_on(&machine, result),
+            questions::Lookup::List(machine) => {
+                self.questions.listed_on(&machine, result);
+                if self.questions_showing() {
+                    let lookups = self.questions.lookups();
+                    self.look_up_questions(lookups, fx);
+                }
+            }
             questions::Lookup::Get(key) => {
                 self.questions.got(&key, result);
                 self.close_answered_questions();

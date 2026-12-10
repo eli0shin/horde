@@ -2,9 +2,9 @@ use model::agents::duration;
 use model::questions::{Asking, Context, Key, Leaving};
 use model::{Action, PopupAction};
 use rune::{Color, Cx, El, ScrollSpec, auto_grow, col, el, hairline, row, text, text_input};
+use rune_kit::markdown::{Markdown, MarkdownStyle};
 
 use crate::State;
-use crate::view::markdown;
 use crate::view::overlay::{self, Place};
 use crate::view::sidebar::{a, hex, program_pic};
 use crate::view::wheel::{self, Axis};
@@ -131,6 +131,21 @@ fn list(s: &State, listed: &[&Asking], cx: &Cx<State>) -> El {
     wheel::notches_at_once(rows, ROWS, Axis::Y, s)
 }
 
+fn markdown_style(s: &State) -> MarkdownStyle {
+    let c = &s.chrome;
+    let body = s.ui_font(13.5, 400.0).lh(13.5 * 1.55);
+    MarkdownStyle::neutral(true)
+        .text(c.foreground)
+        .muted(c.dim)
+        .link(c.accent)
+        .body_font(body)
+        .strong_color(hex(crate::view::sidebar::LIVE_TITLE))
+        .inline_code_text(c.accent)
+        .code_block(c.raised, c.border)
+        .rule(c.border)
+        .quote_rule(c.border)
+}
+
 fn reader(s: &State) -> El {
     let c = &s.chrome;
     let questions = s.model.questions();
@@ -149,15 +164,10 @@ fn reader(s: &State) -> El {
     } else {
         format!("{} · {}", asking.name, age(asking.asked_ms))
     };
-    let look = markdown::Look {
-        font: s.ui_font(13.5, 400.0).lh(13.5 * 1.55),
-        color: c.foreground,
-        bright: hex(crate::view::sidebar::LIVE_TITLE),
-        code: c.accent,
-        code_fill: c.raised,
-    };
     let body = match questions.context(&asking.key) {
-        Context::Text(context) => markdown::view(&context, &look),
+        Context::Text(context) => Markdown::new(context)
+            .render(&markdown_style(s))
+            .key("context"),
         Context::Loading => overlay::note(s, "Loading the context…").key("context-loading"),
         Context::Missing(why) => {
             overlay::note(s, format!("No context: {why}")).key("context-missing")

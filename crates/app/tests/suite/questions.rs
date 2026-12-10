@@ -63,6 +63,15 @@ fn text_at(rt: &Runtime<State>, path_end: &str) -> Option<String> {
         .and_then(|e| e.text)
 }
 
+fn texts_under(rt: &Runtime<State>, part: &str) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| e.path.contains(part) && !e.exiting)
+        .filter_map(|e| e.text)
+        .map(|t| t.replace(['\u{2066}', '\u{2069}'], ""))
+        .collect()
+}
+
 fn focused(rt: &Runtime<State>) -> Option<String> {
     rt.elements()
         .into_iter()
@@ -183,10 +192,14 @@ fn ctrl_g_a_opens_the_oldest_question_with_its_context_and_enter_sends_the_answe
         [(vec!["pi-questions".into(), "list".into()], None, None)],
         "the context comes from this machine's pi-questions"
     );
-    assert_eq!(
-        text_of(&rt, "md-0"),
-        "Worker 047 found that #21 needs a rebase."
+    let context = texts_under(&rt, "/context/");
+    assert!(
+        context
+            .iter()
+            .any(|t| t == "Worker 047 found that #21 needs a rebase."),
+        "{context:?}"
     );
+    assert!(context.iter().any(|t| t == "CI is green"), "{context:?}");
     assert_eq!(
         text_of(&rt, "question"),
         "Merge #21 before the release cut?"
@@ -405,7 +418,7 @@ fn ctrl_d_and_ctrl_u_scroll_the_context_half_a_page() {
     ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
     open(&mut rt);
     frames(&mut rt, 10);
-    let top = |rt: &Runtime<State>| element(rt, "md-0").unwrap().rect[1];
+    let top = |rt: &Runtime<State>| element(rt, "context").unwrap().rect[1];
     let start = top(&rt);
     let viewport = element(&rt, "question-context").unwrap().rect[3];
     assert!(viewport > 100.0, "{viewport}");

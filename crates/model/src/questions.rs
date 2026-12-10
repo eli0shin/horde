@@ -107,7 +107,7 @@ pub fn asking(list: &crate::agents::List) -> Vec<Asking> {
 pub struct Questions {
     open: Vec<Asking>,
     contexts: BTreeMap<Key, Context>,
-    listing: BTreeSet<Option<String>>,
+    listing: BTreeMap<Option<String>, BTreeSet<Key>>,
     drafts: BTreeMap<Key, String>,
     sending: BTreeSet<Key>,
     selected: Option<Key>,
@@ -326,7 +326,7 @@ impl Questions {
         machine: &Option<String>,
         result: &Result<ExecResult, RpcError>,
     ) {
-        self.listing.remove(machine);
+        let asked = self.listing.remove(machine).unwrap_or_default();
         let list = match result {
             Ok(r) if r.succeeded() => serde_json::from_str::<Value>(&r.stdout_text())
                 .map_err(|_| format!("{COMMAND} list didn't answer JSON")),
@@ -357,6 +357,7 @@ impl Questions {
         for key in wanted {
             let context = match (found.remove(&key), &list) {
                 (Some(text), _) => Context::Text(text),
+                _ if !asked.contains(&key) => continue,
                 (None, Ok(_)) => Context::Missing(format!("{COMMAND} list has no {}", key.id)),
                 (None, Err(why)) => Context::Missing(why.clone()),
             };
@@ -364,16 +365,18 @@ impl Questions {
         }
     }
 
-    fn lookups(&mut self) -> Vec<Lookup> {
-        let machines: BTreeSet<Option<String>> = self
-            .open
-            .iter()
-            .map(|a| &a.key)
-            .filter(|k| !self.contexts.contains_key(k))
-            .map(|k| k.machine.clone())
-            .filter(|m| !self.listing.contains(m))
-            .collect();
-        self.listing.extend(machines.iter().cloned());
+    pub(crate) fn lookups(&mut self) -> Vec<Lookup> {
+        let mut wanted: BTreeMap<Option<String>, BTreeSet<Key>> = BTreeMap::new();
+        for key in self.open.iter().map(|a| &a.key) {
+            if !self.contexts.contains_key(key) && !self.listing.contains_key(&key.machine) {
+                wanted
+                    .entry(key.machine.clone())
+                    .or_default()
+                    .insert(key.clone());
+            }
+        }
+        let machines: Vec<Option<String>> = wanted.keys().cloned().collect();
+        self.listing.extend(wanted);
         machines.into_iter().map(Lookup::List).collect()
     }
 
@@ -598,6 +601,37 @@ mod tests {
             [Lookup::List(None), Lookup::List(Some("box".into()))],
             "opening again tries what failed"
         );
+    }
+
+    #[test]
+    fn a_question_asked_while_its_machine_is_being_listed_waits_for_the_next_list() {
+        let mut q = Questions::default();
+        let first = Asking {
+            key: key("q1"),
+            ..ask("t1", "q1", 1)
+        };
+        let later = Asking {
+            key: key("q2"),
+            ..ask("t1", "q2", 2)
+        };
+        q.update(vec![first.clone()], false);
+        assert_eq!(q.open_on(&Target::Oldest), [Lookup::List(None)]);
+        assert_eq!(q.update(vec![first.clone(), later.clone()], true), []);
+        q.listed_on(
+            &None,
+            &exec(0, r#"[{"orchestration":"o1","id":"q1","context":"Why."}]"#),
+        );
+        assert_eq!(q.context(&later.key), Context::Loading, "not asked for yet");
+        assert_eq!(q.lookups(), [Lookup::List(None)]);
+        q.listed_on(
+            &None,
+            &exec(
+                0,
+                r#"[{"orchestration":"o1","id":"q2","context":"Later."}]"#,
+            ),
+        );
+        assert_eq!(q.context(&later.key), Context::Text("Later.".into()));
+        assert_eq!(q.lookups(), []);
     }
 
     #[test]

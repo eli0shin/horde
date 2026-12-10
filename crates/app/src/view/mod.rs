@@ -6,7 +6,6 @@ pub mod icons;
 pub mod jump;
 pub mod list;
 pub mod machines;
-pub mod markdown;
 pub mod menu;
 pub mod new_space;
 pub mod overlay;
