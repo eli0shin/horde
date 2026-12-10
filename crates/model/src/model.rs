@@ -11,7 +11,7 @@ use herdr_shared::attention::Seen;
 use herdr_shared::{Alert, Raise};
 use herdr_shared::{
     Attention, Axis, Content, DOCUMENT, EditError, Intent, Layout, Orphan, SeenTracker, SeenWrite,
-    Space, Tab, adoption, closed, labels, local, machine_of, qualify,
+    SinceTracker, SinceWrite, Space, Tab, adoption, closed, labels, local, machine_of, qualify,
 };
 
 use crate::action::{Action, AppCommand, Direction};
@@ -211,6 +211,7 @@ pub(crate) enum Pending {
         labelled: bool,
     },
     Seen(SeenWrite),
+    Since(SinceWrite),
     Owner(String),
     Link {
         pane: String,
@@ -240,6 +241,7 @@ pub struct Model {
     pub(crate) seen: SeenTracker,
     pub(crate) seen_failed: BTreeSet<String>,
     pub(crate) seen_restore: BTreeMap<String, SeenRecord>,
+    pub(crate) since: SinceTracker,
     pub(crate) home: String,
     pub(crate) now: f64,
     pub(crate) connected: bool,
@@ -307,6 +309,7 @@ impl Model {
             seen: SeenTracker::default(),
             seen_failed: BTreeSet::new(),
             seen_restore,
+            since: SinceTracker::default(),
             home: home.into(),
             now: 0.0,
             connected: false,
@@ -852,6 +855,7 @@ impl Model {
                 self.closing.clear();
                 self.seen = SeenTracker::default();
                 self.seen_failed.clear();
+                self.since = SinceTracker::default();
                 self.checks.clear();
                 self.checks_due = None;
                 for (_, m) in self.world.machines_mut() {
@@ -870,6 +874,9 @@ impl Model {
                 self.machines_listed = true;
                 self.world.set_machines(&list);
                 self.scan = true;
+                if self.listed {
+                    self.share_since(fx);
+                }
             }
             Event::Core(core) => self.world.set_core(core),
             Event::DocRead { machine, result } => {
@@ -988,6 +995,9 @@ impl Model {
         self.seen.echoed(&update.seen, update.resynced);
         self.seen.retain(|a| live.contains(a));
         self.seen_failed.clear();
+        if self.listed {
+            self.share_since(fx);
+        }
         self.scan = true;
         self.navigator_requests(update.resynced);
         self.open_requests(update.resynced, fx);
@@ -1200,6 +1210,11 @@ impl Model {
                     }
                 }
             }
+            Pending::Since(write) => {
+                if result.is_err() {
+                    self.since.failed(&write);
+                }
+            }
             Pending::Keep(keep) => self.kept(keep, result, fx),
             Pending::Owner(address) => self.claimed(token, &address, result.is_ok()),
             Pending::Navigate { .. }
@@ -1247,6 +1262,7 @@ impl Model {
             | Pending::CheckClosed { .. }
             | Pending::Park { .. }
             | Pending::Seen(_)
+            | Pending::Since(_)
             | Pending::Keep(_)
             | Pending::Owner(_)
             | Pending::LaunchFailed { .. } => {}
@@ -1365,6 +1381,26 @@ impl Model {
                     ..Default::default()
                 }),
                 Some(Pending::Seen(write)),
+            );
+        }
+    }
+
+    fn share_since(&mut self, fx: &mut Effects) {
+        let world = &self.world;
+        let writes = self.since.writes(world.live().filter(|t| {
+            world
+                .machine(machine_of(&t.address))
+                .is_some_and(|m| m.reachable())
+        }));
+        for write in writes {
+            self.call(
+                fx,
+                Request::Label(TerminalLabel {
+                    terminal: write.terminal.clone(),
+                    labels: labels::for_since(&write.value),
+                    ..Default::default()
+                }),
+                Some(Pending::Since(write)),
             );
         }
     }

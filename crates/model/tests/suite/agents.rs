@@ -2,13 +2,15 @@ use crate::support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use herdr_proto::methods::TerminalLabel;
 use herdr_proto::types::{MachineState, MachineView};
 use herdr_proto::{StatusState, Terminal, TerminalState};
 use herdr_shared::Displayed;
+use herdr_shared::labels::SINCE;
 use model::agents::{
     self, AgentRow, Branch, Empty, Input, List, Program, Row, Sort, SubRow, Tracker, Tree,
 };
-use model::{Action, Event, Model, TerminalUpdate};
+use model::{Action, Event, Model, Request, TerminalUpdate};
 use serde_json::{Value, json};
 use support::*;
 
@@ -704,72 +706,164 @@ fn doc_one() -> Value {
     )])
 }
 
-#[test]
-fn times_are_stamped_when_the_state_changes_and_survive_in_the_tracker() {
-    let mut core = two_spaces();
-    let mut m = connected(&mut core);
-    let mut saved = BTreeMap::new();
-    saved.insert(
-        "t4".to_owned(),
-        agents::Changed {
-            s: "idle".into(),
-            at: NOW - 3 * 3_600_000,
-        },
-    );
-    saved.insert(
-        "gone-old".to_owned(),
-        agents::Changed {
-            s: "idle".into(),
-            at: NOW - 31 * 86_400_000,
-        },
-    );
-    saved.insert(
-        "gone-new".to_owned(),
-        agents::Changed {
-            s: "idle".into(),
-            at: NOW - 86_400_000,
-        },
-    );
-    let mut tracker = Tracker::with_times(saved);
-    let list = build(&mut tracker, &m, &Opts::default());
-    assert_eq!(
-        row(&list, "t4").ago.as_deref(),
-        Some("3h"),
-        "kept from before"
-    );
-    assert_eq!(
-        row(&list, "t1").ago.as_deref(),
-        Some("<1m"),
-        "first seen now"
-    );
-    assert!(tracker.dirty);
-    assert!(!tracker.changed.contains_key("gone-old"));
-    assert!(tracker.changed.contains_key("gone-new"));
+fn since_label(core: &Core, address: &str) -> Option<String> {
+    core.terminals[address].labels.get(SINCE).cloned()
+}
 
-    tracker.dirty = false;
-    update(&mut m, &mut core, vec![agent_of("claude", "t4", Working)]);
-    let list = build(&mut tracker, &m, &Opts::default());
-    assert_eq!(row(&list, "t4").ago.as_deref(), Some("<1m"));
-    assert!(tracker.dirty);
-    update(&mut m, &mut core, vec![agent_of("claude", "t4", Idle)]);
+fn since_writes(core: &Core) -> Vec<(String, String)> {
+    core.calls
+        .iter()
+        .filter_map(|c| match c {
+            Request::Label(TerminalLabel {
+                terminal, labels, ..
+            }) => Some((terminal.clone(), labels.get(SINCE)?.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn report_at(m: &mut Model, core: &mut Core, address: &str, state: StatusState, ms: u64) {
+    let t = core.terminals.get_mut(address).expect("a terminal");
+    t.status.as_mut().expect("an agent").state = state;
+    t.status_ms = Some(ms);
+    let t = t.clone();
+    drive(
+        m,
+        core,
+        Event::Terminals(TerminalUpdate {
+            terminals: vec![t],
+            ..Default::default()
+        }),
+    );
+}
+
+fn changed_at(core: &mut Core, address: &str, ms: u64) {
+    core.terminals
+        .get_mut(address)
+        .expect("a terminal")
+        .status_ms = Some(ms);
+}
+
+#[test]
+fn an_agents_time_is_when_the_core_saw_it_change_not_when_this_client_first_did() {
+    let mut core = two_spaces();
+    changed_at(&mut core, "t1", NOW - 25 * 60_000);
+    changed_at(&mut core, "t4", NOW - 3 * 3_600_000);
+    let mut m = connected(&mut core);
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(row(&list, "t4").ago.as_deref(), Some("3h"));
+    assert_eq!(row(&list, "t1").ago.as_deref(), Some("25m"));
+    assert_eq!(row(&list, "t2").ago, None, "the core gave no time");
+    assert_eq!(
+        since_label(&core, "t4"),
+        Some(format!("idle {}", NOW - 3 * 3_600_000))
+    );
+    assert_eq!(
+        since_label(&core, "t1"),
+        Some(format!("working {}", NOW - 25 * 60_000))
+    );
+    assert_eq!(since_label(&core, "t2"), None);
+
+    report_at(&mut m, &mut core, "t4", Working, NOW - 10 * 60_000);
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(row(&list, "t4").ago.as_deref(), Some("10m"));
+    assert_eq!(
+        since_label(&core, "t4"),
+        Some(format!("working {}", NOW - 10 * 60_000))
+    );
+}
+
+#[test]
+fn the_label_is_written_once_per_change_and_another_client_reads_it() {
+    let mut core = two_spaces();
+    changed_at(&mut core, "t1", NOW - 60 * 60_000);
+    let mut m = connected(&mut core);
+    let t1 = |core: &Core| {
+        since_writes(core)
+            .into_iter()
+            .filter(|(t, _)| t == "t1")
+            .map(|(_, v)| v)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(t1(&core), [format!("working {}", NOW - 60 * 60_000)]);
+    drive(&mut m, &mut core, Event::Tick);
+    assert_eq!(t1(&core).len(), 1, "once per change");
+
+    report_at(&mut m, &mut core, "t1", Idle, NOW - 30 * 60_000);
+    report_at(&mut m, &mut core, "t1", Done, NOW - 20 * 60_000);
+    assert_eq!(
+        t1(&core),
+        [
+            format!("working {}", NOW - 60 * 60_000),
+            format!("idle {}", NOW - 30 * 60_000)
+        ],
+        "done is still done-or-idle"
+    );
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(row(&list, "t1").status, Displayed::Done);
+    assert_eq!(row(&list, "t1").ago.as_deref(), Some("30m"));
+    drive(&mut m, &mut core, Action::FocusAgent("t1".into()));
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(row(&list, "t1").status, Displayed::Idle);
+    assert_eq!(row(&list, "t1").ago.as_deref(), Some("30m"), "looked at");
+
+    let writes = since_writes(&core).len();
+    let other = connected(&mut core);
     let later = Opts {
-        now: NOW + 10 * 60_000,
+        now: NOW + 60 * 60_000,
         ..Opts::default()
     };
-    let list = build(&mut tracker, &m, &later);
-    assert_eq!(row(&list, "t4").status, Displayed::Done);
-    assert_eq!(row(&list, "t4").ago.as_deref(), Some("<1m"));
-    assert_eq!(tracker.changed["t4"].s, "idle");
-    assert_eq!(tracker.changed["t4"].at, NOW + 10 * 60_000);
-    let list = build(
-        &mut tracker,
-        &m,
-        &Opts {
-            now: NOW + 70 * 60_000,
-            ..Opts::default()
-        },
+    let list = build(&mut Tracker::default(), &other, &later);
+    assert_eq!(row(&list, "t1").ago.as_deref(), Some("1h"));
+    assert_eq!(
+        since_writes(&core).len(),
+        writes,
+        "nothing new for the other client to write"
     );
-    assert_eq!(row(&list, "t4").ago.as_deref(), Some("1h"));
+}
+
+#[test]
+fn a_core_restart_that_reports_idle_again_keeps_the_earlier_time() {
+    let mut core = two_spaces();
+    changed_at(&mut core, "t1", NOW - 5 * 3_600_000);
+    changed_at(&mut core, "t4", NOW - 2 * 3_600_000);
+    connected(&mut core);
+    let labelled = since_writes(&core).len();
+    for t in ["t1", "t4"] {
+        let t = core.terminals.get_mut(t).unwrap();
+        t.status.as_mut().unwrap().state = Idle;
+        t.status_ms = Some(NOW - 60_000);
+    }
+    let m = connected(&mut core);
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(row(&list, "t4").ago.as_deref(), Some("2h"), "kept");
+    assert_eq!(row(&list, "t1").ago.as_deref(), Some("1m"), "working then");
+    assert_eq!(
+        since_writes(&core)[labelled..],
+        [("t1".to_owned(), format!("idle {}", NOW - 60_000))]
+    );
+}
+
+#[test]
+fn agents_sort_within_a_section_by_their_labelled_time() {
+    let mut core = two_spaces();
+    for (address, state, ms) in [
+        ("t1", Working, NOW - 2 * 3_600_000),
+        ("t2", Working, NOW - 3_600_000),
+    ] {
+        let t = core.terminals.get_mut(address).unwrap();
+        t.status.as_mut().unwrap().state = state;
+        t.status_ms = Some(NOW - 60_000);
+        t.labels.insert(SINCE.into(), format!("working {ms}"));
+    }
+    let mut m = connected(&mut core);
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(list.rows_order, ["t2", "t1", "t4"]);
+    assert_eq!(row(&list, "t1").ago.as_deref(), Some("2h"));
+    let relabel = core.label_elsewhere("t1", SINCE, &format!("working {}", NOW - 60_000));
+    drive(&mut m, &mut core, relabel);
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(list.rows_order, ["t1", "t2", "t4"]);
 }
 
 #[test]
@@ -822,8 +916,9 @@ fn rows_past_thirty_six_get_two_letter_labels() {
 #[test]
 fn remote_agents_name_their_machine_and_hide_with_it() {
     let mut core = two_spaces();
-    core.terminals
-        .insert("devbox/t9".into(), agent_of("claude", "devbox/t9", Working));
+    let mut far = agent_of("claude", "devbox/t9", Working);
+    far.status_ms = Some(NOW - 60_000);
+    core.terminals.insert("devbox/t9".into(), far);
     core.docs.insert(
         Some("devbox".into()),
         (
@@ -841,10 +936,16 @@ fn remote_agents_name_their_machine_and_hide_with_it() {
         ..Default::default()
     };
     view.machine.name = "devbox".into();
+    assert_eq!(since_label(&core, "devbox/t9"), None, "not reachable yet");
     drive(&mut m, &mut core, Event::Machines(vec![view]));
+    assert_eq!(
+        since_label(&core, "devbox/t9"),
+        Some(format!("working {}", NOW - 60_000))
+    );
     let mut tracker = Tracker::default();
     let list = build(&mut tracker, &m, &Opts::default());
     let far = row(&list, "devbox/t9");
+    assert_eq!(far.ago.as_deref(), Some("1m"));
     assert_eq!(far.machine.as_deref(), Some("devbox"));
     assert_eq!(far.space.as_deref(), Some("far"));
     assert_eq!(list.rows_order, ["t2", "devbox/t9", "t1", "t4"]);
@@ -858,7 +959,6 @@ fn remote_agents_name_their_machine_and_hide_with_it() {
         },
     );
     assert_eq!(list.rows_order, ["t2", "t1", "t4"]);
-    assert!(tracker.changed.contains_key("devbox/t9"), "still tracked");
     assert_eq!(Sort::parse(Some("grouped")), Sort::Grouped);
     assert_eq!(Sort::parse(Some("other")), Sort::Priority);
     assert_eq!(Sort::parse(None), Sort::Priority);

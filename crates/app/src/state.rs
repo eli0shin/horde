@@ -477,7 +477,6 @@ impl State {
             None => Config::default(),
         };
         let shared = Shared::load(home.as_ref().map(|h| h.state()));
-        let times = shared::load_times(home.as_ref().map(|h| h.state()));
         let saved_zoom = home
             .as_ref()
             .and_then(|h| h.read(ZOOM))
@@ -515,7 +514,7 @@ impl State {
             icons: RefCell::new(BTreeMap::new()),
             sidebar,
             shared,
-            agents: Tracker::with_times(times),
+            agents: Tracker::default(),
             list: agents::List::default(),
             agents_stale: true,
             agents_refresh_at: 0.0,
@@ -1771,11 +1770,6 @@ impl State {
         }
         if self.model.listed() && self.shared.get(agents::ORDER_KEY) != Some(&list.published) {
             self.share(agents::ORDER_KEY, list.published.clone());
-        }
-        if std::mem::take(&mut self.agents.dirty)
-            && let Some(home) = &self.home
-        {
-            home.save(shared::TIMES, shared::times_json(&self.agents.changed));
         }
         let publish = list.rows_order != self.list.rows_order || list.nav != self.list.nav;
         let changed = list != self.list;

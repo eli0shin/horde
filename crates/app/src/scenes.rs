@@ -137,23 +137,20 @@ fn shell_many_tabs(s: &mut State) {
 fn shell_agents(s: &mut State) {
     let now = crate::state::wall_ms();
     let minutes = |m: u64| now - m * 60_000;
-    for (address, state, at) in [
-        ("t10", "working", minutes(12)),
-        ("t11", "blocked", minutes(3)),
-        ("t12", "idle", minutes(120)),
-        ("t13", "working", minutes(25)),
-        ("t14", "idle", minutes(40)),
-        ("t15", "idle", minutes(3 * 24 * 60)),
+    let fake = fixtures::agents_core();
+    for (address, at) in [
+        ("t10", minutes(12)),
+        ("t11", minutes(3)),
+        ("t12", minutes(120)),
+        ("t13", minutes(25)),
+        ("t14", minutes(40)),
+        ("t15", minutes(3 * 24 * 60)),
     ] {
-        s.agents.changed.insert(
-            address.into(),
-            model::agents::Changed {
-                s: state.into(),
-                at,
-            },
-        );
+        if let Some(t) = fake.core().terminals.get_mut(address) {
+            t.status_ms = Some(at);
+        }
     }
-    s.connect(Box::new(fixtures::agents_core()));
+    s.connect(Box::new(fake));
     s.settle();
     s.step(0.0, model::Action::FocusAgent("t13".into()));
     s.settle();

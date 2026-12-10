@@ -12,13 +12,14 @@ pub const VIEW: &str = "view.json";
 pub const WINDOW: &str = "window.json";
 pub const ZOOM: &str = "zoom.json";
 
-pub const MOVED: [&str; 5] = [
+pub const MOVED: [&str; 4] = [
     VIEW,
     WINDOW,
     crate::shared::SHARED,
-    crate::shared::TIMES,
     crate::keyfile::KEY_ERRORS,
 ];
+
+pub const RETIRED: [&str; 1] = ["agents.json"];
 
 #[derive(Clone)]
 pub struct Home {
@@ -31,6 +32,10 @@ impl Home {
     pub fn from_env() -> Home {
         let home = Home::split(crate::control::config_home(), crate::control::state_home());
         migrate(&home.config, &home.state);
+        for name in RETIRED {
+            let _ = std::fs::remove_file(home.config.join(name));
+            let _ = std::fs::remove_file(home.state.join(name));
+        }
         home
     }
 

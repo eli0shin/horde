@@ -28,6 +28,13 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
   it has none, though it keeps its status mark. Its title and time keep its own status. The
   focused row gets a faint working-blue wash and outline, and an idle agent's title brightens
   while it's focused; both move to another row at once when the focus does.
+- **Times.** An agent's time, and its order within a priority section (latest change first), is
+  when herdr-core saw it move between working, needs you (blocked or error) and done-or-idle, so
+  every client shows the same time however late it connected. The first Horde to see a change
+  labels the terminal `herdr.since=<working|blocked|idle> <status_ms>`, the core's time for it;
+  a remote terminal is labelled through its `machine/tN` address. The label outlives core
+  restarts, so an agent that comes back idle keeps the time it went idle, and looking at a done
+  agent doesn't change it.
 - **Status marks.** Working is a spinner that turns every 900 ms in 12 steps, at the same angle
   as every other spinner on screen (see [Spinners](#spinners)). Blocked is
   "Needs you", or a compact "!" under a priority header. Done is a dot, idle a ring.
@@ -136,19 +143,18 @@ Where it differs from Herdr app and the mods:
 
 ## Files in the state folder
 
-Both are state the app writes, in `~/.local/state/horde` (`docs/settings.md` "Config
+It is state the app writes, in `~/.local/state/horde` (`docs/settings.md` "Config
 and state"), never in the config folder.
 
 | File | What it is |
 | --- | --- |
 | `shared.json` | The app-local shared state (§0): `space.colors`, `agents.sort`, `dotfiles.agents.order` and `dotfiles.agents.hidden-machines` (the names Eli's mods gave them), plus `sidebar.px` and `sidebar.hidden` |
-| `agents.json` | Each agent's last state change, `{"changed": {address: {s, at}}}` as `eli-agents` stores it. Gone agents are forgotten after 30 days |
 
-**Defaults.** A state folder without these files starts from the defaults: the priority sort, no hidden
-machines, colors assigned as spaces appear, a 366 pt sidebar that shows, and no times. Everything
+**Defaults.** A state folder without this file starts from the defaults: the priority sort, no hidden
+machines, colors assigned as spaces appear, and a 366 pt sidebar that shows. Everything
 lives only in Horde's state folder. Horde is a client of herdr-core, so it never reads,
 imports from or syncs with Herdr app's files (`AGENTS.md`); what the two share is what herdr-core
-holds (terminals, labels such as `herdr.pinned`, and the layout documents).
+holds (terminals, labels such as `herdr.pinned` and `herdr.since`, and the layout documents).
 
 **Space colors** are assigned as the shipped picker does: a space without a color gets the one the
 fewest spaces use, from `ansi6, ansi3, ansi4, ansi5, ansi2, ansi1`; home (`~`) gets none. The list

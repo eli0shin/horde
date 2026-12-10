@@ -34,7 +34,7 @@ hand (`docs/cli.md` "migrate"):
 | `zoom.json` | The zoom the zoom keys set ([Zoom keys](#zoom-keys)) |
 | `window.json` | The window's position and size, saved when it closes (macOS; on Linux the compositor places the window) |
 | `view.json` | This screen's view: the space shown, each space's tab and pane, recents, seen attention |
-| `shared.json`, `agents.json` | The sidebar's shared state and the Agents list's times (`docs/sidebar.md`) |
+| `shared.json` | The sidebar's shared state (`docs/sidebar.md`) |
 | `keys.error` | Why `keys.json` can't be used, while it can't (`docs/keys.md`) |
 | `horde.sock` | The control socket (`docs/cli.md`) |
 | `fonts/centered/` | The installed terminal font's faces centered in their cells, one file per face and shift, made the first time a size is drawn (`docs/research/native-panes.md` "Cheaper routes"). Safe to delete: they're made again |

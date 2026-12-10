@@ -14,6 +14,6 @@ pub use document::{
     fresh_id, fresh_id_on, local, machine_of, qualify,
 };
 pub use intent::{Adopt, Intent, Placement};
-pub use labels::{SeenTracker, SeenWrite};
+pub use labels::{SeenTracker, SeenWrite, SinceTracker, SinceWrite};
 pub use mirror::{EditError, Layout, Mirror, Report, Round};
 pub use tree::{Closed, Side, Slot};
