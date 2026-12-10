@@ -197,12 +197,32 @@ impl State {
         self.arm_which_key();
     }
 
+    pub(crate) fn rearm_which_key(&mut self) {
+        let spent = self
+            .ios
+            .as_ref()
+            .is_some_and(|ios| ios.keybar.armed() == (model::Mods::NONE, false));
+        if !spent || !crate::ios::view::bar_shown(self) {
+            self.arm_which_key();
+        }
+    }
+
     pub(crate) fn arm_which_key(&mut self) {
-        let Some((mods, prefix)) = self.ios.as_ref().map(|ios| ios.keybar.armed()) else {
+        let Some(armed) = self.ios.as_ref().map(|ios| ios.keybar.armed()) else {
             return;
         };
+        let (mods, prefix) = match crate::ios::view::bar_shown(self) {
+            true => armed,
+            false => (model::Mods::NONE, false),
+        };
         if (mods, prefix) != self.model.key_bar() {
-            self.step(self.now, model::Event::KeyBar { mods, prefix });
+            let effects = self
+                .model
+                .step(self.now, model::Event::KeyBar { mods, prefix });
+            for effect in effects {
+                self.carry_out(effect);
+            }
+            self.redraw = true;
         }
     }
 
@@ -223,6 +243,7 @@ impl State {
         if let Some(ios) = self.ios.as_mut() {
             ios.hardware_keyboard = connected;
         }
+        self.arm_which_key();
     }
 
     pub fn ios_finger(&mut self, finger: bool) {

@@ -229,11 +229,11 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_a
     frames(&mut rt, 2);
     assert_eq!(title(&rt), None);
     rt.state.ios_hardware_keyboard(false);
-    frames(&mut rt, 2);
+    frames(&mut rt, 16);
     assert_eq!(
         title(&rt).as_deref(),
         Some("ctrl"),
-        "back with the bar, as it was"
+        "back with the bar, as it was, 250 ms later"
     );
     tap(&mut rt, "keybar-esc");
     tap(&mut rt, "keybar-shift");
@@ -270,6 +270,80 @@ fn a_key_typed_after_the_key_bar_s_prefix_keeps_its_popup_open() {
     frames(&mut rt, 1);
     assert!(!rt.state.ios().unwrap().keybar.active(), "spent");
     assert_eq!(title(&rt).as_deref(), Some("ctrl-g w"), "kept open");
+}
+
+#[test]
+fn a_latched_ctrl_s_popup_stays_open_into_the_prefix_its_key_starts() {
+    let (mut rt, _) = runtime("keybar-which-key-latched");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    let (x, y) = rt.find("keybar-ctrl").unwrap();
+    rt.touch(9, TouchPhase::Started, x, y, 0.0);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.01);
+    rt.touch(9, TouchPhase::Started, x, y, 0.02);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.03);
+    frames(&mut rt, 1);
+    assert_eq!(
+        rt.state
+            .ios()
+            .unwrap()
+            .keybar
+            .hold(herdr_frontend::ios::Modifier::Ctrl),
+        herdr_frontend::ios::Hold::Latched
+    );
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
+    for press in rt.state.ios_typed(KeyEvent {
+        key: Key::Text("g".into()),
+        mods: Mods::default(),
+    }) {
+        rt.key(press.event);
+    }
+    rt.state.settle();
+    frames(&mut rt, 1);
+    assert!(rt.state.ios().unwrap().keybar.active(), "still latched");
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"), "kept open");
+}
+
+#[test]
+fn a_hardware_keyboard_prefix_waits_250_ms_though_the_hidden_key_bar_was_open() {
+    let (mut rt, _) = runtime("keybar-which-key-hardware");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    tap(&mut rt, "keybar-ctrl");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
+    rt.state.ios_hardware_keyboard(true);
+    frames(&mut rt, 1);
+    rt.key(KeyEvent {
+        key: Key::Text("g".into()),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    rt.state.settle();
+    frames(&mut rt, 1);
+    assert!(matches!(rt.state.model.mode(), model::Mode::Prefix { .. }));
+    assert_eq!(title(&rt), None, "not at once");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"), "at 250 ms");
 }
 
 #[test]

@@ -902,10 +902,14 @@ impl Model {
                 if let Some(held) = &mut self.held {
                     held.reveal = Reveal::after(self.now);
                 }
-                if let Some(armed) = &mut self.armed {
-                    armed.reveal = Reveal::after(self.now);
-                }
                 self.key(press, terminal, open, fx);
+                let reveal = match self.mode {
+                    Mode::Prefix { .. } => self.prefix_reveal,
+                    _ => None,
+                };
+                if let Some(armed) = &mut self.armed {
+                    armed.reveal = reveal.unwrap_or(Reveal::after(self.now));
+                }
                 self.wake_which_key(fx);
             }
             Event::Modifiers { mods, terminal } => self.modifiers(mods, terminal, fx),

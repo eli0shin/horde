@@ -399,7 +399,8 @@ fn a_key_typed_from_the_bar_keeps_its_popup_open_into_the_prefix() {
     m.set_keymap(
         model::Keymap::from_json(
             r#"{"global": {"ctrl-g s": "mod.open:space-picker", "ctrl-g ctrl-s": "mod.open:new-space",
-                "ctrl-g w h": "pane.go:left", "ctrl-g w ctrl-h": "pane.go:left"}}"#,
+                "ctrl-g w h": "pane.go:left", "ctrl-g w ctrl-h": "pane.go:left",
+                "ctrl-g w ctrl-g l": "pane.go:right"}}"#,
         )
         .unwrap(),
     );
@@ -422,8 +423,53 @@ fn a_key_typed_from_the_bar_keeps_its_popup_open_into_the_prefix() {
     let w = m.which_key().expect("the prefix");
     assert_eq!(label(&w, "s").as_deref(), Some("Space picker"));
     at(&mut m, 4.5, "escape");
-    m.step(5.0, Action::Open(Popup::Palette));
-    arm(&mut m, 5.0, Mods::NONE, true);
-    tick(&mut m, 6.0);
+    arm(&mut m, 4.6, ctrl, false);
+    tick(&mut m, 4.6 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl")
+    );
+    at(&mut m, 4.9, "ctrl-g");
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl-g ctrl"),
+        "a latched ctrl's popup kept open into the prefix"
+    );
+    tick(&mut m, 4.9 + OPEN_FOR - 0.1);
+    assert!(m.which_key_armed(ctrl, false, true).is_some());
+    tick(&mut m, 4.9 + OPEN_FOR);
+    assert_eq!(
+        m.which_key_armed(ctrl, false, true),
+        None,
+        "the 5 s restarted"
+    );
+    at(&mut m, 10.0, "escape");
+    arm(&mut m, 10.0, Mods::NONE, true);
+    tick(&mut m, 10.0 + OPEN_DELAY);
+    at(&mut m, 10.5, "ctrl-g w");
+    assert_eq!(
+        title(m.which_key_armed(Mods::NONE, true, true)).as_deref(),
+        Some("ctrl-g w ctrl-g"),
+        "a latched ⌃G's popup kept open into the level"
+    );
+    at(&mut m, 11.0, "escape");
+    arm(&mut m, 11.0, ctrl, false);
+    tick(&mut m, 11.0 + OPEN_DELAY);
+    at(&mut m, 11.5, "ctrl-c");
+    assert_eq!(
+        m.which_key_armed(ctrl, false, true),
+        None,
+        "a key that isn't a prefix hides it as a held one does"
+    );
+    tick(&mut m, 11.5 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl")
+    );
+    at(&mut m, 12.0, "escape");
+    arm(&mut m, 12.0, Mods::NONE, false);
+    m.step(12.0, Action::Open(Popup::Palette));
+    arm(&mut m, 12.0, Mods::NONE, true);
+    tick(&mut m, 13.0);
     assert_eq!(m.which_key_armed(Mods::NONE, true, true), None);
 }

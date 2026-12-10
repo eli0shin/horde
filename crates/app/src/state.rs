@@ -1693,6 +1693,7 @@ impl State {
             self.tick_at = None;
             self.step(now, Event::Tick);
         }
+        self.rearm_which_key();
         self.hear_keys();
         self.hear_updates();
         if self.centered.borrow_mut().take_built() {
