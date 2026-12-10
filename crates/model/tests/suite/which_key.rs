@@ -278,6 +278,27 @@ fn a_held_modifier_s_popup_closes_5_s_after_it_opens() {
 }
 
 #[test]
+fn ctrl_held_300_ms_then_g_shows_the_ctrl_g_popup_at_once() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    hold(&mut m, 20.0, "ctrl");
+    tick(&mut m, 20.0 + OPEN_DELAY);
+    tick(&mut m, 20.3);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl"));
+    let fx = at(&mut m, 20.3, "ctrl-g");
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g"),
+        "in the same step: no new 250 ms"
+    );
+    assert!(wakes(&fx).iter().all(|&at| at > 20.3));
+    tick(&mut m, 20.3 + OPEN_FOR - 0.1);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    tick(&mut m, 20.3 + OPEN_FOR);
+    assert_eq!(m.which_key(), None, "its 5 s from g");
+}
+
+#[test]
 fn the_window_going_to_the_background_lets_go_of_held_keys() {
     let mut core = one_tab();
     let mut m = connected(&mut core);

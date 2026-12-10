@@ -232,3 +232,22 @@ fn ctrl_held_s_popup_closes_after_5_s() {
         "closed while still held"
     );
 }
+
+#[test]
+fn ctrl_held_300_ms_then_g_shows_the_ctrl_g_popup_in_the_frame_g_lands() {
+    let mut rt = runtime();
+    hold(&mut rt, CTRL);
+    frames(&mut rt, 18);
+    assert_eq!(text(&rt, "which-key-title"), "ctrl");
+    rt.key(KeyEvent {
+        key: Key::Text("g".into()),
+        mods: CTRL,
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        text(&rt, "which-key-title"),
+        "ctrl-g",
+        "no hide and no new 250 ms"
+    );
+    assert_eq!(row(&rt, "t").as_deref(), Some("New tab"));
+}

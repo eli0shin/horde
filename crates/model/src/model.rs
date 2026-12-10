@@ -468,7 +468,7 @@ impl Model {
             .map_or((Mods::NONE, false), |a| (a.mods, a.prefix))
     }
 
-    fn prefix_shown(&self) -> bool {
+    pub fn prefix_shown(&self) -> bool {
         matches!(self.mode, Mode::Prefix { .. })
             && self.prefix_reveal.is_some_and(|r| r.shown(self.now))
     }

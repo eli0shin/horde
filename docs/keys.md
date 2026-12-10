@@ -154,7 +154,8 @@ A popup of the keys that can come next, as Eli's Neovim shows them (folke/which-
   never does (typing capitals holds it). A key pressed while they're held runs as ever and hides
   the popup; held on another 250 ms, it shows again. Letting go of them, or the window going to
   the background, closes it. A prefix comes
-  before held modifiers.
+  before held modifiers, and one typed while their popup is open (Ctrl held 300 ms, then `g`)
+  shows its own at once.
 - **For 5 s.** The popup closes 5 s after it opened if the shortcut isn't finished; moving it to
   another level or other held modifiers restarts the 5 s. A prefix stays pending after it closes:
   the next key still runs, and Esc still cancels.

@@ -910,7 +910,7 @@ impl State {
     pub fn step(&mut self, now: f64, input: impl Into<Input>) -> bool {
         self.now = self.now.max(now);
         let before = self.model.mode().clone();
-        let which_key_before = (self.model.held_shown(), self.model.which_key_open());
+        let which_key_before = self.which_key_seen();
         let effects = self.model.step(self.now, input);
         self.agents_stale = true;
         let handled = effects.handled;
@@ -925,7 +925,7 @@ impl State {
             self.redraw = true;
             self.mode_changed(&before);
         }
-        if (self.model.held_shown(), self.model.which_key_open()) != which_key_before {
+        if self.which_key_seen() != which_key_before {
             self.redraw = true;
         }
         for pick in picks {
@@ -934,6 +934,14 @@ impl State {
         self.relist(false);
         self.arm_which_key();
         handled
+    }
+
+    fn which_key_seen(&self) -> (Option<(model::Mods, bool)>, bool, bool) {
+        (
+            self.model.held_shown(),
+            self.model.prefix_shown(),
+            self.model.which_key_open(),
+        )
     }
 
     fn mode_changed(&mut self, before: &model::Mode) {
@@ -3667,4 +3675,35 @@ pub fn quote_paths(paths: &[String]) -> String {
         out.push(' ');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prefix_typed_with_ctrl_held_redraws_when_its_popup_closes_at_5_s() {
+        let mut s = State::default();
+        let ctrl = model::Mods {
+            ctrl: true,
+            ..model::Mods::NONE
+        };
+        let held = Event::Modifiers {
+            mods: ctrl,
+            terminal: true,
+        };
+        s.step(1.0, held);
+        s.step(1.25, Event::Tick);
+        s.step(2.0, Event::key(model::Chord::ctrl('g'), true));
+        let title = |s: &State| s.model.which_key().map(|w| w.title);
+        assert_eq!(title(&s).as_deref(), Some("ctrl-g"), "kept open");
+        s.step(2.25, Event::Tick);
+        s.step(6.9, Event::Tick);
+        assert_eq!(title(&s).as_deref(), Some("ctrl-g"));
+        s.redraw = false;
+        s.step(7.0, Event::Tick);
+        assert_eq!(title(&s), None, "closed at 5 s");
+        assert!(s.redraw, "the closed popup is drawn away");
+        assert!(matches!(s.model.mode(), model::Mode::Prefix { .. }));
+    }
 }
