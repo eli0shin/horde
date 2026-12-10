@@ -2,7 +2,40 @@ use crate::action::{Action, Direction};
 use crate::help;
 use crate::keys::{Chord, Context, Key, Keymap, Lookup, Mods, Press};
 
-pub const HOLD_DELAY: f64 = 0.1;
+pub const OPEN_DELAY: f64 = 0.25;
+pub const OPEN_FOR: f64 = 5.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Reveal {
+    opens: f64,
+}
+
+impl Reveal {
+    pub(crate) fn after(now: f64) -> Reveal {
+        Reveal {
+            opens: now + OPEN_DELAY,
+        }
+    }
+
+    pub(crate) fn next(shown: Option<Reveal>, now: f64) -> Reveal {
+        match shown {
+            Some(reveal) if reveal.shown(now) => Reveal { opens: now },
+            _ => Reveal::after(now),
+        }
+    }
+
+    pub(crate) fn shown(&self, now: f64) -> bool {
+        self.opens <= now && now < self.closes()
+    }
+
+    pub(crate) fn due(&self, now: f64) -> Option<f64> {
+        [self.opens, self.closes()].into_iter().find(|&t| t > now)
+    }
+
+    fn closes(&self) -> f64 {
+        self.opens + OPEN_FOR
+    }
+}
 
 pub fn shows_held(mods: Mods) -> bool {
     mods.command_like()

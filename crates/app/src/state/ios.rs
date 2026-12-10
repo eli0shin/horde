@@ -193,6 +193,17 @@ impl State {
         if let Some(ios) = self.ios.as_mut() {
             ios.keybar.tap(m, now);
         }
+        self.now = self.now.max(now);
+        self.arm_which_key();
+    }
+
+    pub(crate) fn arm_which_key(&mut self) {
+        let Some((mods, prefix)) = self.ios.as_ref().map(|ios| ios.keybar.armed()) else {
+            return;
+        };
+        if (mods, prefix) != self.model.key_bar() {
+            self.step(self.now, model::Event::KeyBar { mods, prefix });
+        }
     }
 
     pub fn ios_typed(&mut self, event: KeyEvent) -> Vec<Press> {

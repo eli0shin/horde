@@ -910,7 +910,7 @@ impl State {
     pub fn step(&mut self, now: f64, input: impl Into<Input>) -> bool {
         self.now = self.now.max(now);
         let before = self.model.mode().clone();
-        let held_before = self.model.held_shown();
+        let which_key_before = (self.model.held_shown(), self.model.which_key_open());
         let effects = self.model.step(self.now, input);
         self.agents_stale = true;
         let handled = effects.handled;
@@ -925,13 +925,14 @@ impl State {
             self.redraw = true;
             self.mode_changed(&before);
         }
-        if self.model.held_shown() != held_before {
+        if (self.model.held_shown(), self.model.which_key_open()) != which_key_before {
             self.redraw = true;
         }
         for pick in picks {
             self.carry_out(pick);
         }
         self.relist(false);
+        self.arm_which_key();
         handled
     }
 

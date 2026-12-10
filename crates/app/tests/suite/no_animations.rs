@@ -7,6 +7,7 @@ use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures::busy_core;
 use herdr_frontend::view::spinner::STEPS;
 use herdr_frontend::{SIZE, State, app};
+use model::which_key::OPEN_DELAY;
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 use serde_json::json;
 
@@ -103,15 +104,15 @@ fn dismissing_a_toast_lands_in_one_frame() {
 }
 
 #[test]
-fn the_which_key_popup_shows_with_the_prefix_in_one_frame() {
-    let script = json!([{ "t": AT, "type": "key", "name": "g", "ctrl": true }]);
+fn the_which_key_popup_shows_250_ms_after_the_prefix_in_one_frame() {
+    let script = json!([{ "t": AT - OPEN_DELAY, "type": "key", "name": "g", "ctrl": true }]);
     let run = run("which-key-prefix", "shell", script, "window");
     assert_swaps("the which-key popup showing", &run, AT);
 }
 
 #[test]
 fn the_which_key_popup_shows_for_a_held_modifier_in_one_frame() {
-    let script = json!([{ "t": AT - 0.1, "hold": "ctrl" }]);
+    let script = json!([{ "t": AT - OPEN_DELAY, "hold": "ctrl" }]);
     let run = run("which-key-held", "shell", script, "window");
     assert_swaps("the which-key popup showing for Ctrl", &run, AT);
 }
