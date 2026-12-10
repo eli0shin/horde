@@ -529,6 +529,37 @@ fn pi_workers_nest_under_their_orchestrator_while_it_or_a_worker_is_focused() {
 }
 
 #[test]
+fn an_orchestrator_row_says_so_with_or_without_workers() {
+    let mut core = orchestration();
+    let mut m = connected(&mut core);
+    let mut tracker = Tracker::default();
+    let list = build(&mut tracker, &m, &Opts::default());
+    let o = row(&list, "t1");
+    assert_eq!((o.orchestrator, o.workers), (true, 2));
+    assert!(!row(&list, "t5").orchestrator);
+
+    update(
+        &mut m,
+        &mut core,
+        vec![
+            pi(
+                "t2",
+                Working,
+                json!({"role": "worker", "orchestration": "o2"}),
+            ),
+            pi("t4", Idle, json!({})),
+        ],
+    );
+    let list = build(&mut tracker, &m, &Opts::default());
+    let o = row(&list, "t1");
+    assert_eq!((o.orchestrator, o.workers), (true, 0));
+    for plain in ["t2", "t4", "t5"] {
+        let r = row(&list, plain);
+        assert_eq!((r.orchestrator, r.workers), (false, 0), "{plain}");
+    }
+}
+
+#[test]
 fn an_orchestrations_terminals_carry_its_trunk_and_their_workers() {
     let mut core = orchestration();
     let mut m = connected(&mut core);

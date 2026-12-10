@@ -432,17 +432,13 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
                     .color(c.blocked),
             )
     });
-    let workers = (r.workers > 0).then(|| {
-        chip("workers").child(
-            text(format!(
-                "{} worker{}",
-                r.workers,
-                if r.workers == 1 { "" } else { "s" }
-            ))
-            .font(small(11.5))
-            .color(a(c.foreground, 0xC0)),
-        )
-    });
+    let workers = match r.workers {
+        0 if r.orchestrator => Some("orchestrator".to_owned()),
+        0 => None,
+        1 => Some("1 worker".to_owned()),
+        n => Some(format!("{n} workers")),
+    }
+    .map(|label| chip("workers").child(text(label).font(small(11.5)).color(a(c.foreground, 0xC0))));
     let prs = r.prs.as_ref().map(|p| {
         let font = if p.paused {
             small(11.5).italic()
