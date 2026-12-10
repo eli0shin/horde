@@ -912,7 +912,7 @@ impl Model {
             }
             Event::Key { press, terminal } => {
                 let chord = self.chord_reveal();
-                self.key(press, terminal, chord, fx);
+                self.key(press, terminal, chord.resumed(self.now), fx);
                 let reveal = match self.mode {
                     Mode::Prefix { .. } => self.prefix_reveal,
                     _ => None,

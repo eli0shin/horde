@@ -162,7 +162,8 @@ A popup of the keys that can come next, as Eli's Neovim shows them (folke/which-
   never does (typing capitals holds it). A hold is one popup: a key pressed while they're held
   that doesn't start a prefix runs as ever and ends the popup for the rest of the hold, hidden if
   it was showing and never shown if it hadn't opened yet, so holding Ctrl through `u`, `d`, `d`
-  shows it at most once. Letting go of them, or the window going to the background, closes it,
+  shows it at most once. A prefix typed later in the hold (Ctrl down, `u`, then `g`) still shows
+  its keys, 500 ms after the modifier went down or at once if that has passed, for 5 s. Letting go of them, or the window going to the background, closes it,
   and the next hold starts a new 500 ms. A prefix comes
   before held modifiers.
 - **For 5 s.** Once closed, it stays closed for the rest of the chord. A prefix stays pending

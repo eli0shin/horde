@@ -307,3 +307,25 @@ fn ctrl_held_through_u_d_d_shows_its_popup_once_until_let_go() {
         "let go and held again"
     );
 }
+
+#[test]
+fn ctrl_u_then_g_with_ctrl_held_shows_the_ctrl_g_popup_500_ms_after_ctrl() {
+    let mut rt = runtime();
+    hold(&mut rt, CTRL);
+    frames(&mut rt, 3);
+    press(&mut rt, Key::Text("u".into()), CTRL);
+    press(&mut rt, Key::Text("g".into()), CTRL);
+    frames(&mut rt, BEFORE_OPEN - 6);
+    assert!(
+        element(&rt, "which-key").is_none(),
+        "not before 500 ms from ctrl"
+    );
+    frames(&mut rt, OPEN - BEFORE_OPEN);
+    assert_eq!(text(&rt, "which-key-title"), "ctrl-g");
+    press(&mut rt, Key::Escape, NONE);
+    frames(&mut rt, 2 * OPEN);
+    assert!(
+        element(&rt, "which-key").is_none(),
+        "ctrl's stays cancelled"
+    );
+}

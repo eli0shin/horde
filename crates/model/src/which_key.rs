@@ -26,6 +26,16 @@ impl Reveal {
         }
     }
 
+    pub(crate) fn resumed(self, now: f64) -> Reveal {
+        match self.spent {
+            true => Reveal {
+                opens: self.opens.max(now),
+                spent: false,
+            },
+            false => self,
+        }
+    }
+
     pub(crate) fn shown(&self, now: f64) -> bool {
         !self.spent && self.opens <= now && now < self.closes()
     }

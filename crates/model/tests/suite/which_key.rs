@@ -603,3 +603,46 @@ fn a_key_typed_from_the_bar_keeps_its_popup_open_into_the_prefix() {
     tick(&mut m, 17.0);
     assert_eq!(m.which_key_armed(Mods::NONE, true, true), None);
 }
+
+#[test]
+fn a_prefix_after_a_cancelling_key_shows_its_popup_on_ctrl_s_timer() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    hold(&mut m, 10.0, "ctrl");
+    at(&mut m, 10.1, "ctrl-u");
+    let fx = at(&mut m, 10.2, "ctrl-g");
+    assert_eq!(wakes(&fx), [10.0 + OPEN_DELAY], "500 ms from ctrl");
+    tick(&mut m, 10.0 + OPEN_DELAY - 0.01);
+    assert_eq!(m.which_key(), None);
+    let fx = tick(&mut m, 10.0 + OPEN_DELAY);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    assert_eq!(wakes(&fx), [10.0 + OPEN_DELAY + OPEN_FOR]);
+    at(&mut m, 11.0, "t");
+    assert_eq!(*m.mode(), Mode::Normal);
+    tick(&mut m, 12.0);
+    assert_eq!(
+        m.which_key(),
+        None,
+        "the prefix ran: ctrl's popup stays cancelled"
+    );
+
+    hold(&mut m, 19.0, "");
+    hold(&mut m, 20.0, "ctrl");
+    tick(&mut m, 20.0 + OPEN_DELAY);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl"));
+    at(&mut m, 21.0, "ctrl-u");
+    tick(&mut m, 25.0);
+    assert_eq!(m.which_key(), None);
+    let fx = at(&mut m, 27.0, "ctrl-g");
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g"),
+        "held past 500 ms: at once"
+    );
+    assert_eq!(wakes(&fx), [27.0 + OPEN_FOR], "5 s after it opened");
+    tick(&mut m, 27.0 + OPEN_FOR - 0.01);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    tick(&mut m, 27.0 + OPEN_FOR);
+    assert_eq!(m.which_key(), None);
+    assert!(matches!(m.mode(), Mode::Prefix { .. }));
+}
