@@ -452,6 +452,9 @@ fn ctrl_g_a_with_nothing_open_says_no_questions_are_waiting_until_one_arrives() 
     assert_eq!(shown(&rt).as_deref(), Some("q1"));
     assert!(!has(&rt, "questions-empty"));
     assert_eq!(text_of(&rt, "question"), "Merge #21?");
+    type_text(&mut rt, "yes");
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+    assert_eq!(rt.state.answer.text, "yes", "no key is lost to focusing");
     ask(&mut rt, &fake, &[]);
     assert!(!showing(&rt), "and it closes again once none are left");
 

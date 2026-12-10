@@ -961,6 +961,9 @@ impl State {
         self.answer = TextEdit::new(draft);
         self.answer.set_selection(end, end);
         self.answer.focused = focused;
+        if self.answer_for.is_none() && shown.is_some() {
+            self.ui.focus = Some(Focus::Popup);
+        }
         if let Some(key) = &shown {
             let row = crate::view::questions::row_key(key);
             self.ui.reveal = Some((crate::view::questions::ROWS, row));
