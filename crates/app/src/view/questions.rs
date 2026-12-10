@@ -15,6 +15,22 @@ pub const PLACE: Place = Place::Top {
     height: 0.9,
 };
 
+pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
+    if s.ios().is_none() {
+        return (PLACE, 0.0);
+    }
+    let [top, right, _, left] = cx.safe_area();
+    let below = crate::ios::view::below(s, cx);
+    let (vw, vh) = s.view_size();
+    let place = Place::Fill {
+        x: left,
+        y: top,
+        width: (vw - left - right).max(200.0),
+        height: (vh - top - below).max(120.0),
+    };
+    (place, below)
+}
+
 pub const ROWS: &str = "question-rows";
 pub const CONTEXT: &str = "question-context";
 const LIST_H: f32 = 230.0;
@@ -283,7 +299,7 @@ fn reader(s: &State) -> El {
                 .pt(8.0)
                 .pb(12.0)
                 .gap(14.0)
-                .wrap()
+                .flex_wrap()
                 .children(hints),
         )
 }

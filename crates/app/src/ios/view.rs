@@ -61,10 +61,14 @@ pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
     if s.ios().is_none() {
         return [header, 0.0, 0.0];
     }
-    let [top, right, bottom, _] = cx.safe_area();
-    let keyboard = cx.keyboard_inset();
+    let [top, right, _, _] = cx.safe_area();
+    [top + header, right, below(s, cx)]
+}
+
+pub fn below(s: &State, cx: &Cx<State>) -> f32 {
+    let [_, _, bottom, _] = cx.safe_area();
     let bar = if bar_shown(s) { KEYBAR } else { 0.0 };
-    [top + header, right, bottom.max(keyboard) + bar]
+    bottom.max(cx.keyboard_inset()) + bar
 }
 
 pub fn which_key_lift(s: &State, cx: &Cx<State>) -> (f32, f32, f32) {
@@ -161,6 +165,7 @@ pub fn keybar(s: &State, ios: &Ios) -> El {
         .h(KEYBAR)
         .items_center()
         .fill(tray())
+        .preserve_focus_on_press(true)
         .child(
             el().key("keybar-keys")
                 .grow(1.0)

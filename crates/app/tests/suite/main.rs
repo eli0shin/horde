@@ -21,6 +21,7 @@ mod input;
 mod install_script;
 mod install_script_linux;
 mod ios_input;
+mod ios_questions;
 mod isolated_core;
 mod keymap;
 mod latency_harness;
