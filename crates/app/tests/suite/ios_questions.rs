@@ -334,7 +334,7 @@ fn on_iphone_a_finger_scrolls_the_context() {
 
 #[test]
 fn on_ipad_the_key_bars_paste_fills_the_answer_and_its_share_leaves_while_the_popup_is_up() {
-    let (mut rt, _) = runtime("paste-pad", PAD, PAD_SAFE);
+    let (mut rt, fake) = runtime("paste-pad", PAD, PAD_SAFE);
     assert!(
         rt.find("keybar-share").is_some(),
         "share sends to the terminal"
@@ -359,6 +359,37 @@ fn on_ipad_the_key_bars_paste_fills_the_answer_and_its_share_leaves_while_the_po
     frames(&mut rt, 2);
     assert_eq!(rt.state.answer.text, "yes, rebase first");
     assert_eq!(rt.presented_focus_key(), Some("popup-filter"));
+
+    let pane = rt.state.model.focused_pane().expect("a focused pane");
+    let address = rt
+        .state
+        .model
+        .world()
+        .address_of(&pane)
+        .expect("its terminal")
+        .to_owned();
+    let sent = fake.sent_to(&address).len();
+    tap(&mut rt, "qr--o1-q2");
+    assert_ne!(
+        rt.presented_focus_key(),
+        Some("popup-filter"),
+        "the row took the tap"
+    );
+    rt.state.take_ios_requests();
+    tap(&mut rt, "keybar-paste");
+    assert_eq!(
+        rt.state.take_ios_requests(),
+        [],
+        "no paste reaches the terminal behind the popup"
+    );
+    rt.paste("into the terminal?");
+    frames(&mut rt, 2);
+    assert_eq!(
+        fake.sent_to(&address).len(),
+        sent,
+        "the terminal behind the popup hears no paste"
+    );
+    tap(&mut rt, "popup-filter");
 
     assert_eq!(label(&rt, "keybar-keyboard"), "hide keyboard");
     tap(&mut rt, "keybar-keyboard");
@@ -406,4 +437,37 @@ fn on_ipad_the_key_bars_keyboard_button_puts_the_keyboard_away_from_a_find_field
     assert_eq!(rt.state.take_ios_requests(), [Request::PasteField]);
     tap(&mut rt, "keybar-keyboard");
     assert!(!rt.state.wants_soft_keyboard(rt.presented_focus_key()));
+}
+
+#[test]
+fn a_paste_into_a_withdrawn_questions_answer_never_reaches_the_terminal_behind() {
+    let (mut rt, fake) = runtime("withdrawn-paste-pad", PAD, PAD_SAFE);
+    fixtures::exec_answers(
+        &fake,
+        &["pi-questions", "get", "o1", "q1"],
+        0,
+        r#"{"id":"q1","state":"withdrawn","reason":"Settled."}"#,
+    );
+    tap(&mut rt, "ag-t12/body/line2/questions");
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
+    ask(&mut rt, &fake, &[("q2", "Drop the job?")]);
+    assert!(element(&rt, "withdrawn").is_some(), "withdrawn on screen");
+    assert_eq!(rt.presented_focus_key(), Some("popup-filter"));
+    let pane = rt.state.model.focused_pane().expect("a focused pane");
+    let address = rt
+        .state
+        .model
+        .world()
+        .address_of(&pane)
+        .expect("its terminal")
+        .to_owned();
+    let sent = fake.sent_to(&address).len();
+    rt.paste("late answer");
+    frames(&mut rt, 2);
+    assert_eq!(rt.state.answer.text, "", "the answer is read-only");
+    assert_eq!(
+        fake.sent_to(&address).len(),
+        sent,
+        "the terminal behind the popup hears no paste"
+    );
 }

@@ -692,6 +692,9 @@ impl State {
             self.ios_request(Request::PasteField);
             return;
         }
+        if matches!(self.model.mode(), model::Mode::Popup(_)) {
+            return;
+        }
         let Some(address) = self
             .keyboard_surface()
             .and_then(|pane| self.surface_address(&pane))
