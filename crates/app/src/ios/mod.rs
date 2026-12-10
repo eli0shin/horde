@@ -105,6 +105,7 @@ pub enum Request {
     Connect(Machine),
     Copy(String),
     Paste(String),
+    PasteField,
     PasteImage(String),
     Share(String),
     ImportFont,

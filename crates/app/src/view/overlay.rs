@@ -32,6 +32,10 @@ pub enum Place {
     },
 }
 
+pub fn is_text_field(focused: &str) -> bool {
+    focused == FIELD || focused.starts_with("find-")
+}
+
 pub fn frame(s: &State, key: &str, place: Place, body: El) -> El {
     frame_closing(s, key, place, body, Action::Popup(PopupAction::Close))
 }

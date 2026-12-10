@@ -125,6 +125,12 @@ impl Host {
                 }
                 Request::Copy(text) => super::ui::copy(&text),
                 Request::Paste(address) => more |= self.paste(address, false),
+                Request::PasteField => {
+                    if let Some(text) = super::ui::pasted().filter(|t| !t.is_empty()) {
+                        self.layer.runtime_mut().paste(text);
+                        more = true;
+                    }
+                }
                 Request::PasteImage(address) => more |= self.paste(address, true),
                 Request::Share(address) => {
                     let from = self.layer.runtime().presented("keybar-share").map(|p| p.0);

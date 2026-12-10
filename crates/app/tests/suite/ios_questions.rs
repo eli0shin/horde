@@ -135,6 +135,12 @@ fn soft_type(rt: &mut Runtime<State>, text: &str) {
     }
 }
 
+fn label(rt: &Runtime<State>, key: &str) -> String {
+    element(rt, key)
+        .and_then(|e| e.label)
+        .unwrap_or_else(|| panic!("no {key}"))
+}
+
 fn showing(rt: &Runtime<State>) -> bool {
     matches!(rt.state.model.mode(), Mode::Popup(PopupState::List(l)) if l.popup == Popup::Questions)
 }
@@ -324,4 +330,80 @@ fn on_iphone_a_finger_scrolls_the_context() {
     frames(&mut rt, 30);
     assert!(top(&rt) < start - 60.0, "{} from {start}", top(&rt));
     assert!(showing(&rt), "a drag isn't a tap on the scrim");
+}
+
+#[test]
+fn on_ipad_the_key_bars_paste_fills_the_answer_and_its_share_leaves_while_the_popup_is_up() {
+    let (mut rt, _) = runtime("paste-pad", PAD, PAD_SAFE);
+    assert!(
+        rt.find("keybar-share").is_some(),
+        "share sends to the terminal"
+    );
+    tap(&mut rt, "ag-t12/body/line2/questions");
+    assert!(showing(&rt));
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    assert!(
+        rt.find("keybar-share").is_none(),
+        "no terminal to send a file to behind the popup"
+    );
+    soft_type(&mut rt, "yes, ");
+    rt.state.take_ios_requests();
+    tap(&mut rt, "keybar-paste");
+    assert_eq!(
+        rt.state.take_ios_requests(),
+        [Request::PasteField],
+        "the paste goes to the answer, never the terminal behind"
+    );
+    rt.paste("rebase first");
+    frames(&mut rt, 2);
+    assert_eq!(rt.state.answer.text, "yes, rebase first");
+    assert_eq!(rt.presented_focus_key(), Some("popup-filter"));
+
+    assert_eq!(label(&rt, "keybar-keyboard"), "hide keyboard");
+    tap(&mut rt, "keybar-keyboard");
+    assert!(
+        !rt.state.wants_soft_keyboard(rt.presented_focus_key()),
+        "the key bar's keyboard button puts the keyboard away"
+    );
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("popup-filter"),
+        "the answer keeps its focus"
+    );
+    rt.set_keyboard_inset(0.0);
+    frames(&mut rt, 2);
+    assert_eq!(label(&rt, "keybar-keyboard"), "show keyboard");
+    tap(&mut rt, "keybar-keyboard");
+    assert!(
+        rt.state.wants_soft_keyboard(rt.presented_focus_key()),
+        "and brings it back"
+    );
+}
+
+#[test]
+fn on_ipad_the_key_bars_keyboard_button_puts_the_keyboard_away_from_a_find_field() {
+    let (mut rt, _) = runtime("find-pad", PAD, PAD_SAFE);
+    let pane = rt.state.model.focused_pane().expect("a focused pane");
+    let key = format!("pane-{}", pane.replace('/', ":"));
+    tap(&mut rt, &key);
+    rt.key(KeyEvent {
+        key: Key::Command('f'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let field = rt.presented_focus_key().map(str::to_owned);
+    assert!(
+        field.as_deref().is_some_and(|f| f.starts_with("find-")),
+        "{field:?}"
+    );
+    rt.state.take_ios_requests();
+    tap(&mut rt, "keybar-paste");
+    assert_eq!(rt.state.take_ios_requests(), [Request::PasteField]);
+    tap(&mut rt, "keybar-keyboard");
+    assert!(!rt.state.wants_soft_keyboard(rt.presented_focus_key()));
 }

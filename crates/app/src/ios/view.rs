@@ -9,7 +9,7 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
     let bar = s
         .ios()
         .filter(|_| bar_shown(s))
-        .map(|ios| keybar(s, ios))
+        .map(|ios| keybar(s, ios, keyboard > 0.0))
         .map(|bar| {
             col()
                 .key("keybar-tray")
@@ -92,7 +92,7 @@ fn blue() -> rune::Color {
     crate::view::sidebar::hex("#0A84FF")
 }
 
-pub fn keybar(s: &State, ios: &Ios) -> El {
+pub fn keybar(s: &State, ios: &Ios, keyboard_shown: bool) -> El {
     use rune::{Key, row, text};
 
     use super::{Hold, Modifier};
@@ -146,19 +146,21 @@ pub fn keybar(s: &State, ios: &Ios) -> El {
     let icon = |k: &str, label: &str, glyph: &'static rune::Icon| {
         key(k, label, Hold::Off).child(crate::view::sidebar::glyph(glyph, 20.0, rune::Color::WHITE))
     };
-    let paste =
-        || icon("keybar-paste", "paste", &icons::PASTE).on_press(|s: &mut State| s.ios_paste());
-    let share = || {
+    let paste = || {
+        icon("keybar-paste", "paste", &icons::PASTE)
+            .on_press_tx(|s: &mut State, tx| s.ios_paste(tx.focused()))
+    };
+    let share = (!matches!(s.model.mode(), model::Mode::Popup(_))).then(|| {
         icon("keybar-share", "send a photo or file", &icons::SHARE)
             .on_press(|s: &mut State| s.ios_share())
-    };
-    let up = ios.keyboard;
+    });
+    let up = ios.keyboard || keyboard_shown;
     let toggle = if up {
         icon("keybar-keyboard", "hide keyboard", &icons::CHEVRON_DOWN)
     } else {
         icon("keybar-keyboard", "show keyboard", &icons::KEYBOARD)
     }
-    .on_press(move |s: &mut State| s.ios_keyboard(!up));
+    .on_press_tx(move |s: &mut State, tx| s.ios_keyboard_button(!up, tx.focused()));
     row()
         .key("keybar")
         .w_full()
@@ -172,7 +174,7 @@ pub fn keybar(s: &State, ios: &Ios) -> El {
                 .min_w(0.0)
                 .h(KEYBAR)
                 .scroll_x()
-                .child(keys().child(paste()).child(share())),
+                .child(keys().child(paste()).children(share)),
         )
         .child(
             row()
