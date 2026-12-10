@@ -973,6 +973,32 @@ fn a_narrow_drawer_row_keeps_its_ticket_off_the_workers_chip() {
 }
 
 #[test]
+fn on_iphone_and_ipad_an_orchestrator_asking_shows_its_chip_and_toasts() {
+    for (name, size) in [("asking-phone", (402.0, 874.0)), ("asking-pad", PAD)] {
+        let (mut rt, fake, _) = runtime_on(name, size, fixtures::agents_core());
+        rt.update(|s, tx| s.ios_sidebar(true, tx));
+        frames(&mut rt, 3);
+        let t12 = fake.core().terminals["t12"].clone();
+        fake.update(fixtures::asking(&t12, &[("q1", "Merge #21 now?")]));
+        rt.state.settle();
+        frames(&mut rt, 3);
+        let chip: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.path.contains("ag-t12/body/line2/questions/") && !e.exiting)
+            .filter_map(|e| e.text)
+            .collect();
+        assert_eq!(chip, ["? 1"], "{name}");
+        let toast = &rt.state.toasts.shown.last().expect("a toast").toast;
+        assert_eq!(
+            (toast.title.as_str(), toast.body.as_str()),
+            ("orchestrate asks you", "Merge #21 now?"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_tap_outside_the_sidebars_menus_closes_them() {
     let (mut rt, _, _) = runtime_on("menus-tap-away", PAD, fixtures::agents_core());
     for (button, popup) in [

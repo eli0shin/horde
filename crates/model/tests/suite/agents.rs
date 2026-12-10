@@ -651,6 +651,164 @@ fn an_orchestrator_has_its_sections_border_and_its_workers_none() {
     assert_eq!(row(&list, "t5").edge, Some(Displayed::Working));
 }
 
+fn asking(address: &str, role: &str, orchestration: &str, ids: &[&str]) -> Terminal {
+    let questions: Vec<Value> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| json!({"id": id, "question": format!("Ship {id}?"), "asked_ms": NOW + i as u64}))
+        .collect();
+    pi(
+        address,
+        Idle,
+        json!({"role": role, "orchestration": orchestration, "questions": questions}),
+    )
+}
+
+fn asked(tracker: &mut Tracker) -> Vec<(String, String, String)> {
+    tracker
+        .take_asked()
+        .into_iter()
+        .map(|a| {
+            let toast = a.toast();
+            assert_eq!(toast.level, model::Level::Error);
+            (a.address, toast.title, toast.body)
+        })
+        .collect()
+}
+
+#[test]
+fn an_orchestrator_with_open_questions_ranks_under_needs_you_with_its_own_mark() {
+    let mut core = orchestration();
+    let mut m = connected(&mut core);
+    let mut tracker = Tracker::default();
+    drive(&mut m, &mut core, Action::FocusAgent("t5".into()));
+    update(
+        &mut m,
+        &mut core,
+        vec![
+            asking("t1", "orchestrator", "o1", &["q1", "q2"]),
+            asking("t5", "worker", "gone", &["q1"]),
+        ],
+    );
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(
+        lines(&list),
+        [
+            "# Needs you 1",
+            "orchestrate [idle] 1",
+            "# Idle 1",
+            "stray [idle] 2"
+        ]
+    );
+    let o = row(&list, "t1");
+    assert_eq!((o.questions, o.status), (2, Displayed::Idle));
+    assert_eq!(o.edge, Some(Displayed::Blocked));
+    assert_eq!(
+        (row(&list, "t5").questions, row(&list, "t5").edge),
+        (0, None),
+        "only orchestrators ask"
+    );
+    assert!(
+        list.published["inputs"]
+            .as_str()
+            .unwrap()
+            .contains("\nt1:idle:0:?2"),
+        "the questions sign the sort"
+    );
+
+    update(
+        &mut m,
+        &mut core,
+        vec![asking("t5", "orchestrator", "o2", &["q1"])],
+    );
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(
+        edges(&list),
+        ["t5:blocked", "t1:blocked"],
+        "one without workers takes the yellow edge too"
+    );
+    let grouped = Opts {
+        sort: Sort::Grouped,
+        ..Default::default()
+    };
+    let list = build(&mut tracker, &m, &grouped);
+    assert_eq!(row(&list, "t5").questions, 1);
+    assert_eq!(row(&list, "t5").edge, Some(Displayed::Blocked));
+
+    update(
+        &mut m,
+        &mut core,
+        vec![asking("t1", "orchestrator", "o1", &[])],
+    );
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(
+        lines(&list),
+        [
+            "# Needs you 1",
+            "stray [idle] 1",
+            "# Working 1",
+            "orchestrate [idle] 2"
+        ],
+        "back to its working worker's section"
+    );
+    assert_eq!(row(&list, "t1").questions, 0);
+    assert_eq!(row(&list, "t1").edge, Some(Displayed::Working));
+}
+
+#[test]
+fn each_question_new_to_a_label_is_asked_once_and_none_on_the_first_listing() {
+    let mut core = orchestration();
+    core.terminals
+        .insert("t1".into(), asking("t1", "orchestrator", "o1", &["q1"]));
+    let mut tracker = Tracker::default();
+    let mut m = Model::new(HOME);
+    build(&mut tracker, &m, &Opts::default());
+    m = connected(&mut core);
+    build(&mut tracker, &m, &Opts::default());
+    assert_eq!(asked(&mut tracker), [], "the first listing is quiet");
+
+    update(
+        &mut m,
+        &mut core,
+        vec![asking("t1", "orchestrator", "o1", &["q1", "q2", "q3"])],
+    );
+    build(&mut tracker, &m, &Opts::default());
+    let want = |id: &str| {
+        (
+            "t1".to_owned(),
+            "orchestrate asks you".to_owned(),
+            format!("Ship {id}?"),
+        )
+    };
+    assert_eq!(asked(&mut tracker), [want("q2"), want("q3")]);
+    build(&mut tracker, &m, &Opts::default());
+    assert_eq!(asked(&mut tracker), [], "once each");
+
+    update(
+        &mut m,
+        &mut core,
+        vec![asking("t1", "orchestrator", "o1", &["q3"])],
+    );
+    build(&mut tracker, &m, &Opts::default());
+    assert_eq!(
+        asked(&mut tracker),
+        [],
+        "an answer or a withdrawal says nothing"
+    );
+
+    update(
+        &mut m,
+        &mut core,
+        vec![asking("t1", "orchestrator", "o9", &["q3"])],
+    );
+    build(&mut tracker, &m, &Opts::default());
+    assert_eq!(
+        asked(&mut tracker),
+        [want("q3")],
+        "ids are per orchestration"
+    );
+}
+
 #[test]
 fn titles_prefer_names_then_live_titles_and_never_a_bare_tab_number() {
     let doc = doc(vec![named_space(

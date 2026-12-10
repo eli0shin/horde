@@ -1775,6 +1775,9 @@ impl State {
             peeked: self.model.peeked(),
         };
         let list = self.agents.build(&self.model, &input);
+        for asked in self.agents.take_asked() {
+            self.toast(asked.toast());
+        }
         if let Some(kept) = &list.space_colors {
             self.share(agents::SPACE_COLORS_KEY, json!(kept));
         }

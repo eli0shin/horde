@@ -313,6 +313,78 @@ fn a_status_change_moves_the_row() {
 }
 
 #[test]
+fn an_orchestrator_asking_ranks_under_needs_you_with_a_yellow_chip_and_toasts_each_new_question() {
+    let (mut rt, fake) = runtime();
+    assert!(!at(&rt, "ag-t12/body/line2/questions"));
+    let ask = |questions: &[(&str, &str)]| {
+        let t12 = fake.core().terminals["t12"].clone();
+        fake.update(fixtures::asking(&t12, questions));
+    };
+    ask(&[("q1", "Merge #21 now?")]);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    let section_of = |rt: &Runtime<State>, address: &str| {
+        let mut current = String::new();
+        for r in &rt.state.list.rows {
+            match r {
+                Row::Header(h) => current = h.label.clone(),
+                Row::Agent(a) if a.address == address => return current,
+                _ => {}
+            }
+        }
+        panic!("no row for {address}")
+    };
+    assert_eq!(section_of(&rt, "t12"), "Needs you");
+    assert_eq!(headers(&rt), ["Pinned", "Needs you"]);
+    assert_eq!(texts_under(&rt, "ag-t12/body/line2/questions/"), ["? 1"]);
+    assert!(at(&rt, "ag-t12/edge"));
+    assert!(
+        at(&rt, "ag-t12/body/line1/idle"),
+        "its own status mark stays"
+    );
+    let questions = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.ends_with("ag-t12/body/line2/questions"))
+        .unwrap();
+    let workers = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.ends_with("ag-t12/body/line2/workers"))
+        .unwrap();
+    assert!(questions.rect[0] + questions.rect[2] <= workers.rect[0]);
+    let toasts = |rt: &Runtime<State>| -> Vec<(String, String)> {
+        rt.state
+            .toasts
+            .shown
+            .iter()
+            .map(|t| (t.toast.title.clone(), t.toast.body.clone()))
+            .collect()
+    };
+    assert_eq!(
+        toasts(&rt),
+        [("orchestrate asks you".into(), "Merge #21 now?".into())]
+    );
+
+    ask(&[("q1", "Merge #21 now?"), ("q2", "Drop the flaky job?")]);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(texts_under(&rt, "ag-t12/body/line2/questions/"), ["? 2"]);
+    assert_eq!(
+        toasts(&rt)[1..],
+        [("orchestrate asks you".into(), "Drop the flaky job?".into())],
+        "only the new one"
+    );
+
+    ask(&[]);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert!(!at(&rt, "ag-t12/body/line2/questions"));
+    assert_eq!(section_of(&rt, "t12"), "Working");
+    assert_eq!(toasts(&rt).len(), 2);
+}
+
+#[test]
 fn the_sort_menu_picks_by_click_or_keys() {
     let (mut rt, _) = runtime();
     click(&mut rt, "ag-sort");

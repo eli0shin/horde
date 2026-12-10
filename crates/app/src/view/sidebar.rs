@@ -418,6 +418,13 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
             .min_w(0.0)
             .truncate()
     });
+    let questions = (r.questions > 0).then(|| {
+        chip("questions").fill(a(c.blocked, 0x1F)).child(
+            text(format!("? {}", r.questions))
+                .font(s.ui_font(11.5, 600.0))
+                .color(c.blocked),
+        )
+    });
     let workers = (r.workers > 0).then(|| {
         chip("workers").child(
             text(format!(
@@ -475,6 +482,7 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
                 .children(space)
                 .children(ticket),
         )
+        .children(questions)
         .children(workers)
         .children(prs)
         .children(machine)
