@@ -35,7 +35,8 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
   time for it; a remote terminal is labelled through its `machine/tN` address. The label counts
   while the phase and the turn both match, so an agent that comes back idle after a core restart
   keeps the time it went idle, one that went through a whole turn while no Horde watched takes
-  the core's new time, and looking at a done agent doesn't change it.
+  the core's new time, and looking at a done agent doesn't change it. A change seen live takes its
+  time from herdr-core 0.1.23 on; an older core's live changes keep the previous state's time.
 - **Status marks.** Working is a spinner that turns every 900 ms in 12 steps, at the same angle
   as every other spinner on screen (see [Spinners](#spinners)). Blocked is
   "Needs you", or a compact "!" under a priority header. Done is a dot, idle a ring.

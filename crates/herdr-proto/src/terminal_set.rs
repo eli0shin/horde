@@ -185,6 +185,9 @@ impl TerminalSet {
                 t.status = status.status;
                 t.records = status.records;
                 t.reported = status.reported;
+                if let Some(ms) = status.status_ms {
+                    t.status_ms = ms;
+                }
             }),
             EventData::Turn(turn) => {
                 if self.terminals.contains_key(&address) {
@@ -382,6 +385,25 @@ mod tests {
         let t = set.get("t1").unwrap();
         assert_eq!(t.status, None);
         assert!(t.records.is_empty());
+    }
+
+    #[test]
+    fn status_sets_status_ms_and_keeps_it_when_left_out() {
+        let mut set = set(&["t1"]);
+        let working = json!({"status": {"state": "working"}, "reported": true});
+        let status = |ms: Value| {
+            let mut data = working.clone();
+            data["status_ms"] = ms;
+            data
+        };
+        set.apply(event(11, "status", "t1", status(json!(500))));
+        assert_eq!(set.get("t1").unwrap().status_ms, Some(500));
+        set.apply(event(12, "status", "t1", working.clone()));
+        assert_eq!(set.get("t1").unwrap().status_ms, Some(500));
+        set.apply(event(13, "status", "t1", status(json!(900))));
+        assert_eq!(set.get("t1").unwrap().status_ms, Some(900));
+        set.apply(event(14, "status", "t1", status(Value::Null)));
+        assert_eq!(set.get("t1").unwrap().status_ms, None);
     }
 
     #[test]

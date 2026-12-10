@@ -90,8 +90,18 @@ pub struct StatusData {
     pub status: Option<Status>,
     pub records: std::collections::BTreeMap<String, Status>,
     pub reported: bool,
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub status_ms: Option<Option<u64>>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
