@@ -715,6 +715,7 @@ mod tests {
             ("ctrl-g s", "mod.open:space-picker"),
             ("ctrl-g /", "mod.open:agent-machines"),
             ("ctrl-g f", "mod.open:pr-finder"),
+            ("ctrl-g a", "questions.open"),
             ("ctrl-g [", "mod.open:copy-mode"),
             ("cmd-shift-p", "app.palette"),
             ("cmd-,", "app.settings"),

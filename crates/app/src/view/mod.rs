@@ -14,6 +14,7 @@ pub mod peek;
 pub mod picker;
 pub mod popup;
 pub mod pr_finder;
+pub mod questions;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;

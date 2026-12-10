@@ -337,9 +337,14 @@ pub fn asking(
     orchestrator: &herdr_proto::Terminal,
     questions: &[(&str, &str)],
 ) -> herdr_proto::Terminal {
+    let now = crate::state::wall_ms();
     let questions: Vec<serde_json::Value> = questions
         .iter()
-        .map(|(id, question)| serde_json::json!({"id": id, "question": question, "asked_ms": 1}))
+        .map(|(id, question)| {
+            let n: u64 = id.trim_start_matches('q').parse().unwrap_or(1);
+            let asked_ms = now.saturating_sub(60_000 * (20 - n.min(19)));
+            serde_json::json!({"id": id, "question": question, "asked_ms": asked_ms})
+        })
         .collect();
     let mut t = orchestrator.clone();
     let label = t
@@ -350,6 +355,45 @@ pub fn asking(
     watch["questions"] = questions.into();
     *label = watch.to_string();
     t
+}
+
+pub fn question_contexts(fake: &crate::link::Fake, contexts: &[(&str, &str, &str)]) {
+    let list: Vec<serde_json::Value> = contexts
+        .iter()
+        .map(|(orchestration, id, context)| {
+            serde_json::json!({
+                "orchestration": orchestration,
+                "id": id,
+                "question": "",
+                "context": context,
+                "asked_ms": 1,
+            })
+        })
+        .collect();
+    exec_answers(
+        fake,
+        &["pi-questions", "list"],
+        0,
+        &serde_json::Value::from(list).to_string(),
+    );
+}
+
+pub fn exec_answers(fake: &crate::link::Fake, argv: &[&str], code: i32, stdout: &str) {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(stdout);
+    let result = herdr_proto::methods::ExecResult {
+        code: Some(code),
+        stdout: if code == 0 {
+            b64.clone()
+        } else {
+            String::new()
+        },
+        stderr: if code == 0 { String::new() } else { b64 },
+        ..Default::default()
+    };
+    fake.core()
+        .exec_by
+        .insert(argv.iter().map(|a| (*a).to_owned()).collect(), Ok(result));
 }
 
 pub fn agents_core() -> crate::link::Fake {

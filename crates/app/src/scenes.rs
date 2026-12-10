@@ -42,6 +42,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-agents-empty", shell_agents_empty),
     ("shell-alerts", shell_alerts),
     ("shell-questions", shell_questions),
+    ("shell-questions-popup", shell_questions_popup),
+    ("shell-questions-withdrawn", shell_questions_withdrawn),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -204,6 +206,88 @@ fn shell_questions(s: &mut State) {
             ("q1", "Merge #21 before the release cut?"),
             ("q2", "Drop the flaky macOS job?"),
         ],
+    ));
+    s.settle();
+}
+
+const QUESTION_CONTEXT: &str = "Worker 047 reports **#21** (the sidebar rows) is green on CI but its branch is 14 commits behind `main`, and the release cut is tomorrow at 10:00.
+
+What I verified:
+- CI on #21 passed on macOS and Linux (run 8812).
+- A rebase onto `main` conflicts in `view/sidebar.rs` only; I read both sides and the fix is mechanical.
+
+| Job | Runs | Failed |
+| --- | ---: | ---: |
+| macOS | 12 | 0 |
+| Linux | 12 | 0 |
+
+What I haven't verified: whether the e2e scenarios still pass after the rebase.
+
+It needs you because merging before the cut changes what ships tomorrow.
+
+Ways forward:
+1. Rebase, rerun CI, merge before the cut. *My recommendation.*
+2. Leave #21 for the next release.";
+
+fn questions_fake(s: &mut State) -> Fake {
+    let fake = fixtures::agents_core();
+    fixtures::question_contexts(
+        &fake,
+        &[
+            ("o1", "q1", QUESTION_CONTEXT),
+            (
+                "o1",
+                "q2",
+                "The macOS job failed 3 times this week, each on the same flaky test.",
+            ),
+        ],
+    );
+    s.connect(Box::new(fake.clone()));
+    s.settle();
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(
+        &t12,
+        &[
+            ("q1", "Merge #21 before the release cut?"),
+            ("q2", "Drop the flaky macOS job?"),
+        ],
+    ));
+    s.settle();
+    fake
+}
+
+fn shell_questions_popup(s: &mut State) {
+    questions_fake(s);
+    s.step(0.0, model::Action::Open(model::Popup::Questions));
+    s.settle();
+    s.step(0.0, model::Action::Popup(model::PopupAction::Down));
+    s.step(
+        0.0,
+        model::Action::Popup(model::PopupAction::Query("Not yet".into())),
+    );
+    s.step(0.0, model::Action::Popup(model::PopupAction::Up));
+    s.settle();
+}
+
+fn shell_questions_withdrawn(s: &mut State) {
+    let fake = questions_fake(s);
+    fixtures::exec_answers(
+        &fake,
+        &["pi-questions", "get", "o1", "q1"],
+        0,
+        r#"{"id":"q1","state":"withdrawn","reason":"Worker 047 merged it after CI passed, so it no longer needs you."}"#,
+    );
+    s.step(0.0, model::Action::Open(model::Popup::Questions));
+    s.answer = rune::TextEdit::new("Yes, rebase first");
+    s.step(
+        0.0,
+        model::Action::Popup(model::PopupAction::Query("Yes, rebase first".into())),
+    );
+    s.settle();
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(
+        &t12,
+        &[("q2", "Drop the flaky macOS job?")],
     ));
     s.settle();
 }

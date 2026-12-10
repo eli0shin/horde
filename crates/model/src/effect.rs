@@ -130,6 +130,9 @@ pub enum Effect {
         nonce: String,
     },
     WakeAt(f64),
+    ScrollHalf {
+        down: bool,
+    },
     SaveView,
     Answer {
         id: CallId,

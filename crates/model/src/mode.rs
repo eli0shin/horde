@@ -302,6 +302,15 @@ pub fn popup_key(state: &PopupState, chord: Chord) -> Option<Action> {
     let PopupState::List(popup) = state else {
         return None;
     };
+    if popup.popup == Popup::Questions {
+        return match (key, mods) {
+            (Key::Char('j'), CTRL) => list(P::Down),
+            (Key::Char('k'), CTRL) => list(P::Up),
+            (Key::Char('u'), CTRL) => list(P::ScrollUp),
+            (Key::Char('d'), CTRL) => list(P::ScrollDown),
+            _ => None,
+        };
+    }
     match (key, mods) {
         (Key::Up, Mods::NONE) => list(P::Up),
         (Key::Down, Mods::NONE) => list(P::Down),
@@ -500,6 +509,35 @@ mod tests {
             assert_eq!(key("escape"), Some(Action::Popup(PopupAction::Close)));
             assert_eq!(key("a"), None, "typing goes to the filter");
             assert_eq!(key("j"), None);
+        }
+    }
+
+    #[test]
+    fn the_questions_popup_reads_enter_ctrl_j_k_u_d_and_esc_and_types_the_rest() {
+        let s = list(Popup::Questions);
+        assert!(s.has_field());
+        for (k, a) in [
+            ("enter", PopupAction::Choose),
+            ("escape", PopupAction::Close),
+            ("ctrl-j", PopupAction::Down),
+            ("ctrl-k", PopupAction::Up),
+            ("ctrl-u", PopupAction::ScrollUp),
+            ("ctrl-d", PopupAction::ScrollDown),
+        ] {
+            assert_eq!(popup_key(&s, chord(k)), Some(Action::Popup(a)), "{k}");
+        }
+        for k in [
+            "shift-enter",
+            "up",
+            "down",
+            "pageup",
+            "pagedown",
+            "ctrl-n",
+            "ctrl-p",
+            "j",
+            "a",
+        ] {
+            assert_eq!(popup_key(&s, chord(k)), None, "{k}");
         }
     }
 

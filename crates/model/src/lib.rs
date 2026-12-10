@@ -19,6 +19,7 @@ mod owner;
 pub mod peek;
 pub mod popups;
 pub mod prs;
+pub mod questions;
 pub mod review;
 pub mod shell;
 pub mod view;

@@ -30,6 +30,7 @@ herdr-proto = { path = "../herdr-proto" }
 herdr-shared = { path = "../herdr-shared" }
 model = { path = "../model" }
 rune = { workspace = true, features = ["tooling"] }
+rune-kit = { workspace = true, features = ["markdown"] }
 wgpu = { version = "30.0.2", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

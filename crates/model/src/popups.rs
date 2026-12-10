@@ -507,6 +507,12 @@ fn entries() -> Vec<(Action, &'static str, String, &'static str)> {
             "pull request github",
         ),
         (
+            Action::Open(Popup::Questions),
+            "Agent",
+            "Answer the orchestrators' questions".into(),
+            "ask user answer orchestrator",
+        ),
+        (
             Action::Review,
             "Agent",
             "Review view".into(),

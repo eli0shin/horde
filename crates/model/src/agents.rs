@@ -193,16 +193,23 @@ pub struct Card {
 pub struct Asked {
     pub address: String,
     pub name: String,
+    pub orchestration: String,
     pub question: Question,
 }
 
 impl Asked {
     pub fn toast(&self) -> Toast {
+        let key = crate::questions::Key {
+            machine: machine_of(&self.address).map(str::to_owned),
+            orchestration: self.orchestration.clone(),
+            id: self.question.id.clone(),
+        };
         Toast::new(
             Level::Error,
             format!("{} asks you", self.name),
             self.question.question.clone(),
         )
+        .on_click(crate::Action::OpenQuestion(key))
     }
 }
 
@@ -394,7 +401,7 @@ impl Watch {
         })
     }
 
-    fn open_questions(&self) -> &[Question] {
+    pub fn open_questions(&self) -> &[Question] {
         if self.role.as_deref() == Some("orchestrator") {
             &self.questions
         } else {
@@ -524,6 +531,7 @@ impl Tracker {
                         .map(|q| Asked {
                             address: address.to_owned(),
                             name: name.clone(),
+                            orchestration: orchestration.unwrap_or("").to_owned(),
                             question: q.clone(),
                         }),
                 );

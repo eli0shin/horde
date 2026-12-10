@@ -565,6 +565,13 @@ pub struct MachineExec {
 }
 call!(MachineExec, "machine.exec", ExecResult);
 
+impl MachineExec {
+    pub fn set_input(&mut self, bytes: &[u8]) {
+        use base64::Engine;
+        self.input = Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExecResult {

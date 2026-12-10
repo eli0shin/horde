@@ -274,6 +274,8 @@ struct Ui {
     open: Vec<String>,
     open_for: Vec<(String, String, String)>,
     reveal: Option<(&'static str, String)>,
+    scroll_half: Option<bool>,
+    context_top: bool,
 }
 
 struct DividerDrag {
@@ -371,6 +373,9 @@ pub struct State {
     keys_read: Option<String>,
     pub keys_every: Duration,
     pub popup_field: TextEdit,
+    pub answer: TextEdit,
+    answer_for: Option<model::questions::Key>,
+    asking: Vec<model::questions::Asking>,
     list_cursor: Option<usize>,
     tab_revealed: Option<String>,
     pub picker_earlier: bool,
@@ -549,6 +554,9 @@ impl State {
             keys_read,
             keys_every: keyfile::EVERY,
             popup_field: TextEdit::default(),
+            answer: TextEdit::default(),
+            answer_for: None,
+            asking: Vec::new(),
             list_cursor: None,
             tab_revealed: None,
             picker_earlier: false,
@@ -931,9 +939,35 @@ impl State {
         for pick in picks {
             self.carry_out(pick);
         }
+        self.show_answer();
         self.relist(false);
         self.arm_which_key();
         handled
+    }
+
+    fn show_answer(&mut self) {
+        let questions = self.model.questions();
+        let showing =
+            self.model.mode().popup().and_then(PopupState::popup) == Some(Popup::Questions);
+        let shown = questions.shown().filter(|_| showing).map(|a| a.key.clone());
+        if shown == self.answer_for {
+            return;
+        }
+        let draft = shown.as_ref().map_or("", |k| questions.draft(k)).to_owned();
+        let end = draft.len();
+        let focused = self.answer.focused;
+        self.answer = TextEdit::new(draft);
+        self.answer.set_selection(end, end);
+        self.answer.focused = focused;
+        if let Some(key) = &shown {
+            let row = crate::view::questions::row_key(key);
+            self.ui.reveal = Some((crate::view::questions::ROWS, row));
+            let about = Some(Action::OpenQuestion(key.clone()));
+            self.toasts.shown.retain(|t| t.toast.action != about);
+        }
+        self.answer_for = shown;
+        self.ui.context_top = true;
+        self.redraw = true;
     }
 
     fn which_key_seen(&self) -> (Option<(model::Mods, bool)>, bool, bool) {
@@ -1322,6 +1356,10 @@ impl State {
                 self.tick_at = Some(self.tick_at.map_or(at, |t| t.min(at)));
                 self.wake_at(at);
             }
+            Effect::ScrollHalf { down } => {
+                self.ui.scroll_half = Some(down);
+                self.redraw = true;
+            }
             Effect::SaveView => {
                 if let Some(home) = &self.home {
                     home.save(VIEW, self.model.saved_view().to_json());
@@ -1672,6 +1710,24 @@ impl State {
         if let Some((list, row)) = self.ui.reveal.take() {
             tx.scroll_into_view_in(list, row);
         }
+        if std::mem::take(&mut self.ui.context_top) {
+            tx.scroll_to_instant(crate::view::questions::CONTEXT, 0.0, 0.0);
+        }
+        if let Some(down) = self.ui.scroll_half.take() {
+            let key = crate::view::questions::CONTEXT;
+            if let (Some(at), Some(page)) = (
+                self.wheel.offset(key, crate::view::wheel::Axis::Y),
+                self.wheel.viewport(key, crate::view::wheel::Axis::Y),
+            ) {
+                let by = page / 2.0;
+                self.wheel.scroll_to(
+                    key,
+                    crate::view::wheel::Axis::Y,
+                    if down { at + by } else { at - by },
+                    tx,
+                );
+            }
+        }
         let shown = self.model.shown_tab().map(|t| t.id.clone());
         if shown != self.tab_revealed {
             if let Some(ios) = self.ios.as_mut() {
@@ -1777,6 +1833,11 @@ impl State {
         let list = self.agents.build(&self.model, &input);
         for asked in self.agents.take_asked() {
             self.toast(asked.toast());
+        }
+        let asking = model::questions::asking(&list);
+        if asking != self.asking {
+            self.asking = asking.clone();
+            self.step(self.now, Event::Questions(asking));
         }
         if let Some(kept) = &list.space_colors {
             self.share(agents::SPACE_COLORS_KEY, json!(kept));
