@@ -3771,14 +3771,14 @@ mod tests {
             terminal: true,
         };
         s.step(1.0, held);
-        s.step(1.25, Event::Tick);
+        s.step(1.5, Event::Tick);
         s.step(2.0, Event::key(model::Chord::ctrl('g'), true));
         let title = |s: &State| s.model.which_key().map(|w| w.title);
         assert_eq!(title(&s).as_deref(), Some("ctrl-g"), "kept open");
-        s.step(6.2, Event::Tick);
+        s.step(6.45, Event::Tick);
         assert_eq!(title(&s).as_deref(), Some("ctrl-g"));
         s.redraw = false;
-        s.step(6.25, Event::Tick);
+        s.step(6.5, Event::Tick);
         assert_eq!(title(&s), None, "closed 5 s after ctrl's popup opened");
         assert!(s.redraw, "the closed popup is drawn away");
         assert!(matches!(s.model.mode(), model::Mode::Prefix { .. }));

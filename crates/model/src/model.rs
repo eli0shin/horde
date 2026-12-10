@@ -917,7 +917,7 @@ impl Model {
                     Mode::Prefix { .. } => self.prefix_reveal,
                     _ => None,
                 }
-                .unwrap_or(Reveal::after(self.now));
+                .unwrap_or(chord.spent());
                 if let Some(held) = &mut self.held {
                     held.reveal = reveal;
                 }

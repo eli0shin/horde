@@ -180,7 +180,7 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
-fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_after_5_s() {
+fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_500_ms_and_closes_after_5_s() {
     let (mut rt, _) = runtime("keybar-which-key");
     let key = focused_pane_key(&rt);
     tap(&mut rt, &key);
@@ -212,8 +212,8 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_a
     assert_eq!(title(&rt), None);
     tap(&mut rt, "keybar-prefix");
     assert_eq!(title(&rt), None, "not at once");
-    frames(&mut rt, 16);
-    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"), "at 250 ms");
+    frames(&mut rt, 31);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"), "at 500 ms");
     tap(&mut rt, "keybar-ctrl");
     assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"), "kept open");
     let row_s = rt.elements().into_iter().any(|e| {
@@ -232,24 +232,24 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_a
     tap(&mut rt, "keybar-ctrl");
     frames(&mut rt, 2);
     esc(&mut rt);
-    frames(&mut rt, 20);
-    assert_eq!(title(&rt), None, "a shortcut finished within 250 ms");
+    frames(&mut rt, 35);
+    assert_eq!(title(&rt), None, "a shortcut finished within 500 ms");
     tap(&mut rt, "keybar-ctrl");
-    frames(&mut rt, 16);
+    frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
     rt.state.ios_hardware_keyboard(true);
     frames(&mut rt, 2);
     assert_eq!(title(&rt), None);
     rt.state.ios_hardware_keyboard(false);
-    frames(&mut rt, 16);
+    frames(&mut rt, 31);
     assert_eq!(
         title(&rt).as_deref(),
         Some("ctrl"),
-        "back with the bar, as it was, 250 ms later"
+        "back with the bar, as it was, 500 ms later"
     );
     esc(&mut rt);
     tap(&mut rt, "keybar-shift");
-    frames(&mut rt, 20);
+    frames(&mut rt, 35);
     assert_eq!(title(&rt), None);
 }
 
@@ -270,7 +270,7 @@ fn a_key_typed_after_the_key_bar_s_prefix_keeps_its_popup_open() {
         model::Keymap::from_json(r#"{"global": {"ctrl-g w h": "pane.go:left"}}"#).unwrap(),
     );
     tap(&mut rt, "keybar-prefix");
-    frames(&mut rt, 16);
+    frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl-g"));
     for press in rt.state.ios_typed(KeyEvent {
         key: Key::Text("w".into()),
@@ -298,7 +298,7 @@ fn text_typed_after_an_armed_modifier_spends_its_popup_timing() {
             .and_then(|e| e.text)
     };
     tap(&mut rt, "keybar-ctrl");
-    frames(&mut rt, 16);
+    frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
     for press in rt.state.ios_typed(KeyEvent {
         key: Key::Text("hello".into()),
@@ -315,11 +315,11 @@ fn text_typed_after_an_armed_modifier_spends_its_popup_timing() {
     assert_eq!(title(&rt), None);
     tap(&mut rt, "keybar-ctrl");
     assert_eq!(title(&rt), None, "a new chord: not at once");
-    frames(&mut rt, 16);
+    frames(&mut rt, 31);
     assert_eq!(
         title(&rt).as_deref(),
         Some("ctrl"),
-        "250 ms after the new tap"
+        "500 ms after the new tap"
     );
 }
 
@@ -350,7 +350,7 @@ fn a_latched_ctrl_s_popup_stays_open_into_the_prefix_its_key_starts() {
             .hold(herdr_frontend::ios::Modifier::Ctrl),
         herdr_frontend::ios::Hold::Latched
     );
-    frames(&mut rt, 16);
+    frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
     for press in rt.state.ios_typed(KeyEvent {
         key: Key::Text("g".into()),
@@ -365,7 +365,7 @@ fn a_latched_ctrl_s_popup_stays_open_into_the_prefix_its_key_starts() {
 }
 
 #[test]
-fn a_hardware_keyboard_prefix_waits_250_ms_though_the_hidden_key_bar_was_open() {
+fn a_hardware_keyboard_prefix_waits_500_ms_though_the_hidden_key_bar_was_open() {
     let (mut rt, _) = runtime("keybar-which-key-hardware");
     let key = focused_pane_key(&rt);
     tap(&mut rt, &key);
@@ -378,7 +378,7 @@ fn a_hardware_keyboard_prefix_waits_250_ms_though_the_hidden_key_bar_was_open() 
             .and_then(|e| e.text)
     };
     tap(&mut rt, "keybar-ctrl");
-    frames(&mut rt, 16);
+    frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
     rt.state.ios_hardware_keyboard(true);
     frames(&mut rt, 1);
@@ -393,8 +393,8 @@ fn a_hardware_keyboard_prefix_waits_250_ms_though_the_hidden_key_bar_was_open() 
     frames(&mut rt, 1);
     assert!(matches!(rt.state.model.mode(), model::Mode::Prefix { .. }));
     assert_eq!(title(&rt), None, "not at once");
-    frames(&mut rt, 16);
-    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"), "at 250 ms");
+    frames(&mut rt, 31);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"), "at 500 ms");
 }
 
 #[test]
