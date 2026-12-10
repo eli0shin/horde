@@ -724,7 +724,11 @@ fn since_writes(core: &Core) -> Vec<(String, String)> {
 
 fn report_at(m: &mut Model, core: &mut Core, address: &str, state: StatusState, ms: u64) {
     let t = core.terminals.get_mut(address).expect("a terminal");
-    t.status.as_mut().expect("an agent").state = state;
+    let status = t.status.as_mut().expect("an agent");
+    if status.state == Working && state != Working {
+        t.turn += 1;
+    }
+    status.state = state;
     t.status_ms = Some(ms);
     let t = t.clone();
     drive(
@@ -756,11 +760,11 @@ fn an_agents_time_is_when_the_core_saw_it_change_not_when_this_client_first_did(
     assert_eq!(row(&list, "t2").ago, None, "the core gave no time");
     assert_eq!(
         since_label(&core, "t4"),
-        Some(format!("idle {}", NOW - 3 * 3_600_000))
+        Some(format!("idle 0 {}", NOW - 3 * 3_600_000))
     );
     assert_eq!(
         since_label(&core, "t1"),
-        Some(format!("working {}", NOW - 25 * 60_000))
+        Some(format!("working 0 {}", NOW - 25 * 60_000))
     );
     assert_eq!(since_label(&core, "t2"), None);
 
@@ -769,7 +773,7 @@ fn an_agents_time_is_when_the_core_saw_it_change_not_when_this_client_first_did(
     assert_eq!(row(&list, "t4").ago.as_deref(), Some("10m"));
     assert_eq!(
         since_label(&core, "t4"),
-        Some(format!("working {}", NOW - 10 * 60_000))
+        Some(format!("working 0 {}", NOW - 10 * 60_000))
     );
 }
 
@@ -785,7 +789,7 @@ fn the_label_is_written_once_per_change_and_another_client_reads_it() {
             .map(|(_, v)| v)
             .collect::<Vec<_>>()
     };
-    assert_eq!(t1(&core), [format!("working {}", NOW - 60 * 60_000)]);
+    assert_eq!(t1(&core), [format!("working 0 {}", NOW - 60 * 60_000)]);
     drive(&mut m, &mut core, Event::Tick);
     assert_eq!(t1(&core).len(), 1, "once per change");
 
@@ -794,8 +798,8 @@ fn the_label_is_written_once_per_change_and_another_client_reads_it() {
     assert_eq!(
         t1(&core),
         [
-            format!("working {}", NOW - 60 * 60_000),
-            format!("idle {}", NOW - 30 * 60_000)
+            format!("working 0 {}", NOW - 60 * 60_000),
+            format!("idle 1 {}", NOW - 30 * 60_000)
         ],
         "done is still done-or-idle"
     );
@@ -831,6 +835,9 @@ fn a_core_restart_that_reports_idle_again_keeps_the_earlier_time() {
     let labelled = since_writes(&core).len();
     for t in ["t1", "t4"] {
         let t = core.terminals.get_mut(t).unwrap();
+        if t.status.as_ref().unwrap().state == Working {
+            t.turn += 1;
+        }
         t.status.as_mut().unwrap().state = Idle;
         t.status_ms = Some(NOW - 60_000);
     }
@@ -840,7 +847,25 @@ fn a_core_restart_that_reports_idle_again_keeps_the_earlier_time() {
     assert_eq!(row(&list, "t1").ago.as_deref(), Some("1m"), "working then");
     assert_eq!(
         since_writes(&core)[labelled..],
-        [("t1".to_owned(), format!("idle {}", NOW - 60_000))]
+        [("t1".to_owned(), format!("idle 1 {}", NOW - 60_000))]
+    );
+}
+
+#[test]
+fn a_whole_turn_while_no_client_watched_takes_the_cores_new_time() {
+    let mut core = two_spaces();
+    changed_at(&mut core, "t4", NOW - 5 * 3_600_000);
+    connected(&mut core);
+    let labelled = since_writes(&core).len();
+    let t4 = core.terminals.get_mut("t4").unwrap();
+    t4.turn += 1;
+    t4.status_ms = Some(NOW - 3_600_000);
+    let m = connected(&mut core);
+    let list = build(&mut Tracker::default(), &m, &Opts::default());
+    assert_eq!(row(&list, "t4").ago.as_deref(), Some("1h"));
+    assert_eq!(
+        since_writes(&core)[labelled..],
+        [("t4".to_owned(), format!("idle 1 {}", NOW - 3_600_000))]
     );
 }
 
@@ -854,13 +879,13 @@ fn agents_sort_within_a_section_by_their_labelled_time() {
         let t = core.terminals.get_mut(address).unwrap();
         t.status.as_mut().unwrap().state = state;
         t.status_ms = Some(NOW - 60_000);
-        t.labels.insert(SINCE.into(), format!("working {ms}"));
+        t.labels.insert(SINCE.into(), format!("working 0 {ms}"));
     }
     let mut m = connected(&mut core);
     let list = build(&mut Tracker::default(), &m, &Opts::default());
     assert_eq!(list.rows_order, ["t2", "t1", "t4"]);
     assert_eq!(row(&list, "t1").ago.as_deref(), Some("2h"));
-    let relabel = core.label_elsewhere("t1", SINCE, &format!("working {}", NOW - 60_000));
+    let relabel = core.label_elsewhere("t1", SINCE, &format!("working 0 {}", NOW - 60_000));
     drive(&mut m, &mut core, relabel);
     let list = build(&mut Tracker::default(), &m, &Opts::default());
     assert_eq!(list.rows_order, ["t1", "t2", "t4"]);
@@ -940,7 +965,7 @@ fn remote_agents_name_their_machine_and_hide_with_it() {
     drive(&mut m, &mut core, Event::Machines(vec![view]));
     assert_eq!(
         since_label(&core, "devbox/t9"),
-        Some(format!("working {}", NOW - 60_000))
+        Some(format!("working 0 {}", NOW - 60_000))
     );
     let mut tracker = Tracker::default();
     let list = build(&mut tracker, &m, &Opts::default());

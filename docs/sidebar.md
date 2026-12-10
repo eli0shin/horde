@@ -31,10 +31,11 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
 - **Times.** An agent's time, and its order within a priority section (latest change first), is
   when herdr-core saw it move between working, needs you (blocked or error) and done-or-idle, so
   every client shows the same time however late it connected. The first Horde to see a change
-  labels the terminal `herdr.since=<working|blocked|idle> <status_ms>`, the core's time for it;
-  a remote terminal is labelled through its `machine/tN` address. The label outlives core
-  restarts, so an agent that comes back idle keeps the time it went idle, and looking at a done
-  agent doesn't change it.
+  labels the terminal `herdr.since=<working|blocked|idle> <turn> <status_ms>`, the core's turn and
+  time for it; a remote terminal is labelled through its `machine/tN` address. The label counts
+  while the phase and the turn both match, so an agent that comes back idle after a core restart
+  keeps the time it went idle, one that went through a whole turn while no Horde watched takes
+  the core's new time, and looking at a done agent doesn't change it.
 - **Status marks.** Working is a spinner that turns every 900 ms in 12 steps, at the same angle
   as every other spinner on screen (see [Spinners](#spinners)). Blocked is
   "Needs you", or a compact "!" under a priority header. Done is a dot, idle a ring.

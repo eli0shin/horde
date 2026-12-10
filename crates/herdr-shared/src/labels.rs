@@ -34,25 +34,25 @@ pub fn phase(terminal: &Terminal) -> Option<&'static str> {
     })
 }
 
-fn since_label(labels: &Labels) -> Option<(&str, u64)> {
-    let (phase, ms) = labels.get(SINCE)?.split_once(' ')?;
-    Some((phase, ms.parse().ok()?))
+fn since_label(terminal: &Terminal) -> Option<u64> {
+    let phase = phase(terminal)?;
+    let mut parts = terminal.labels.get(SINCE)?.split(' ');
+    let (labelled, turn, ms) = (parts.next()?, parts.next()?, parts.next()?);
+    let current = labelled == phase && turn.parse() == Ok(terminal.turn) && parts.next().is_none();
+    current.then(|| ms.parse().ok()).flatten()
 }
 
 pub fn since(terminal: &Terminal) -> Option<u64> {
-    let phase = phase(terminal)?;
-    match since_label(&terminal.labels) {
-        Some((labelled, ms)) if labelled == phase => Some(ms),
-        _ => terminal.status_ms,
-    }
+    phase(terminal)?;
+    since_label(terminal).or(terminal.status_ms)
 }
 
 fn since_due(terminal: &Terminal) -> Option<String> {
     let phase = phase(terminal)?;
-    if since_label(&terminal.labels).is_some_and(|(labelled, _)| labelled == phase) {
+    if since_label(terminal).is_some() {
         return None;
     }
-    Some(format!("{phase} {}", terminal.status_ms?))
+    Some(format!("{phase} {} {}", terminal.turn, terminal.status_ms?))
 }
 
 pub fn pinned(labels: &Labels) -> bool {
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(pairs(for_pin(false)), [(s(PINNED), s(""))]);
         assert_eq!(for_unread(0), None);
         assert_eq!(for_unread(3), Some(for_seen(2)));
-        assert_eq!(pairs(for_since("idle 4")), [(s(SINCE), s("idle 4"))]);
+        assert_eq!(pairs(for_since("idle 2 4")), [(s(SINCE), s("idle 2 4"))]);
     }
 
     #[test]
@@ -421,17 +421,29 @@ mod tests {
     }
 
     #[test]
-    fn the_time_is_the_labelled_change_while_the_phase_holds_else_the_cores() {
+    fn the_time_is_the_labelled_change_while_phase_and_turn_hold_else_the_cores() {
         let since_of = |state, ms, label| since(&since_agent("t1", state, ms, label));
-        assert_eq!(since_of(StatusState::Done, Some(9), "idle 4"), Some(4));
-        assert_eq!(since_of(StatusState::Error, Some(9), "blocked 4"), Some(4));
-        assert_eq!(since_of(StatusState::Working, Some(9), "idle 4"), Some(9));
+        assert_eq!(since_of(StatusState::Done, Some(9), "idle 1 4"), Some(4));
         assert_eq!(
-            since_of(StatusState::Working, Some(9), "working x"),
+            since_of(StatusState::Error, Some(9), "blocked 1 4"),
+            Some(4)
+        );
+        assert_eq!(since_of(StatusState::Working, Some(9), "idle 1 4"), Some(9));
+        assert_eq!(
+            since_of(StatusState::Idle, Some(9), "idle 0 4"),
+            Some(9),
+            "a whole turn went by unseen"
+        );
+        assert_eq!(
+            since_of(StatusState::Working, Some(9), "working 1 x"),
+            Some(9)
+        );
+        assert_eq!(
+            since_of(StatusState::Working, Some(9), "working 4"),
             Some(9)
         );
         assert_eq!(since_of(StatusState::Working, None, ""), None);
-        let mut shell = since_agent("t1", StatusState::Idle, Some(9), "idle 4");
+        let mut shell = since_agent("t1", StatusState::Idle, Some(9), "idle 1 4");
         shell.status = None;
         assert_eq!(since(&shell), None);
     }
@@ -439,20 +451,20 @@ mod tests {
     #[test]
     fn a_change_is_labelled_once_with_the_cores_time_and_tried_again_after_a_failure() {
         let mut s = SinceTracker::default();
-        let working = since_agent("t1", StatusState::Working, Some(5), "idle 2");
-        assert_eq!(s.writes([&working]), [since_write("t1", "working 5")]);
+        let working = since_agent("t1", StatusState::Working, Some(5), "idle 1 2");
+        assert_eq!(s.writes([&working]), [since_write("t1", "working 1 5")]);
         assert_eq!(s.writes([&working]), [], "in flight");
-        let echoed = since_agent("t1", StatusState::Working, Some(5), "working 5");
+        let echoed = since_agent("t1", StatusState::Working, Some(5), "working 1 5");
         assert_eq!(s.writes([&echoed]), []);
-        let restarted = since_agent("t1", StatusState::Idle, Some(8), "idle 3");
-        assert_eq!(s.writes([&restarted]), [], "still idle");
+        let restarted = since_agent("t1", StatusState::Idle, Some(8), "idle 1 3");
+        assert_eq!(s.writes([&restarted]), [], "still idle in the same turn");
         let unknown = since_agent("t2", StatusState::Working, None, "");
         let mut done = since_agent("t3", StatusState::Working, Some(5), "");
         done.state = herdr_proto::TerminalState::Finished;
         assert_eq!(s.writes([&unknown, &done]), []);
 
         let w = s.writes([&working]);
-        assert_eq!(w, [since_write("t1", "working 5")]);
+        assert_eq!(w, [since_write("t1", "working 1 5")]);
         s.failed(&w[0]);
         assert_eq!(s.writes([&working]), w, "tried again");
         assert_eq!(s.writes([]), []);
