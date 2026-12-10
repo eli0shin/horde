@@ -36,6 +36,8 @@ pub const APP_ID: &str = "com.eli0shin.horde";
 
 pub const SIZE: (f32, f32) = (1200.0, 800.0);
 
+pub const SANS: &str = "Inter";
+
 pub const SMOOTHING: FontSmoothing = if cfg!(target_os = "linux") {
     FontSmoothing::Hinted
 } else {
@@ -154,6 +156,7 @@ fn reveal(dir: &std::path::Path) {
 
 pub fn spec() -> AppSpec<State> {
     AppSpec {
+        families: (SANS, "ui-monospace"),
         scenes: scenes::SCENES,
         setup: Some(State::setup),
         poll: Some(State::poll),

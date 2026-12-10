@@ -910,9 +910,6 @@ impl Model {
             return;
         }
         let lookups = self.questions.open_on(&target);
-        if self.questions.shown().is_none() {
-            return;
-        }
         self.open_popup(PopupState::List(ListPopup::new(Popup::Questions)), fx);
         self.look_up_questions(lookups, fx);
     }

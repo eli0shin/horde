@@ -1031,9 +1031,12 @@ impl Model {
             },
             Event::Questions(open) => {
                 let showing = self.questions_showing();
+                let had = !self.questions.is_empty();
                 let lookups = self.questions.update(open, showing);
                 self.look_up_questions(lookups, fx);
-                self.close_answered_questions();
+                if had {
+                    self.close_answered_questions();
+                }
             }
         }
     }

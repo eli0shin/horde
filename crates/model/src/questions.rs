@@ -174,8 +174,11 @@ impl Questions {
                 leaving: Leaving::Checking,
             });
         }
-        if !showing && self.shown().is_none() {
+        if self.shown().is_none() {
             self.selected = None;
+            if showing {
+                self.select(&Target::Oldest);
+            }
         }
         let keep = |questions: &Questions, k: &Key| {
             questions.is_open(k) || questions.held.as_ref().is_some_and(|h| &h.asking.key == k)
@@ -537,6 +540,15 @@ mod tests {
             Some("q1"),
             "before it"
         );
+    }
+
+    #[test]
+    fn a_question_arriving_while_the_popup_shows_none_is_shown() {
+        let mut q = Questions::default();
+        q.open_on(&Target::Oldest);
+        assert!(q.shown().is_none());
+        q.update(vec![ask("t1", "q2", 2), ask("t1", "q1", 1)], true);
+        assert_eq!(q.shown().map(|a| a.key.id.as_str()), Some("q1"));
     }
 
     #[test]

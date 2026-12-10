@@ -160,8 +160,6 @@ fn row(id: &str) -> String {
 #[test]
 fn ctrl_g_a_opens_the_oldest_question_with_its_context_and_enter_sends_the_answer() {
     let (mut rt, fake) = runtime();
-    open(&mut rt);
-    assert!(!showing(&rt), "nothing to answer, nothing opens");
     ask(
         &mut rt,
         &fake,
@@ -433,4 +431,76 @@ fn ctrl_d_and_ctrl_u_scroll_the_context_half_a_page() {
     frames(&mut rt, 10);
     assert!((top(&rt) - start).abs() < 1.0);
     assert!(showing(&rt), "ctrl-d isn't the picker's close");
+}
+
+#[test]
+fn ctrl_g_a_with_nothing_open_says_no_questions_are_waiting_until_one_arrives() {
+    let (mut rt, fake) = runtime();
+    open(&mut rt);
+    assert!(showing(&rt), "it opens with nothing to answer");
+    assert_eq!(text_of(&rt, "questions-count"), "0 open · Esc");
+    assert_eq!(
+        text_of(&rt, "questions-empty"),
+        "No questions are waiting on you."
+    );
+    assert!(execs(&fake).is_empty());
+    plain(&mut rt, Key::Enter);
+    assert!(showing(&rt), "enter has nothing to send");
+
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    assert!(showing(&rt), "a question arriving keeps it open");
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
+    assert!(!has(&rt, "questions-empty"));
+    assert_eq!(text_of(&rt, "question"), "Merge #21?");
+    type_text(&mut rt, "yes");
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+    assert_eq!(rt.state.answer.text, "yes", "no key is lost to focusing");
+    ask(&mut rt, &fake, &[]);
+    assert!(!showing(&rt), "and it closes again once none are left");
+
+    open(&mut rt);
+    plain(&mut rt, Key::Escape);
+    assert!(!showing(&rt), "esc closes it");
+}
+
+#[test]
+fn the_popup_reads_in_the_terminal_font_size_and_weight() {
+    let (mut rt, fake) = runtime();
+    rt.state.with_settings(Settings {
+        font_size: 19.0,
+        ..Settings::fixture()
+    });
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    open(&mut rt);
+    let terminal = rt.state.face(2.0).style();
+    let style = |key: &str| {
+        let e = rt
+            .elements()
+            .into_iter()
+            .find(|e| (e.key.as_deref() == Some(key) || e.path.ends_with(key)) && !e.exiting)
+            .unwrap_or_else(|| panic!("no {key}"));
+        let t = e.text_style.unwrap_or_else(|| panic!("{key} has no text"));
+        (t.size, t.weight, t.line_height)
+    };
+    let want = (terminal.size, 400.0, terminal.line_height);
+    assert!(want.0 > 18.0, "{want:?}");
+    assert_eq!(style(&format!("{}/question", row("q1"))), want, "a row");
+    assert_eq!(style("question"), want, "the question");
+    assert_eq!(style("popup-filter"), want, "the answer");
+    let context = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.contains("/context/") && e.text.is_some() && !e.exiting)
+        .and_then(|e| e.text_style)
+        .expect("the context's text");
+    assert_eq!(
+        (context.size, context.weight, context.line_height),
+        want,
+        "the context"
+    );
+    assert_eq!(
+        rt.font_families().1,
+        rt.state.font.families(),
+        "inline code is set in the terminal font too"
+    );
 }
