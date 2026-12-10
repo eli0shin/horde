@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.8.5
+
+### Patch Changes
+
+- [#212](https://github.com/eli0shin/horde/pull/212) [`8d0f320`](https://github.com/eli0shin/horde/commit/8d0f32069e2b2a72c921c6eb3225f58a7bbde521) Thanks [@eli0shin](https://github.com/eli0shin)! - An agent that changes state while Horde is open now shows the time it changed, instead of the time of its previous state. Other devices reading that time see the right one too. Needs herdr-core 0.1.23.
+
 ## 0.8.4
 
 ### Patch Changes
