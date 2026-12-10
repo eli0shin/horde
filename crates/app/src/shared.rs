@@ -1,13 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use model::agents::{self, Changed};
-use serde_json::{Map, Value, json};
+use model::agents;
+use serde_json::{Map, Value};
 
 use crate::home::Home;
 
 pub const SHARED: &str = "shared.json";
-pub const TIMES: &str = "agents.json";
 
 pub const SIDEBAR_PX: f32 = 366.0;
 pub const SIDEBAR_MIN: f32 = 200.0;
@@ -103,17 +102,6 @@ pub fn clamp_sidebar(px: f32) -> f32 {
     }
 }
 
-pub fn load_times(home: Option<&Path>) -> BTreeMap<String, Changed> {
-    home.and_then(|home| std::fs::read_to_string(home.join(TIMES)).ok())
-        .and_then(|text| object(&text))
-        .and_then(|o| serde_json::from_value(o.get("changed")?.clone()).ok())
-        .unwrap_or_default()
-}
-
-pub fn times_json(times: &BTreeMap<String, Changed>) -> String {
-    serde_json::to_string_pretty(&json!({ "changed": times })).expect("times always serialize")
-}
-
 pub fn save(home: Option<&Home>, shared: &Shared) {
     if let Some(home) = home {
         home.save(SHARED, shared.to_json());
@@ -123,6 +111,7 @@ pub fn save(home: Option<&Home>, shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
@@ -154,16 +143,6 @@ mod tests {
         assert_eq!(shared.space_colors()["sp2"], "#123456");
         assert_eq!(shared.sidebar_px(), SIDEBAR_MAX, "kept in range");
         assert!(shared.sidebar_hidden());
-        let mut times = BTreeMap::new();
-        times.insert(
-            "t1".to_owned(),
-            Changed {
-                s: "idle".into(),
-                at: 1794116789525,
-            },
-        );
-        std::fs::write(dir.join(TIMES), times_json(&times)).unwrap();
-        assert_eq!(load_times(Some(&dir)), times);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -176,7 +155,6 @@ mod tests {
         assert_eq!(shared.sidebar_px(), SIDEBAR_PX);
         assert!(!shared.sidebar_hidden());
         assert!(shared.space_colors().is_empty());
-        assert!(load_times(Some(&dir.join("home"))).is_empty());
         assert!(shared.hidden_machines().is_empty());
         let mut shared = shared;
         assert!(shared.set("agents.sort", json!("grouped")));

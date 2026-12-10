@@ -5,7 +5,7 @@ use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures::{self, agents_core};
 use herdr_frontend::home::Home;
 use herdr_frontend::link::{Fake, Offline};
-use herdr_frontend::shared::{SHARED, TIMES};
+use herdr_frontend::shared::SHARED;
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{SIZE, State, app};
 use herdr_proto::StatusState;
@@ -496,7 +496,6 @@ fn a_fresh_home_starts_from_the_defaults_and_keeps_its_own_after() {
     assert_eq!(file["space.colors"]["sp-1"], "ansi6");
     assert_eq!(file["space.colors"]["sp-2"], "ansi3");
     assert_eq!(file["dotfiles.agents.order"]["addresses"][0], "t15");
-    eventually(&dir, TIMES, |v| v["changed"]["t10"]["s"] == "working");
 
     click(&mut rt, "ag-sort");
     click(&mut rt, "sort-menu/sort-grouped");

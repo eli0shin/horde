@@ -237,7 +237,6 @@ fn the_machine_filter_lists_machines_and_space_hides_one_in_the_shared_state() {
     assert_eq!(list(&rt).popup, Popup::AgentMachines);
     assert_hidden(&dir, serde_json::json!(["devbox"]));
     assert!(!agents(&rt).contains(&"devbox/t1".to_owned()));
-    assert!(rt.state.agents.changed.contains_key("devbox/t1"));
     assert_eq!(text_of(&rt, "ag-machines-hidden"), "1 hidden");
 
     letter(&mut rt, 'k');

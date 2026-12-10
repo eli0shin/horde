@@ -158,7 +158,7 @@ cursor under popups (§1), `cmd-shift-l` (§1), the picker's spinner and the key
 | Row layout (two lines, live edge, focused wash and outline) | Pass | [`06-agents-list--04-look-at-done`](images/parity/06-agents-list--04-look-at-done.jpg) |
 | Status marks | Pass | spinner, "!" pill, dot and ring match in every e2e sidebar |
 | Row title | Pass | |
-| Times survive restarts, 30 s refresh | Pass | `agents.json` in the state folder |
+| Times survive restarts, 30 s refresh | Pass | The `herdr.since` label on each terminal |
 | Sub-agents nest, peek on click, fold | Pass | |
 | Pi orchestrator and worker nesting | Pass | |
 | Jump labels on every row | Pass | [`07-agent-navigation--05-jump-bar`](images/parity/07-agent-navigation--05-jump-bar.jpg) |
@@ -283,7 +283,7 @@ panel buttons ([`14-panels--01-a-shell-tab`](images/parity/14-panels--01-a-shell
 
 | Item | Verdict | Notes |
 | --- | --- | --- |
-| Mod storage: the Agents list's times and pins, the tab bar's panel memory | Intentional | Times are in `agents.json` in Horde's state folder (§6). Pins are core labels. There are no panels to remember |
+| Mod storage: the Agents list's times and pins, the tab bar's panel memory | Intentional | Times and pins are core labels (`herdr.since`, `herdr.pinned`). There are no panels to remember |
 | Layout clicks persist: the sidebar's shown state and width survive restarts | Pass | |
 | `view.json`: space, tab, pane, zoom, settled tabs, recent spaces, seen attention | Pass | [`19-housekeeping--03-restart`](images/parity/19-housekeeping--03-restart.jpg) (both reopen on the blocked agent's tab) |
 

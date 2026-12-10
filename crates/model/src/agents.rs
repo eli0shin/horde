@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use herdr_proto::{StatusState, Terminal};
 use herdr_shared::{Displayed, labels, machine_of};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::Model;
@@ -13,7 +12,6 @@ pub const SORT_KEY: &str = "agents.sort";
 pub const ORDER_KEY: &str = "dotfiles.agents.order";
 pub const HIDDEN_MACHINES_KEY: &str = "dotfiles.agents.hidden-machines";
 pub const SPACE_COLORS_KEY: &str = "space.colors";
-pub const FORGET_AFTER_MS: u64 = 30 * 86_400_000;
 pub const REFRESH_EVERY: f64 = 30.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -189,16 +187,8 @@ pub struct Card {
     pub watch: Option<Watch>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Changed {
-    pub s: String,
-    pub at: u64,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tracker {
-    pub changed: BTreeMap<String, Changed>,
-    pub dirty: bool,
     held: Option<(String, u8)>,
     pub folded: BTreeSet<String>,
     seqs: BTreeMap<String, (Option<StatusState>, u64)>,
@@ -432,6 +422,7 @@ struct Agent<'a> {
     status: Displayed,
     program: Program,
     title: &'a str,
+    since: u64,
     seq: u64,
     pinned: bool,
     focused: bool,
@@ -464,47 +455,10 @@ pub(crate) fn parent_of<'a>(world: &'a World, t: &'a Terminal) -> Option<&'a str
 }
 
 impl Tracker {
-    pub fn with_times(changed: BTreeMap<String, Changed>) -> Tracker {
-        Tracker {
-            changed,
-            ..Tracker::default()
-        }
-    }
-
     pub fn toggle_fold(&mut self, address: &str) {
         if !self.folded.remove(address) {
             self.folded.insert(address.to_owned());
         }
-    }
-
-    fn track(&mut self, everyone: &[Agent], now: u64) {
-        let mut dirty = false;
-        for a in everyone {
-            let s = match a.status {
-                Displayed::Done | Displayed::Idle => "idle",
-                Displayed::Working => "working",
-                Displayed::Blocked => "blocked",
-            };
-            if self.changed.get(a.address).is_some_and(|c| c.s == s) {
-                continue;
-            }
-            self.changed.insert(
-                a.address.to_owned(),
-                Changed {
-                    s: s.to_owned(),
-                    at: now,
-                },
-            );
-            dirty = true;
-        }
-        if !dirty {
-            return;
-        }
-        let listed: BTreeSet<&str> = everyone.iter().map(|a| a.address).collect();
-        self.changed.retain(|k, c| {
-            listed.contains(k.as_str()) || now.saturating_sub(c.at) <= FORGET_AFTER_MS
-        });
-        self.dirty = true;
     }
 
     fn seq(&mut self, address: &str, word: Option<&StatusState>) -> u64 {
@@ -547,10 +501,6 @@ impl Tracker {
         } else {
             rank(Some(a.status))
         }
-    }
-
-    fn since(&self, address: &str) -> u64 {
-        self.changed.get(address).map_or(0, |c| c.at)
     }
 
     pub fn build(&mut self, model: &Model, input: &Input) -> List {
@@ -610,6 +560,7 @@ impl Tracker {
                         status,
                         program: prog,
                         title,
+                        since: record.and_then(labels::since).unwrap_or(0),
                         seq,
                         pinned: record.is_some_and(|t| labels::pinned(&t.labels)),
                         focused,
@@ -628,7 +579,6 @@ impl Tracker {
             .collect();
         let listed: BTreeMap<&str, Displayed> =
             everyone.iter().map(|a| (a.address, a.status)).collect();
-        self.track(&everyone, input.now_ms);
         self.hold(&visible);
         let by_priority = input.sort == Sort::Priority;
 
@@ -736,7 +686,7 @@ impl Tracker {
             list.sort_by(|x, y| {
                 rank_of(y)
                     .cmp(&rank_of(x))
-                    .then(self.since(y.address).cmp(&self.since(x.address)))
+                    .then(y.since.cmp(&x.since))
                     .then(y.seq.cmp(&x.seq))
             });
         }
@@ -912,7 +862,6 @@ impl Tracker {
                 let full = by_priority || a.pinned;
                 let watch = watches.get(a.address);
                 let space = (line.is_none() && full).then(|| a.space_name.clone());
-                let when = self.since(a.address);
                 let edge = if line.is_some() {
                     None
                 } else if ws > 0 {
@@ -940,7 +889,7 @@ impl Tracker {
                     workers: ws,
                     prs: watch.and_then(Watch::chip),
                     machine: machine_of(a.address).map(str::to_owned),
-                    ago: (when > 0).then(|| duration(input.now_ms.saturating_sub(when))),
+                    ago: (a.since > 0).then(|| duration(input.now_ms.saturating_sub(a.since))),
                     line,
                     fold,
                 }
