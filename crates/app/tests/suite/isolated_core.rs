@@ -501,3 +501,77 @@ fn a_pane_renamed_here_shows_in_the_document_as_herdr_app_reads_it() {
     });
     drop(rt);
 }
+
+#[test]
+fn a_live_status_change_times_the_agent_from_the_cores_new_status_ms() {
+    let Some(core) = IsolatedCore::new() else {
+        return;
+    };
+    let conn = Connection::open(&core.transport(), &ConnectOptions::default()).expect("connect");
+    let go = core.folder().join("go");
+    let script = format!(
+        "printf '\\033]7501;state=working:app=pi\\033\\\\'; \
+         while [ ! -e '{}' ]; do sleep 0.05; done; \
+         printf '\\033]7501;state=idle:app=pi\\033\\\\'; exec cat",
+        go.display()
+    );
+    let a = run(&conn, &core, &script, None);
+    write_doc(
+        &conn,
+        json!({"spaces": [{
+            "id": "sp-1", "name": "isolated", "folder": core.folder().display().to_string(),
+            "tabs": [tab("tb-1", "work", split("tb-1", "row", vec![pane("pn-a", &a)]))],
+        }]}),
+    );
+    let since = |conn: &Connection| {
+        record(conn, &a)
+            .label(herdr_shared::labels::SINCE)
+            .map(str::to_owned)
+    };
+
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(Live::new(core.transport())));
+    until(&mut rt, "the working agent's time label", |_| {
+        since(&conn).is_some()
+    });
+    let working = record(&conn, &a);
+    let then = working
+        .status_ms
+        .expect("the core timed the working report");
+    assert_eq!(
+        since(&conn),
+        Some(format!("working {} {then}", working.turn))
+    );
+
+    std::fs::write(&go, "").unwrap();
+    until(&mut rt, "the idle time label for the core's turn", |_| {
+        let r = record(&conn, &a);
+        since(&conn).is_some_and(|v| v.starts_with(&format!("idle {} ", r.turn)))
+    });
+    let idle = record(&conn, &a);
+    let now = idle.status_ms.expect("the core timed the idle report");
+    assert!(now > then, "{now} after {then}");
+    assert_eq!(since(&conn), Some(format!("idle {} {now}", idle.turn)));
+
+    until(&mut rt, "the row to take the new time", |rt| {
+        rt.state
+            .model
+            .world()
+            .terminal(&a)
+            .and_then(herdr_shared::labels::since)
+            == Some(now)
+    });
+    let row = rt
+        .state
+        .list
+        .rows
+        .iter()
+        .find_map(|r| match r {
+            model::agents::Row::Agent(row) if row.address == a => Some(row),
+            _ => None,
+        })
+        .expect("the agent's row");
+    assert!(row.ago.is_some());
+    drop(rt);
+}
