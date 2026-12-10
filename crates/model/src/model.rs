@@ -494,6 +494,10 @@ impl Model {
         self.reveals().find(|r| r.shown(self.now))
     }
 
+    fn chord_reveal(&self) -> Reveal {
+        self.reveals().next().unwrap_or(Reveal::after(self.now))
+    }
+
     fn which_key_due(&self) -> Option<f64> {
         self.reveals()
             .filter_map(|r| r.due(self.now))
@@ -898,17 +902,18 @@ impl Model {
                 }
             }
             Event::Key { press, terminal } => {
-                let open = self.open_reveal();
-                if let Some(held) = &mut self.held {
-                    held.reveal = Reveal::after(self.now);
-                }
-                self.key(press, terminal, open, fx);
+                let chord = self.chord_reveal();
+                self.key(press, terminal, chord, fx);
                 let reveal = match self.mode {
                     Mode::Prefix { .. } => self.prefix_reveal,
                     _ => None,
-                };
+                }
+                .unwrap_or(Reveal::after(self.now));
+                if let Some(held) = &mut self.held {
+                    held.reveal = reveal;
+                }
                 if let Some(armed) = &mut self.armed {
-                    armed.reveal = reveal.unwrap_or(Reveal::after(self.now));
+                    armed.reveal = reveal;
                 }
                 self.wake_which_key(fx);
             }
@@ -1712,7 +1717,7 @@ impl Model {
         }
     }
 
-    fn key(&mut self, press: Press, terminal: bool, open: Option<Reveal>, fx: &mut Effects) {
+    fn key(&mut self, press: Press, terminal: bool, chord: Reveal, fx: &mut Effects) {
         let reset = Chord::new(
             Key::Escape,
             Mods {
@@ -1733,7 +1738,7 @@ impl Model {
                     let action = action.clone();
                     self.run_key(action, fx);
                 }
-                Lookup::Pending => self.wait_for_more(vec![press], terminal, open),
+                Lookup::Pending => self.wait_for_more(vec![press], terminal, chord),
                 Lookup::Program | Lookup::None => fx.handled = false,
             },
             Mode::Prefix { .. } if press.matches(&Chord::new(Key::Escape, Mods::default())) => {}
@@ -1744,13 +1749,13 @@ impl Model {
                         let action = action.clone();
                         self.run_key(action, fx);
                     }
-                    Lookup::Pending => self.wait_for_more(keys, terminal, open),
+                    Lookup::Pending => self.wait_for_more(keys, terminal, chord),
                     Lookup::Program | Lookup::None
                         if press.matches(&Chord::plain(Key::Backspace)) =>
                     {
                         keys.truncate(keys.len().saturating_sub(2));
                         if !keys.is_empty() {
-                            self.wait_for_more(keys, terminal, open);
+                            self.wait_for_more(keys, terminal, chord);
                         }
                     }
                     Lookup::Program | Lookup::None => {}
@@ -1818,9 +1823,9 @@ impl Model {
         }
     }
 
-    fn wait_for_more(&mut self, keys: Vec<Press>, terminal: bool, open: Option<Reveal>) {
+    fn wait_for_more(&mut self, keys: Vec<Press>, terminal: bool, chord: Reveal) {
         self.mode = Mode::Prefix { keys, terminal };
-        self.prefix_reveal = Some(Reveal::next(open, self.now));
+        self.prefix_reveal = Some(chord);
     }
 
     fn modifiers(&mut self, mods: Mods, terminal: bool, fx: &mut Effects) {
@@ -1829,8 +1834,8 @@ impl Model {
             return;
         }
         let reveal = match self.held {
-            Some(held) if held.mods == mods => held.reveal,
-            held => Reveal::next(held.map(|h| h.reveal), self.now),
+            Some(held) => held.reveal,
+            None => Reveal::after(self.now),
         };
         self.held = Some(Held {
             mods,
@@ -1845,10 +1850,7 @@ impl Model {
             self.armed = None;
             return;
         }
-        let reveal = match self.armed {
-            Some(armed) if (armed.mods, armed.prefix) == (mods, prefix) => armed.reveal,
-            _ => Reveal::next(self.open_reveal(), self.now),
-        };
+        let reveal = self.chord_reveal();
         self.armed = Some(Armed {
             mods,
             prefix,

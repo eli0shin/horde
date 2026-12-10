@@ -17,13 +17,6 @@ impl Reveal {
         }
     }
 
-    pub(crate) fn next(shown: Option<Reveal>, now: f64) -> Reveal {
-        match shown {
-            Some(reveal) if reveal.shown(now) => Reveal { opens: now },
-            _ => Reveal::after(now),
-        }
-    }
-
     pub(crate) fn shown(&self, now: f64) -> bool {
         self.opens <= now && now < self.closes()
     }

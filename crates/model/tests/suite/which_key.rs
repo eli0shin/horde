@@ -108,16 +108,24 @@ fn a_shortcut_finished_under_250_ms_never_shows_it() {
         assert_eq!(m.which_key(), None, "at {now}");
     }
     at(&mut m, 20.0, "ctrl-g");
-    at(&mut m, 20.2, "w");
-    tick(&mut m, 20.0 + OPEN_DELAY);
-    assert_eq!(m.which_key(), None, "a further level waits its own 250 ms");
-    at(&mut m, 20.4, "h");
-    tick(&mut m, 20.2 + OPEN_DELAY);
+    let fx = at(&mut m, 20.1, "w");
+    assert_eq!(
+        wakes(&fx),
+        [20.0 + OPEN_DELAY],
+        "the prefix's 250 ms carries on"
+    );
+    at(&mut m, 20.2, "h");
     assert_eq!(*m.mode(), Mode::Normal);
+    tick(&mut m, 20.0 + OPEN_DELAY);
     assert_eq!(m.which_key(), None);
-    at(&mut m, 30.0, "ctrl-g w");
+    at(&mut m, 30.0, "ctrl-g");
+    at(&mut m, 30.2, "w");
     tick(&mut m, 30.0 + OPEN_DELAY);
-    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g w"));
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g w"),
+        "at 250 ms from ctrl-g, not from w"
+    );
 }
 
 #[test]
@@ -148,7 +156,7 @@ fn the_popup_closes_5_s_after_it_opens_and_the_prefix_stays_pending() {
 }
 
 #[test]
-fn a_further_level_or_backspace_keeps_it_open_and_restarts_the_5_s() {
+fn a_further_level_or_backspace_changes_its_contents_and_never_its_timing() {
     let mut core = one_tab();
     let mut m = connected(&mut core);
     m.set_keymap(
@@ -157,6 +165,7 @@ fn a_further_level_or_backspace_keeps_it_open_and_restarts_the_5_s() {
         )
         .unwrap(),
     );
+    let closes = 10.0 + OPEN_DELAY + OPEN_FOR;
     at(&mut m, 10.0, "ctrl-g");
     tick(&mut m, 10.0 + OPEN_DELAY);
     let fx = at(&mut m, 14.0, "w");
@@ -165,20 +174,19 @@ fn a_further_level_or_backspace_keeps_it_open_and_restarts_the_5_s() {
         Some("ctrl-g w"),
         "kept open"
     );
-    assert_eq!(wakes(&fx), [14.0 + OPEN_FOR]);
-    tick(&mut m, 18.9);
-    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g w"));
-    let fx = at(&mut m, 18.9, "backspace");
+    assert_eq!(wakes(&fx), [closes], "the 5 s from when it opened");
+    let fx = at(&mut m, 15.0, "backspace");
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"), "kept open");
-    assert_eq!(wakes(&fx), [18.9 + OPEN_FOR]);
-    tick(&mut m, 19.0);
+    assert_eq!(wakes(&fx), [closes]);
+    tick(&mut m, closes - 0.01);
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
-    tick(&mut m, 18.9 + OPEN_FOR);
+    tick(&mut m, closes);
     assert_eq!(m.which_key(), None);
     at(&mut m, 30.0, "w");
-    assert_eq!(m.which_key(), None, "closed, so the level waits 250 ms");
     tick(&mut m, 30.0 + OPEN_DELAY);
-    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g w"));
+    tick(&mut m, 40.0);
+    assert_eq!(m.which_key(), None, "one popup per chord: it stays closed");
+    assert!(matches!(m.mode(), Mode::Prefix { keys, .. } if keys.len() == 2));
 }
 
 #[test]
@@ -263,18 +271,58 @@ fn a_held_modifier_s_popup_closes_5_s_after_it_opens() {
     hold(&mut m, 21.0, "ctrl");
     tick(&mut m, opens + OPEN_FOR);
     assert_eq!(m.which_key(), None, "closed while still held");
+    hold(&mut m, 26.0, "ctrl-shift");
+    tick(&mut m, 27.0);
+    assert_eq!(m.which_key(), None, "the same chord: ctrl never went up");
+    at(&mut m, 27.0, "ctrl-g");
+    tick(&mut m, 28.0);
+    assert_eq!(m.which_key(), None, "nor does its prefix reopen it");
+    at(&mut m, 28.0, "escape");
+    hold(&mut m, 29.0, "");
     hold(&mut m, 30.0, "ctrl-shift");
     tick(&mut m, 30.0 + OPEN_DELAY);
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-shift"));
-    hold(&mut m, 31.0, "ctrl");
-    tick(&mut m, 30.0 + OPEN_DELAY + OPEN_FOR);
+    let fx = hold(&mut m, 31.0, "ctrl");
     assert_eq!(
         title(m.which_key()).as_deref(),
         Some("ctrl"),
-        "a change while open restarts the 5 s"
+        "new contents"
     );
-    tick(&mut m, 31.0 + OPEN_FOR);
+    assert_eq!(wakes(&fx), [30.0 + OPEN_DELAY + OPEN_FOR], "the same 5 s");
+    tick(&mut m, 30.0 + OPEN_DELAY + OPEN_FOR);
     assert_eq!(m.which_key(), None);
+}
+
+#[test]
+fn ctrl_held_100_ms_then_g_opens_the_ctrl_g_popup_250_ms_after_ctrl() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    hold(&mut m, 20.0, "ctrl");
+    let fx = at(&mut m, 20.1, "ctrl-g");
+    assert_eq!(
+        wakes(&fx),
+        [20.0 + OPEN_DELAY],
+        "ctrl's 250 ms carries over"
+    );
+    assert_eq!(m.which_key(), None);
+    tick(&mut m, 20.2);
+    assert_eq!(m.which_key(), None, "not before 250 ms from ctrl");
+    tick(&mut m, 20.0 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g"),
+        "150 ms after g"
+    );
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR - 0.1);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR);
+    assert_eq!(m.which_key(), None, "5 s after it opened");
+    assert!(matches!(m.mode(), Mode::Prefix { .. }));
+    hold(&mut m, 30.0, "ctrl");
+    at(&mut m, 30.1, "ctrl-g");
+    at(&mut m, 30.2, "t");
+    tick(&mut m, 30.0 + OPEN_DELAY);
+    assert_eq!(m.which_key(), None, "finished within 250 ms of ctrl");
 }
 
 #[test]
@@ -291,11 +339,11 @@ fn ctrl_held_300_ms_then_g_shows_the_ctrl_g_popup_at_once() {
         Some("ctrl-g"),
         "in the same step: no new 250 ms"
     );
-    assert!(wakes(&fx).iter().all(|&at| at > 20.3));
-    tick(&mut m, 20.3 + OPEN_FOR - 0.1);
+    assert_eq!(wakes(&fx), [20.0 + OPEN_DELAY + OPEN_FOR]);
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR - 0.01);
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
-    tick(&mut m, 20.3 + OPEN_FOR);
-    assert_eq!(m.which_key(), None, "its 5 s from g");
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR);
+    assert_eq!(m.which_key(), None, "5 s from when ctrl's popup opened");
 }
 
 #[test]
@@ -399,7 +447,9 @@ fn armed_key_bar_modifiers_show_after_250_ms_and_close_after_5_s() {
     arm(&mut m, 3.0, shift, true);
     let w = m.which_key_armed(shift, true, true).expect("⌃G and shift");
     assert_eq!(label(&w, "q").as_deref(), Some("Close tab"));
-    tick(&mut m, 3.0 + OPEN_FOR);
+    tick(&mut m, 1.0 + OPEN_DELAY + OPEN_FOR - 0.01);
+    assert!(m.which_key_armed(shift, true, true).is_some(), "one popup");
+    tick(&mut m, 1.0 + OPEN_DELAY + OPEN_FOR);
     assert_eq!(m.which_key_armed(shift, true, true), None, "closed at 5 s");
     arm(&mut m, 10.0, Mods::NONE, false);
     arm(&mut m, 11.0, ctrl, false);
@@ -456,13 +506,13 @@ fn a_key_typed_from_the_bar_keeps_its_popup_open_into_the_prefix() {
         Some("ctrl-g ctrl"),
         "a latched ctrl's popup kept open into the prefix"
     );
-    tick(&mut m, 4.9 + OPEN_FOR - 0.1);
+    tick(&mut m, 4.6 + OPEN_DELAY + OPEN_FOR - 0.01);
     assert!(m.which_key_armed(ctrl, false, true).is_some());
-    tick(&mut m, 4.9 + OPEN_FOR);
+    tick(&mut m, 4.6 + OPEN_DELAY + OPEN_FOR);
     assert_eq!(
         m.which_key_armed(ctrl, false, true),
         None,
-        "the 5 s restarted"
+        "5 s from when ctrl's popup opened"
     );
     at(&mut m, 10.0, "escape");
     arm(&mut m, 10.0, Mods::NONE, true);

@@ -3682,7 +3682,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_prefix_typed_with_ctrl_held_redraws_when_its_popup_closes_at_5_s() {
+    fn a_prefix_typed_with_ctrl_held_redraws_when_its_popup_closes() {
         let mut s = State::default();
         let ctrl = model::Mods {
             ctrl: true,
@@ -3697,12 +3697,11 @@ mod tests {
         s.step(2.0, Event::key(model::Chord::ctrl('g'), true));
         let title = |s: &State| s.model.which_key().map(|w| w.title);
         assert_eq!(title(&s).as_deref(), Some("ctrl-g"), "kept open");
-        s.step(2.25, Event::Tick);
-        s.step(6.9, Event::Tick);
+        s.step(6.2, Event::Tick);
         assert_eq!(title(&s).as_deref(), Some("ctrl-g"));
         s.redraw = false;
-        s.step(7.0, Event::Tick);
-        assert_eq!(title(&s), None, "closed at 5 s");
+        s.step(6.25, Event::Tick);
+        assert_eq!(title(&s), None, "closed 5 s after ctrl's popup opened");
         assert!(s.redraw, "the closed popup is drawn away");
         assert!(matches!(s.model.mode(), model::Mode::Prefix { .. }));
     }

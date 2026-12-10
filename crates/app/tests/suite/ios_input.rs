@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
-use herdr_frontend::ios::{AppKey, Device, FONT_MAX, Ios, Machines};
+use herdr_frontend::ios::{AppKey, Device, FONT_MAX, Ios, Machines, Request};
 use herdr_frontend::link::Offline;
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
@@ -192,6 +192,18 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_a
             .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
             .and_then(|e| e.text)
     };
+    let esc = |rt: &mut Runtime<State>| {
+        tap(rt, "keybar-esc");
+        for request in rt.state.take_ios_requests() {
+            if let Request::Keys(presses) = request {
+                for press in presses {
+                    rt.key(press.event);
+                }
+            }
+        }
+        rt.state.settle();
+        frames(rt, 1);
+    };
     let later = |rt: &mut Runtime<State>, secs: f64| {
         rt.invalidate();
         rt.frame(secs);
@@ -215,11 +227,11 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_a
     assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"));
     later(&mut rt, 0.2);
     assert_eq!(title(&rt), None, "closed at 5 s");
-    tap(&mut rt, "keybar-esc");
+    esc(&mut rt);
     assert_eq!(title(&rt), None);
     tap(&mut rt, "keybar-ctrl");
     frames(&mut rt, 2);
-    tap(&mut rt, "keybar-esc");
+    esc(&mut rt);
     frames(&mut rt, 20);
     assert_eq!(title(&rt), None, "a shortcut finished within 250 ms");
     tap(&mut rt, "keybar-ctrl");
@@ -235,7 +247,7 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_a
         Some("ctrl"),
         "back with the bar, as it was, 250 ms later"
     );
-    tap(&mut rt, "keybar-esc");
+    esc(&mut rt);
     tap(&mut rt, "keybar-shift");
     frames(&mut rt, 20);
     assert_eq!(title(&rt), None);

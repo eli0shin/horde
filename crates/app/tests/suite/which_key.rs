@@ -251,3 +251,23 @@ fn ctrl_held_300_ms_then_g_shows_the_ctrl_g_popup_in_the_frame_g_lands() {
     );
     assert_eq!(row(&rt, "t").as_deref(), Some("New tab"));
 }
+
+#[test]
+fn ctrl_held_100_ms_then_g_shows_the_ctrl_g_popup_250_ms_after_ctrl() {
+    let mut rt = runtime();
+    hold(&mut rt, CTRL);
+    frames(&mut rt, 5);
+    press(&mut rt, Key::Text("g".into()), CTRL);
+    assert!(element(&rt, "which-key").is_none());
+    frames(&mut rt, BEFORE_OPEN - 7);
+    assert!(
+        element(&rt, "which-key").is_none(),
+        "not before 250 ms from ctrl"
+    );
+    frames(&mut rt, OPEN - BEFORE_OPEN);
+    assert_eq!(
+        text(&rt, "which-key-title"),
+        "ctrl-g",
+        "250 ms from ctrl, not from g"
+    );
+}
