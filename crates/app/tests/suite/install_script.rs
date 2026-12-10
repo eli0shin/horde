@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::support::child;
 
@@ -96,13 +97,7 @@ fn make_release(version: &str) -> PathBuf {
     let files = dir.join(format!("download/v{version}"));
     let dmg = format!("horde-{version}-macos.dmg");
     std::fs::create_dir_all(&files).unwrap();
-    ok(Command::new("hdiutil")
-        .args([
-            "create", "-quiet", "-volname", "Horde", "-format", "UDZO", "-ov",
-        ])
-        .arg("-srcfolder")
-        .arg(&stage)
-        .arg(files.join(&dmg)));
+    make_dmg(&stage, &files.join(&dmg));
     ok(Command::new("sh").arg("-c").arg(format!(
         "cd '{}' && shasum -a 256 {dmg} > {dmg}.sha256",
         files.display()
@@ -114,6 +109,28 @@ fn make_release(version: &str) -> PathBuf {
     )
     .unwrap();
     dir
+}
+
+fn make_dmg(stage: &Path, dmg: &Path) {
+    const ATTEMPTS: u32 = 5;
+    let mut command = Command::new("hdiutil");
+    command
+        .args(["create", "-volname", "Horde", "-format", "UDZO", "-ov"])
+        .arg("-srcfolder")
+        .arg(stage)
+        .arg(dmg);
+    for attempt in 1..=ATTEMPTS {
+        let out = child::output(&mut command);
+        if out.status.success() {
+            return;
+        }
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert!(
+            said.contains("Resource busy") && attempt < ATTEMPTS,
+            "{command:?} (attempt {attempt} of {ATTEMPTS}): {said}"
+        );
+        std::thread::sleep(Duration::from_secs(attempt.into()));
+    }
 }
 
 fn damaged_release() -> PathBuf {
