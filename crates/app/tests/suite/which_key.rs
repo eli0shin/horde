@@ -20,8 +20,8 @@ fn frames(rt: &mut Runtime<State>, n: usize) {
     }
 }
 
-const BEFORE_OPEN: usize = 13;
-const OPEN: usize = 16;
+const BEFORE_OPEN: usize = 28;
+const OPEN: usize = 32;
 
 fn later(rt: &mut Runtime<State>, secs: f64) {
     rt.invalidate();
@@ -81,16 +81,16 @@ fn hold(rt: &mut Runtime<State>, mods: Mods) {
 }
 
 #[test]
-fn the_prefix_shows_its_keys_in_the_top_right_after_250_ms_and_backspace_or_esc_close_it() {
+fn the_prefix_shows_its_keys_in_the_top_right_after_500_ms_and_backspace_or_esc_close_it() {
     let mut rt = runtime();
     let keyboard = focused(&rt);
     assert!(element(&rt, "which-key").is_none());
     press(&mut rt, Key::Text("g".into()), CTRL);
     assert!(element(&rt, "which-key").is_none(), "not with ctrl-g");
     frames(&mut rt, BEFORE_OPEN);
-    assert!(element(&rt, "which-key").is_none(), "not before 250 ms");
+    assert!(element(&rt, "which-key").is_none(), "not before 500 ms");
     frames(&mut rt, OPEN - BEFORE_OPEN);
-    let popup = element(&rt, "which-key").expect("shown at 250 ms");
+    let popup = element(&rt, "which-key").expect("shown at 500 ms");
     assert_eq!(text(&rt, "which-key-title"), "ctrl-g");
     assert_eq!(row(&rt, "t").as_deref(), Some("New tab"));
     assert_eq!(row(&rt, "shift-q").as_deref(), Some("Close tab"));
@@ -143,14 +143,14 @@ fn which_key_draws_over_the_toasts_in_the_top_right_and_leaves_them_when_it_clos
 }
 
 #[test]
-fn ctrl_held_alone_shows_its_keys_after_250_ms_and_letting_go_closes_it() {
+fn ctrl_held_alone_shows_its_keys_after_500_ms_and_letting_go_closes_it() {
     let mut rt = runtime();
     let keyboard = focused(&rt);
     hold(&mut rt, CTRL);
     frames(&mut rt, BEFORE_OPEN - 1);
-    assert!(element(&rt, "which-key").is_none(), "not before 250 ms");
+    assert!(element(&rt, "which-key").is_none(), "not before 500 ms");
     frames(&mut rt, OPEN - BEFORE_OPEN);
-    assert!(element(&rt, "which-key").is_some(), "shown at 250 ms");
+    assert!(element(&rt, "which-key").is_some(), "shown at 500 ms");
     assert_eq!(text(&rt, "which-key-title"), "ctrl");
     assert_eq!(row(&rt, "1–9").as_deref(), Some("Go to space"));
     assert_eq!(
@@ -178,7 +178,7 @@ fn a_tap_shows_nothing() {
 }
 
 #[test]
-fn a_shortcut_finished_within_250_ms_never_shows_it() {
+fn a_shortcut_finished_within_500_ms_never_shows_it() {
     let mut rt = runtime();
     let sidebar = element(&rt, "sidebar").is_some();
     press(&mut rt, Key::Text("g".into()), CTRL);
@@ -234,10 +234,10 @@ fn ctrl_held_s_popup_closes_after_5_s() {
 }
 
 #[test]
-fn ctrl_held_300_ms_then_g_shows_the_ctrl_g_popup_in_the_frame_g_lands() {
+fn ctrl_held_600_ms_then_g_shows_the_ctrl_g_popup_in_the_frame_g_lands() {
     let mut rt = runtime();
     hold(&mut rt, CTRL);
-    frames(&mut rt, 18);
+    frames(&mut rt, 36);
     assert_eq!(text(&rt, "which-key-title"), "ctrl");
     rt.key(KeyEvent {
         key: Key::Text("g".into()),
@@ -247,13 +247,13 @@ fn ctrl_held_300_ms_then_g_shows_the_ctrl_g_popup_in_the_frame_g_lands() {
     assert_eq!(
         text(&rt, "which-key-title"),
         "ctrl-g",
-        "no hide and no new 250 ms"
+        "no hide and no new 500 ms"
     );
     assert_eq!(row(&rt, "t").as_deref(), Some("New tab"));
 }
 
 #[test]
-fn ctrl_held_100_ms_then_g_shows_the_ctrl_g_popup_250_ms_after_ctrl() {
+fn ctrl_held_100_ms_then_g_shows_the_ctrl_g_popup_500_ms_after_ctrl() {
     let mut rt = runtime();
     hold(&mut rt, CTRL);
     frames(&mut rt, 5);
@@ -262,12 +262,70 @@ fn ctrl_held_100_ms_then_g_shows_the_ctrl_g_popup_250_ms_after_ctrl() {
     frames(&mut rt, BEFORE_OPEN - 7);
     assert!(
         element(&rt, "which-key").is_none(),
-        "not before 250 ms from ctrl"
+        "not before 500 ms from ctrl"
     );
     frames(&mut rt, OPEN - BEFORE_OPEN);
     assert_eq!(
         text(&rt, "which-key-title"),
         "ctrl-g",
-        "250 ms from ctrl, not from g"
+        "500 ms from ctrl, not from g"
+    );
+}
+
+#[test]
+fn ctrl_held_through_u_d_d_shows_its_popup_once_until_let_go() {
+    let mut rt = runtime();
+    hold(&mut rt, CTRL);
+    frames(&mut rt, 5);
+    press(&mut rt, Key::Text("u".into()), CTRL);
+    frames(&mut rt, 2 * OPEN);
+    assert!(
+        element(&rt, "which-key").is_none(),
+        "ctrl-u within 500 ms of ctrl"
+    );
+    hold(&mut rt, NONE);
+    hold(&mut rt, CTRL);
+    frames(&mut rt, OPEN);
+    assert_eq!(text(&rt, "which-key-title"), "ctrl", "a new hold");
+    for key in ["u", "d", "d"] {
+        press(&mut rt, Key::Text(key.into()), CTRL);
+        assert!(element(&rt, "which-key").is_none(), "ctrl-{key} hides it");
+        frames(&mut rt, 2 * OPEN);
+        assert!(
+            element(&rt, "which-key").is_none(),
+            "ctrl-{key}: still held, never again"
+        );
+    }
+    hold(&mut rt, NONE);
+    hold(&mut rt, CTRL);
+    frames(&mut rt, BEFORE_OPEN - 1);
+    assert!(element(&rt, "which-key").is_none(), "not before 500 ms");
+    frames(&mut rt, OPEN - BEFORE_OPEN);
+    assert_eq!(
+        text(&rt, "which-key-title"),
+        "ctrl",
+        "let go and held again"
+    );
+}
+
+#[test]
+fn ctrl_u_then_g_with_ctrl_held_shows_the_ctrl_g_popup_500_ms_after_ctrl() {
+    let mut rt = runtime();
+    hold(&mut rt, CTRL);
+    frames(&mut rt, 3);
+    press(&mut rt, Key::Text("u".into()), CTRL);
+    press(&mut rt, Key::Text("g".into()), CTRL);
+    frames(&mut rt, BEFORE_OPEN - 6);
+    assert!(
+        element(&rt, "which-key").is_none(),
+        "not before 500 ms from ctrl"
+    );
+    frames(&mut rt, OPEN - BEFORE_OPEN);
+    assert_eq!(text(&rt, "which-key-title"), "ctrl-g");
+    press(&mut rt, Key::Escape, NONE);
+    frames(&mut rt, 2 * OPEN);
+    assert!(
+        element(&rt, "which-key").is_none(),
+        "ctrl's stays cancelled"
     );
 }

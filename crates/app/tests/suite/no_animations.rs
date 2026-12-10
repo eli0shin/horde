@@ -104,7 +104,7 @@ fn dismissing_a_toast_lands_in_one_frame() {
 }
 
 #[test]
-fn the_which_key_popup_shows_250_ms_after_the_prefix_in_one_frame() {
+fn the_which_key_popup_shows_500_ms_after_the_prefix_in_one_frame() {
     let script = json!([{ "t": AT - OPEN_DELAY, "type": "key", "name": "g", "ctrl": true }]);
     let run = run("which-key-prefix", "shell", script, "window");
     assert_swaps("the which-key popup showing", &run, AT);

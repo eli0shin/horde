@@ -2,26 +2,48 @@ use crate::action::{Action, Direction};
 use crate::help;
 use crate::keys::{Chord, Context, Key, Keymap, Lookup, Mods, Press};
 
-pub const OPEN_DELAY: f64 = 0.25;
+pub const OPEN_DELAY: f64 = 0.5;
 pub const OPEN_FOR: f64 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Reveal {
     opens: f64,
+    spent: bool,
 }
 
 impl Reveal {
     pub(crate) fn after(now: f64) -> Reveal {
         Reveal {
             opens: now + OPEN_DELAY,
+            spent: false,
+        }
+    }
+
+    pub(crate) fn spent(self) -> Reveal {
+        Reveal {
+            spent: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn resumed(self, now: f64) -> Reveal {
+        match self.spent {
+            true => Reveal {
+                opens: self.opens.max(now),
+                spent: false,
+            },
+            false => self,
         }
     }
 
     pub(crate) fn shown(&self, now: f64) -> bool {
-        self.opens <= now && now < self.closes()
+        !self.spent && self.opens <= now && now < self.closes()
     }
 
     pub(crate) fn due(&self, now: f64) -> Option<f64> {
+        if self.spent {
+            return None;
+        }
         [self.opens, self.closes()].into_iter().find(|&t| t > now)
     }
 

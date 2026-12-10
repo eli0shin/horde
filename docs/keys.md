@@ -92,7 +92,7 @@ review", and the which-key popup titles the key "Review on" while the review has
   there is no timeout. The sequence runs, or is dropped (an unbound sequence is swallowed whole).
   Esc cancels it and goes no further, so it never reaches the terminal. An unbound Backspace goes
   back a level (out of the prefix from its first key). The which-key popup shows the keys that can
-  follow it 250 ms after the chord started, and closes 5 s later with the prefix still waiting
+  follow it 500 ms after the chord started, and closes 5 s later with the prefix still waiting
   ([Which key](#which-key)).
 - **Popup.** The file's `popup` keys come first, then the popup's own keys (§22 "Keys inside
   Eli's popups"), then one-key global bindings. `tab.close` and `pane.close` close the popup
@@ -150,18 +150,21 @@ A popup of the keys that can come next, as Eli's Neovim shows them (folke/which-
 `preset = 'helix'`), drawn natively in Horde's theme and font, from the effective keymap.
 
 - **When.** A chord is one popup, timed from its start: the modifier going down or the prefix key.
-  It opens 250 ms after that, so a shortcut finished within 250 ms never shows it, and closes 5 s
+  It opens 500 ms after that, so a shortcut finished within 500 ms never shows it, and closes 5 s
   after it opened. A further prefix, Backspace back one, or a prefix typed with the modifier
   still held (Ctrl down, then `g`) changes what it lists, never when it opens or closes: Ctrl
-  held 100 ms then `g` shows `ctrl-g`'s keys 150 ms after `g`, Ctrl held 300 ms then `g` at once.
+  held 100 ms then `g` shows `ctrl-g`'s keys 400 ms after `g`, Ctrl held 600 ms then `g` at once.
   A prefix part-way through (`ctrl-g`) lists the keys that can follow it. Esc or an unbound
   key closes it with the prefix. Cmd, Ctrl or Alt held on their own
   with or without Shift, show every binding whose first key is held
   with exactly those modifiers (Ctrl: `ctrl-1`, `ctrl-h`, `ctrl-g`, …; Ctrl+Shift:
-  `ctrl-shift-tab`, …). A modifier tapped and let go within 250 ms shows nothing; Shift alone
-  never does (typing capitals holds it). A key pressed while they're held runs as ever and hides
-  the popup; held on another 250 ms, it shows again. Letting go of them, or the window going to
-  the background, closes it. A prefix comes
+  `ctrl-shift-tab`, …). A modifier tapped and let go within 500 ms shows nothing; Shift alone
+  never does (typing capitals holds it). A hold is one popup: a key pressed while they're held
+  that doesn't start a prefix runs as ever and ends the popup for the rest of the hold, hidden if
+  it was showing and never shown if it hadn't opened yet, so holding Ctrl through `u`, `d`, `d`
+  shows it at most once. A prefix typed later in the hold (Ctrl down, `u`, then `g`) still shows
+  its keys, 500 ms after the modifier went down or at once if that has passed, for 5 s. Letting go of them, or the window going to the background, closes it,
+  and the next hold starts a new 500 ms. A prefix comes
   before held modifiers.
 - **For 5 s.** Once closed, it stays closed for the rest of the chord. A prefix stays pending
   after it closes: the next key still runs, and Esc still cancels.
@@ -196,7 +199,8 @@ A popup of the keys that can come next, as Eli's Neovim shows them (folke/which-
   the keys help's popups and copy mode rows), not the global ones; Eli's file has none but copy
   mode's Esc, so holding a modifier there shows nothing.
 - **iOS.** A hardware keyboard's modifiers are read as on the desktop. On the software key bar a modifier applies to the next key, and the
-  popup keeps the same times: 250 ms after the first tap that arms it, open 5 s. ⌃G armed lists `ctrl-g`'s next keys, and ctrl, opt or cmd armed or latched
+  popup keeps the same times: 500 ms after the first tap that arms it, open 5 s, and a latched
+  modifier is one hold until it's turned off; ⌃G tapped during it counts as a typed `ctrl-g`. ⌃G armed lists `ctrl-g`'s next keys, and ctrl, opt or cmd armed or latched
   list theirs. With ⌃G and a modifier armed together, or a prefix
   part-way through while one is, it lists the keys after the prefix held with exactly those
   modifiers, which is what the next key sends: ⌃G and ctrl show `s` as the new-space picker
