@@ -313,6 +313,35 @@ fn a_status_change_moves_the_row() {
 }
 
 #[test]
+fn an_orchestrator_without_workers_shows_an_orchestrator_chip() {
+    let (mut rt, fake) = runtime();
+    assert_eq!(
+        texts_under(&rt, "ag-t12/body/line2/workers/"),
+        ["2 workers"]
+    );
+    assert!(!at(&rt, "ag-t10/body/line2/workers"), "a plain session");
+    for (address, title) in [
+        ("t13", "π - sidebar rows - dotfiles"),
+        ("t14", "π - font weights - dotfiles"),
+    ] {
+        fake.update(fixtures::pi(
+            address,
+            StatusState::Idle,
+            title,
+            serde_json::json!({"role": "worker", "orchestration": "o2"}),
+        ));
+    }
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(
+        texts_under(&rt, "ag-t12/body/line2/workers/"),
+        ["orchestrator"]
+    );
+    assert!(!at(&rt, "ag-t13/body/line2/workers"));
+    assert!(!at(&rt, "ag-t10/body/line2/workers"));
+}
+
+#[test]
 fn an_orchestrator_asking_ranks_under_needs_you_with_a_yellow_chip_and_toasts_each_new_question() {
     let (mut rt, fake) = runtime();
     assert!(!at(&rt, "ag-t12/body/line2/questions"));

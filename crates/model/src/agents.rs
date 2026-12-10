@@ -117,6 +117,7 @@ pub struct AgentRow {
     pub space_color: Option<String>,
     pub ticket: Option<String>,
     pub workers: usize,
+    pub orchestrator: bool,
     pub questions: usize,
     pub prs: Option<Prs>,
     pub machine: Option<String>,
@@ -993,6 +994,7 @@ impl Tracker {
                         None
                     },
                     workers: ws,
+                    orchestrator: watch.is_some_and(|w| w.role.as_deref() == Some("orchestrator")),
                     questions,
                     prs: watch.and_then(Watch::chip),
                     machine: machine_of(a.address).map(str::to_owned),
