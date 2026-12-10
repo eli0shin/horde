@@ -200,7 +200,7 @@ A popup of the keys that can come next, as Eli's Neovim shows them (folke/which-
   mode's Esc, so holding a modifier there shows nothing.
 - **iOS.** A hardware keyboard's modifiers are read as on the desktop. On the software key bar a modifier applies to the next key, and the
   popup keeps the same times: 500 ms after the first tap that arms it, open 5 s, and a latched
-  modifier is one hold until it's turned off. ⌃G armed lists `ctrl-g`'s next keys, and ctrl, opt or cmd armed or latched
+  modifier is one hold until it's turned off; ⌃G tapped during it counts as a typed `ctrl-g`. ⌃G armed lists `ctrl-g`'s next keys, and ctrl, opt or cmd armed or latched
   list theirs. With ⌃G and a modifier armed together, or a prefix
   part-way through while one is, it lists the keys after the prefix held with exactly those
   modifiers, which is what the next key sends: ⌃G and ctrl show `s` as the new-space picker

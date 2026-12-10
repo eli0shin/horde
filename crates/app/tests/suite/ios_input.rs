@@ -2166,3 +2166,55 @@ fn a_tap_on_a_url_in_the_text_opens_it_when_the_program_leaves_the_mouse() {
     assert!(rt.take_url_requests().is_empty());
     assert_eq!(sent, "\x1b[<0;9;1M\x1b[<0;9;1m");
 }
+
+#[test]
+fn the_key_bar_s_ctrl_g_after_a_latched_ctrl_s_key_shows_its_popup_on_ctrl_s_timer() {
+    let (mut rt, _) = runtime("keybar-which-key-cancelled");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    let (x, y) = rt.find("keybar-ctrl").unwrap();
+    rt.touch(9, TouchPhase::Started, x, y, 0.0);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.01);
+    rt.touch(9, TouchPhase::Started, x, y, 0.02);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.03);
+    frames(&mut rt, 31);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
+    for press in rt.state.ios_typed(KeyEvent {
+        key: Key::Text("u".into()),
+        mods: Mods::default(),
+    }) {
+        rt.key(press.event);
+    }
+    rt.state.settle();
+    frames(&mut rt, 31);
+    assert!(rt.state.ios().unwrap().keybar.active(), "still latched");
+    assert_eq!(title(&rt), None, "ctrl-u cancelled ctrl's popup");
+    tap(&mut rt, "keybar-prefix");
+    assert_eq!(
+        title(&rt).as_deref(),
+        Some("ctrl-g ctrl"),
+        "latched past 500 ms: at once"
+    );
+    tap(&mut rt, "keybar-prefix");
+    tap(&mut rt, "keybar-prefix");
+    assert_eq!(
+        rt.state.model.key_bar(),
+        (
+            model::Mods {
+                ctrl: true,
+                ..model::Mods::NONE
+            },
+            false
+        )
+    );
+    frames(&mut rt, 31);
+    assert_eq!(title(&rt), None, "⌃G off: ctrl's stays cancelled");
+}

@@ -300,6 +300,7 @@ struct Armed {
     mods: Mods,
     prefix: bool,
     reveal: Reveal,
+    cancelled: Option<Reveal>,
 }
 
 impl Model {
@@ -923,6 +924,7 @@ impl Model {
                 }
                 if let Some(armed) = &mut self.armed {
                     armed.reveal = reveal;
+                    armed.cancelled = None;
                 }
                 self.wake_which_key(fx);
             }
@@ -1870,11 +1872,28 @@ impl Model {
             self.armed = None;
             return;
         }
-        let reveal = self.chord_reveal();
+        let chord = self.chord_reveal();
+        let before = self
+            .armed
+            .filter(|_| !matches!(self.mode, Mode::Prefix { .. }));
+        let (reveal, cancelled) = match before {
+            Some(a) if prefix && !a.prefix => {
+                let reveal = chord.resumed(self.now);
+                (reveal, (reveal != chord).then_some(chord))
+            }
+            Some(Armed {
+                prefix: true,
+                cancelled: Some(cancelled),
+                ..
+            }) if !prefix => (cancelled, None),
+            Some(a) => (chord, a.cancelled),
+            None => (chord, None),
+        };
         self.armed = Some(Armed {
             mods,
             prefix,
             reveal,
+            cancelled,
         });
         self.wake_which_key(fx);
     }

@@ -646,3 +646,54 @@ fn a_prefix_after_a_cancelling_key_shows_its_popup_on_ctrl_s_timer() {
     assert_eq!(m.which_key(), None);
     assert!(matches!(m.mode(), Mode::Prefix { .. }));
 }
+
+#[test]
+fn the_bar_s_ctrl_g_after_a_cancelling_key_shows_its_popup_on_ctrl_s_timer() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    let ctrl = Chord::parse("ctrl-x").unwrap().mods;
+    arm(&mut m, 10.0, ctrl, false);
+    at(&mut m, 10.1, "ctrl-u");
+    let fx = arm(&mut m, 10.2, ctrl, true);
+    assert_eq!(wakes(&fx), [10.0 + OPEN_DELAY], "500 ms from ctrl's tap");
+    tick(&mut m, 10.0 + OPEN_DELAY - 0.01);
+    assert_eq!(m.which_key_armed(ctrl, true, true), None);
+    tick(&mut m, 10.0 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, true, true)).as_deref(),
+        Some("ctrl-g ctrl")
+    );
+    arm(&mut m, 11.0, ctrl, false);
+    tick(&mut m, 12.0);
+    assert_eq!(
+        m.which_key_armed(ctrl, false, true),
+        None,
+        "⌃G turned off: ctrl's popup stays cancelled"
+    );
+
+    arm(&mut m, 19.0, Mods::NONE, false);
+    arm(&mut m, 20.0, ctrl, false);
+    tick(&mut m, 20.0 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl")
+    );
+    at(&mut m, 21.0, "ctrl-u");
+    tick(&mut m, 25.0);
+    assert_eq!(m.which_key_armed(ctrl, false, true), None);
+    let fx = arm(&mut m, 27.0, ctrl, true);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, true, true)).as_deref(),
+        Some("ctrl-g ctrl"),
+        "latched past 500 ms: at once"
+    );
+    assert_eq!(wakes(&fx), [27.0 + OPEN_FOR], "5 s after it opened");
+    at(&mut m, 28.0, "ctrl-g t");
+    arm(&mut m, 28.0, ctrl, false);
+    tick(&mut m, 29.0);
+    assert_eq!(
+        m.which_key_armed(ctrl, false, true),
+        None,
+        "the prefix ran: ctrl's popup stays cancelled"
+    );
+}
