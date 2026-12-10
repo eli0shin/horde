@@ -4,6 +4,7 @@ use herdr_proto::{StatusState, Terminal};
 use herdr_shared::{Displayed, labels, machine_of};
 use serde_json::Value;
 
+use crate::effect::{Level, Toast};
 use crate::model::Model;
 use crate::world::World;
 
@@ -116,6 +117,7 @@ pub struct AgentRow {
     pub space_color: Option<String>,
     pub ticket: Option<String>,
     pub workers: usize,
+    pub questions: usize,
     pub prs: Option<Prs>,
     pub machine: Option<String>,
     pub ago: Option<String>,
@@ -187,6 +189,23 @@ pub struct Card {
     pub watch: Option<Watch>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub address: String,
+    pub name: String,
+    pub question: Question,
+}
+
+impl Asked {
+    pub fn toast(&self) -> Toast {
+        Toast::new(
+            Level::Error,
+            format!("{} asks you", self.name),
+            self.question.question.clone(),
+        )
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tracker {
     held: Option<(String, u8)>,
@@ -194,6 +213,8 @@ pub struct Tracker {
     seqs: BTreeMap<String, (Option<StatusState>, u64)>,
     last: BTreeMap<String, Displayed>,
     next_seq: u64,
+    known: BTreeMap<String, BTreeSet<(String, String)>>,
+    asked: Vec<Asked>,
 }
 
 pub fn rank(status: Option<Displayed>) -> u8 {
@@ -296,6 +317,13 @@ pub fn space_text_color(value: &str) -> Option<String> {
     ))
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Question {
+    pub id: String,
+    pub question: String,
+    pub asked_ms: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Watch {
     pub role: Option<String>,
@@ -305,6 +333,7 @@ pub struct Watch {
     pub refs: Vec<Option<String>>,
     pub sha: Option<String>,
     pub paused: bool,
+    pub questions: Vec<Question>,
 }
 
 impl Watch {
@@ -339,6 +368,20 @@ impl Watch {
             }
             _ => Vec::new(),
         };
+        let questions = match obj.get("questions") {
+            Some(Value::Array(list)) => list
+                .iter()
+                .filter_map(|q| {
+                    let text = |k: &str| q.get(k)?.as_str().filter(|s| !s.is_empty());
+                    Some(Question {
+                        id: text("id")?.to_owned(),
+                        question: text("question")?.to_owned(),
+                        asked_ms: q.get("asked_ms").and_then(Value::as_u64).unwrap_or(0),
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         Some(Watch {
             role: string("role"),
             orchestration: string("orchestration").filter(|s| !s.is_empty()),
@@ -347,7 +390,16 @@ impl Watch {
             refs,
             sha: string("sha").filter(|s| !s.is_empty()),
             paused: truthy(obj.get("paused")),
+            questions,
         })
+    }
+
+    fn open_questions(&self) -> &[Question] {
+        if self.role.as_deref() == Some("orchestrator") {
+            &self.questions
+        } else {
+            &[]
+        }
     }
 
     fn watched(&self) -> Vec<String> {
@@ -455,6 +507,34 @@ pub(crate) fn parent_of<'a>(world: &'a World, t: &'a Terminal) -> Option<&'a str
 }
 
 impl Tracker {
+    pub fn take_asked(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.asked)
+    }
+
+    fn note_questions(&mut self, asking: Vec<(&str, String, &[Question], Option<&str>)>) {
+        let mut known = BTreeMap::new();
+        let mut fresh = Vec::new();
+        for (address, name, questions, orchestration) in asking {
+            let key = |q: &Question| (orchestration.unwrap_or("").to_owned(), q.id.clone());
+            if let Some(before) = self.known.get(address) {
+                fresh.extend(
+                    questions
+                        .iter()
+                        .filter(|q| !before.contains(&key(q)))
+                        .map(|q| Asked {
+                            address: address.to_owned(),
+                            name: name.clone(),
+                            question: q.clone(),
+                        }),
+                );
+            }
+            known.insert(address.to_owned(), questions.iter().map(key).collect());
+        }
+        fresh.sort_by_key(|a| a.question.asked_ms);
+        self.known = known;
+        self.asked.extend(fresh);
+    }
+
     pub fn toggle_fold(&mut self, address: &str) {
         if !self.folded.remove(address) {
             self.folded.insert(address.to_owned());
@@ -662,6 +742,7 @@ impl Tracker {
             nested.insert(a.address);
         }
         let workers_of = |a: &str| workers.get(a).cloned().unwrap_or_default();
+        let questions_of = |a: &str| watches.get(a).map_or(&[][..], Watch::open_questions);
 
         let urgency: BTreeMap<&str, u8> = visible
             .iter()
@@ -672,7 +753,12 @@ impl Tracker {
                     .map(|w| rank(Some(reported(w.status))).max(kids_rank(w.address)))
                     .max()
                     .unwrap_or(0);
-                (a.address, own.max(from_workers))
+                let asking = if questions_of(a.address).is_empty() {
+                    0
+                } else {
+                    rank(Some(Displayed::Blocked))
+                };
+                (a.address, own.max(from_workers).max(asking))
             })
             .collect();
         let rank_of = |a: &Agent| urgency.get(a.address).copied().unwrap_or(0);
@@ -728,8 +814,12 @@ impl Tracker {
                 focused.to_owned(),
             ];
             parts.extend(visible.iter().map(|a| {
+                let asking = match questions_of(a.address).len() {
+                    0 => String::new(),
+                    n => format!(":?{n}"),
+                };
                 format!(
-                    "{}:{}:{}",
+                    "{}:{}:{}{asking}",
                     a.address,
                     a.status.as_str(),
                     if a.pinned { 1 } else { 0 }
@@ -805,6 +895,17 @@ impl Tracker {
             }
         }
 
+        let title_of = |a: &Agent| -> String {
+            let l = label(a);
+            detail.get(a.address).cloned().flatten().unwrap_or_else(|| {
+                if numeric(&l) && !a.program.name.is_empty() {
+                    a.program.name.clone()
+                } else {
+                    l
+                }
+            })
+        };
+
         let cards: Vec<Card> = visible
             .iter()
             .map(|a| Card {
@@ -851,20 +952,14 @@ impl Tracker {
                         },
                     ),
                 });
-                let l = label(a);
-                let title = detail[a.address].clone().unwrap_or_else(|| {
-                    if numeric(&l) && !a.program.name.is_empty() {
-                        a.program.name.clone()
-                    } else {
-                        l
-                    }
-                });
+                let title = title_of(a);
                 let full = by_priority || a.pinned;
                 let watch = watches.get(a.address);
                 let space = (line.is_none() && full).then(|| a.space_name.clone());
+                let questions = questions_of(a.address).len();
                 let edge = if line.is_some() {
                     None
-                } else if ws > 0 {
+                } else if ws > 0 || questions > 0 {
                     section(rank_of(a)).1
                 } else {
                     (a.status != Displayed::Idle).then_some(a.status)
@@ -887,6 +982,7 @@ impl Tracker {
                         None
                     },
                     workers: ws,
+                    questions,
                     prs: watch.and_then(Watch::chip),
                     machine: machine_of(a.address).map(str::to_owned),
                     ago: (a.since > 0).then(|| duration(input.now_ms.saturating_sub(a.since))),
@@ -980,6 +1076,21 @@ impl Tracker {
             Empty::AllHidden
         };
         let empty = list.is_empty().then_some(why);
+        let asking = visible
+            .iter()
+            .map(|a| {
+                let orchestration = watches
+                    .get(a.address)
+                    .and_then(|w| w.orchestration.as_deref());
+                (
+                    a.address,
+                    title_of(a),
+                    questions_of(a.address),
+                    orchestration,
+                )
+            })
+            .collect();
+        self.note_questions(asking);
         List {
             sort: input.sort,
             rows,
@@ -1164,7 +1275,19 @@ mod tests {
         assert_eq!(w.text().as_deref(), Some("#12, tool#7, abc · paused"));
         let chip = w.chip().unwrap();
         assert_eq!((chip.first.as_str(), chip.more), ("#12", 2));
+        assert!(w.questions.is_empty());
         assert!(Watch::of(&t, &Program::default()).is_none(), "not Pi");
+        t.labels.insert(
+            WATCH_LABEL.into(),
+            r#"{"role":"orchestrator","questions":[{"id":"q1","question":"Ship it?","asked_ms":7},{"id":"q2"},{"question":"no id"},{"id":"q3","question":"When?"}]}"#.into(),
+        );
+        let w = Watch::of(&t, &pi).unwrap();
+        let questions: Vec<(&str, &str, u64)> = w
+            .questions
+            .iter()
+            .map(|q| (q.id.as_str(), q.question.as_str(), q.asked_ms))
+            .collect();
+        assert_eq!(questions, [("q1", "Ship it?", 7), ("q3", "When?", 0)]);
         t.labels.insert(WATCH_LABEL.into(), "[1]".into());
         assert!(Watch::of(&t, &pi).is_none(), "not an object");
     }

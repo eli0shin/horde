@@ -41,6 +41,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-peek-menu", shell_peek_menu),
     ("shell-agents-empty", shell_agents_empty),
     ("shell-alerts", shell_alerts),
+    ("shell-questions", shell_questions),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -190,6 +191,21 @@ fn shell_alerts(s: &mut State) {
         fake.update(t);
         s.settle();
     }
+}
+
+fn shell_questions(s: &mut State) {
+    let fake = fixtures::agents_core();
+    s.connect(Box::new(fake.clone()));
+    s.settle();
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(
+        &t12,
+        &[
+            ("q1", "Merge #21 before the release cut?"),
+            ("q2", "Drop the flaky macOS job?"),
+        ],
+    ));
+    s.settle();
 }
 
 fn shell_update(s: &mut State) {

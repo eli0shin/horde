@@ -41,6 +41,13 @@ agent:
 - Body: "<space> / <tab>".
 - Click: focuses the agent.
 
+## Orchestrator questions
+
+Each question new to a Pi orchestrator's `dotfiles.pi_pr_watch` label raises a toast, whether or
+not the person is looking: "<orchestrator> asks you" (error), the question as its body, the
+orchestrator named as its sidebar row is. Nothing alerts on the first listing, nor for an agent
+just come into the list or on a hidden machine.
+
 ## Toasts
 
 - Cards are 340 × 72 pt at the window's top right, 16 pt below the tab bar and 16 pt in from the

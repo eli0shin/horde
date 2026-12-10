@@ -333,6 +333,25 @@ pub fn pi(
     t
 }
 
+pub fn asking(
+    orchestrator: &herdr_proto::Terminal,
+    questions: &[(&str, &str)],
+) -> herdr_proto::Terminal {
+    let questions: Vec<serde_json::Value> = questions
+        .iter()
+        .map(|(id, question)| serde_json::json!({"id": id, "question": question, "asked_ms": 1}))
+        .collect();
+    let mut t = orchestrator.clone();
+    let label = t
+        .labels
+        .entry(model::agents::WATCH_LABEL.into())
+        .or_insert_with(|| "{}".into());
+    let mut watch: serde_json::Value = serde_json::from_str(label).expect("a watch label");
+    watch["questions"] = questions.into();
+    *label = watch.to_string();
+    t
+}
+
 pub fn agents_core() -> crate::link::Fake {
     use herdr_proto::StatusState::*;
     let one = |tab_id: &str, name: &str, pane_id: &str, address: &str| {
