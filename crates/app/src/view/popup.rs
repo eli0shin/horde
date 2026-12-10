@@ -176,7 +176,12 @@ pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
             Popup::Machines => (machines::MACHINES_PLACE, machines::machines_view(s, list)),
             Popup::MachineAdd => (machines::ADD_PLACE, machines::add_view(s, list)),
             Popup::ReviewOn => (machines::REVIEW_PLACE, machines::review_view(s, list)),
-            Popup::Questions => (questions::PLACE, questions::view(s, cx)),
+            Popup::Questions => {
+                let (place, key_bar) = questions::place(s, cx);
+                let body = questions::view(s, cx);
+                let close = model::Action::Popup(model::PopupAction::Close);
+                return Some(overlay::frame_above(s, key, place, body, close, key_bar));
+            }
             _ => return None,
         },
         PopupState::Prompt(prompt) => (dialog::PLACE, dialog::prompt(s, prompt)),

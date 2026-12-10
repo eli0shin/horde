@@ -3630,6 +3630,9 @@ impl State {
     }
 
     pub fn pasted(&mut self, content: &ClipboardContent, tx: &mut Tx) {
+        if matches!(self.model.mode(), model::Mode::Popup(_)) {
+            return;
+        }
         if let Some(address) = self.typing_into() {
             self.paste_content(&address, content);
         }

@@ -239,6 +239,16 @@ impl State {
         }
     }
 
+    pub fn ios_keyboard_button(&mut self, on: bool, focused: Option<&str>) {
+        match focused.filter(|f| crate::view::overlay::is_text_field(f)) {
+            Some(field) if !on => self.ios_keyboard_dismissed(Some(field)),
+            _ => {
+                self.ios_tapped();
+                self.ios_keyboard(on);
+            }
+        }
+    }
+
     pub fn ios_hardware_keyboard(&mut self, connected: bool) {
         if let Some(ios) = self.ios.as_mut() {
             ios.hardware_keyboard = connected;
@@ -568,7 +578,7 @@ impl State {
             }
             Edit::Paste => {
                 self.ios_clear_selection();
-                self.ios_paste();
+                self.ios_paste(None);
             }
             Edit::SelectAll => {
                 if let Some(address) = address {
@@ -616,9 +626,7 @@ impl State {
             return false;
         };
         let put_away = ios.dismissed.as_deref() == Some(focused.unwrap_or_default());
-        let field = !put_away
-            && (focused == Some(crate::view::overlay::FIELD)
-                || focused.is_some_and(|f| f.starts_with("find-")));
+        let field = !put_away && focused.is_some_and(crate::view::overlay::is_text_field);
         let terminal = ios.keyboard && self.keyboard_surface().is_some();
         field || terminal
     }
@@ -679,7 +687,14 @@ impl State {
         }
     }
 
-    pub fn ios_paste(&mut self) {
+    pub fn ios_paste(&mut self, focused: Option<&str>) {
+        if focused.is_some_and(crate::view::overlay::is_text_field) {
+            self.ios_request(Request::PasteField);
+            return;
+        }
+        if matches!(self.model.mode(), model::Mode::Popup(_)) {
+            return;
+        }
         let Some(address) = self
             .keyboard_surface()
             .and_then(|pane| self.surface_address(&pane))

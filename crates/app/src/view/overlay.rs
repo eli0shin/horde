@@ -32,13 +32,22 @@ pub enum Place {
     },
 }
 
+pub fn is_text_field(focused: &str) -> bool {
+    focused == FIELD || focused.starts_with("find-")
+}
+
 pub fn frame(s: &State, key: &str, place: Place, body: El) -> El {
     frame_closing(s, key, place, body, Action::Popup(PopupAction::Close))
 }
 
 pub fn frame_closing(s: &State, key: &str, place: Place, body: El, close: Action) -> El {
+    frame_above(s, key, place, body, close, 0.0)
+}
+
+pub fn frame_above(s: &State, key: &str, place: Place, body: El, close: Action, bottom: f32) -> El {
     let c = &s.chrome;
     let (vw, vh) = s.view_size();
+    let vh = vh - bottom;
     let span = |v: f32, full: f32| if v <= 1.0 { full * v } else { v };
     let width = match place {
         Place::Dialog { width, .. }
@@ -60,7 +69,7 @@ pub fn frame_closing(s: &State, key: &str, place: Place, body: El, close: Action
     let again = close.clone();
     let scrim = el()
         .key(SCRIM)
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(bottom))
         .on_press_tx(move |s: &mut State, tx| s.act(close.clone(), tx))
         .on_secondary_press(move |s: &mut State, _, tx| s.act(again.clone(), tx));
     match place {

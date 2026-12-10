@@ -9,7 +9,7 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
     let bar = s
         .ios()
         .filter(|_| bar_shown(s))
-        .map(|ios| keybar(s, ios))
+        .map(|ios| keybar(s, ios, keyboard > 0.0))
         .map(|bar| {
             col()
                 .key("keybar-tray")
@@ -61,10 +61,14 @@ pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
     if s.ios().is_none() {
         return [header, 0.0, 0.0];
     }
-    let [top, right, bottom, _] = cx.safe_area();
-    let keyboard = cx.keyboard_inset();
+    let [top, right, _, _] = cx.safe_area();
+    [top + header, right, below(s, cx)]
+}
+
+pub fn below(s: &State, cx: &Cx<State>) -> f32 {
+    let [_, _, bottom, _] = cx.safe_area();
     let bar = if bar_shown(s) { KEYBAR } else { 0.0 };
-    [top + header, right, bottom.max(keyboard) + bar]
+    bottom.max(cx.keyboard_inset()) + bar
 }
 
 pub fn which_key_lift(s: &State, cx: &Cx<State>) -> (f32, f32, f32) {
@@ -88,7 +92,7 @@ fn blue() -> rune::Color {
     crate::view::sidebar::hex("#0A84FF")
 }
 
-pub fn keybar(s: &State, ios: &Ios) -> El {
+pub fn keybar(s: &State, ios: &Ios, keyboard_shown: bool) -> El {
     use rune::{Key, row, text};
 
     use super::{Hold, Modifier};
@@ -142,32 +146,35 @@ pub fn keybar(s: &State, ios: &Ios) -> El {
     let icon = |k: &str, label: &str, glyph: &'static rune::Icon| {
         key(k, label, Hold::Off).child(crate::view::sidebar::glyph(glyph, 20.0, rune::Color::WHITE))
     };
-    let paste =
-        || icon("keybar-paste", "paste", &icons::PASTE).on_press(|s: &mut State| s.ios_paste());
-    let share = || {
+    let paste = || {
+        icon("keybar-paste", "paste", &icons::PASTE)
+            .on_press_tx(|s: &mut State, tx| s.ios_paste(tx.focused()))
+    };
+    let share = (!matches!(s.model.mode(), model::Mode::Popup(_))).then(|| {
         icon("keybar-share", "send a photo or file", &icons::SHARE)
             .on_press(|s: &mut State| s.ios_share())
-    };
-    let up = ios.keyboard;
+    });
+    let up = ios.keyboard || keyboard_shown;
     let toggle = if up {
         icon("keybar-keyboard", "hide keyboard", &icons::CHEVRON_DOWN)
     } else {
         icon("keybar-keyboard", "show keyboard", &icons::KEYBOARD)
     }
-    .on_press(move |s: &mut State| s.ios_keyboard(!up));
+    .on_press_tx(move |s: &mut State, tx| s.ios_keyboard_button(!up, tx.focused()));
     row()
         .key("keybar")
         .w_full()
         .h(KEYBAR)
         .items_center()
         .fill(tray())
+        .preserve_focus_on_press(true)
         .child(
             el().key("keybar-keys")
                 .grow(1.0)
                 .min_w(0.0)
                 .h(KEYBAR)
                 .scroll_x()
-                .child(keys().child(paste()).child(share())),
+                .child(keys().child(paste()).children(share)),
         )
         .child(
             row()
