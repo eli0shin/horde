@@ -509,8 +509,8 @@ fn entries() -> Vec<(Action, &'static str, String, &'static str)> {
         (
             Action::Open(Popup::Questions),
             "Agent",
-            "Answer the orchestrators' questions".into(),
-            "ask user answer orchestrator",
+            "Answer agents' questions".into(),
+            "ask user answer orchestrator session",
         ),
         (
             Action::Review,

@@ -306,7 +306,7 @@ fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_dr
     assert_eq!(shown(&rt).as_deref(), Some("q1"), "it stays on screen");
     assert_eq!(
         text_of(&rt, "withdrawn"),
-        "Withdrawn by the orchestrator: The ticket already settles it."
+        "Withdrawn: The ticket already settles it."
     );
     assert_eq!(rt.state.answer.text, "half an answ");
     assert!(!has(&rt, &row("q1")));
@@ -404,6 +404,75 @@ fn the_chip_and_the_toast_open_the_popup_on_their_question() {
     );
     assert_eq!(rt.state.model.focused_pane(), focused_before);
     assert_eq!(rt.state.model.peeked(), None);
+}
+
+#[test]
+fn an_ordinary_sessions_questions_sit_under_its_name_and_answer_to_its_store() {
+    let (mut rt, fake) = runtime();
+    fixtures::question_contexts(
+        &fake,
+        &[
+            ("o1", "q1", CONTEXT),
+            ("session-s14", "q1", "The fonts PR needs a weight."),
+        ],
+    );
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    let asked_ms = herdr_frontend::state::wall_ms() - 30 * 60_000;
+    fake.update(fixtures::pi(
+        "t14",
+        herdr_proto::StatusState::Idle,
+        "π - font weights - dotfiles",
+        serde_json::json!({"questions": [
+            {"id": "q1", "question": "Ship 500 or 600?", "asked_ms": asked_ms, "store": "session-s14"},
+        ]}),
+    ));
+    rt.state.settle();
+    frames(&mut rt, 2);
+    let toast = &rt.state.toasts.shown.last().expect("a toast").toast;
+    assert_eq!(
+        (toast.title.as_str(), toast.body.as_str()),
+        ("fonts asks you", "Ship 500 or 600?")
+    );
+    assert_eq!(
+        text_at(&rt, "ag-t14/body/line2/questions/#0").as_deref(),
+        Some("? 1")
+    );
+
+    open(&mut rt);
+    assert_eq!(text_of(&rt, "questions-count"), "2 open · Esc");
+    assert_eq!(text_at(&rt, "qg-t14/name").as_deref(), Some("fonts"));
+    assert_eq!(text_at(&rt, "qg-t12/name").as_deref(), Some("orchestrate"));
+    assert!(has(&rt, "qr--session-s14-q1") && has(&rt, &row("q1")));
+    assert_eq!(text_of(&rt, "question"), "Ship 500 or 600?", "the oldest");
+    assert!(
+        texts_under(&rt, "/context/")
+            .iter()
+            .any(|t| t == "The fonts PR needs a weight.")
+    );
+    type_text(&mut rt, "600");
+    plain(&mut rt, Key::Enter);
+    let sent: Vec<(Vec<String>, Option<String>)> = execs(&fake)
+        .into_iter()
+        .filter(|(argv, _, _)| argv[1] == "answer")
+        .map(|(argv, _, input)| (argv, input))
+        .collect();
+    assert_eq!(
+        sent,
+        [(
+            vec![
+                "pi-questions".into(),
+                "answer".into(),
+                "session-s14".into(),
+                "q1".into()
+            ],
+            Some("600".into())
+        )]
+    );
+    assert_eq!(
+        text_of(&rt, "question"),
+        "Merge #21?",
+        "the orchestrator's next"
+    );
 }
 
 #[test]
