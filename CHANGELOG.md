@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.8.4
+
+### Patch Changes
+
+- [#210](https://github.com/eli0shin/horde/pull/210) [`a51a046`](https://github.com/eli0shin/horde/commit/a51a046cdbe1238247cbd9d71a45f5ce81c6fd51) Thanks [@eli0shin](https://github.com/eli0shin)! - An agent's time in the Agents list is now when it actually changed state, not when this device first noticed. If an agent finished at 1 PM, every device, including a phone or another computer you open at 2 PM, shows one hour. Agents within a section sort by that time too, and it survives herdr-core restarts.
+
 ## 0.8.3
 
 ### Patch Changes
