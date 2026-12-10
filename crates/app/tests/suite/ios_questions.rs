@@ -287,6 +287,24 @@ fn on_ipad_a_hardware_keyboards_ctrl_g_a_opens_it_on_the_oldest_across_the_scree
     assert_eq!(shown(&rt).as_deref(), Some("q1"));
     assert!(rt.find("keybar-esc").is_none(), "no key bar");
     spans(&rt, PAD, PAD_SAFE, PAD_SAFE[2]);
+    let focused = rt.state.model.focused_pane();
+    let strip = (PAD.0 / 2.0, PAD.1 - PAD_SAFE[2] / 2.0);
+    rt.touch(4, TouchPhase::Started, strip.0, strip.1, 0.0);
+    rt.touch(4, TouchPhase::Ended, strip.0, strip.1, 0.05);
+    frames(&mut rt, 2);
+    assert_eq!(
+        rt.state.model.focused_pane(),
+        focused,
+        "a tap under the popup, in the bottom inset, never reaches a pane"
+    );
+    assert!(
+        !showing(&rt),
+        "it lands on the scrim, a tap outside the popup, which closes it"
+    );
+    key(&mut rt, Key::Text("g".into()), ctrl);
+    key(&mut rt, Key::Text("a".into()), Mods::default());
+    assert!(showing(&rt));
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
     key(&mut rt, Key::Text("j".into()), ctrl);
     assert_eq!(shown(&rt).as_deref(), Some("q2"));
     for c in "no".chars() {

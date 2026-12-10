@@ -28,7 +28,12 @@ pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
         width: (vw - left - right).max(200.0),
         height: (vh - top - below).max(120.0),
     };
-    (place, below)
+    let key_bar = if crate::ios::view::bar_shown(s) {
+        below
+    } else {
+        0.0
+    };
+    (place, key_bar)
 }
 
 pub const ROWS: &str = "question-rows";

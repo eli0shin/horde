@@ -177,10 +177,10 @@ pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
             Popup::MachineAdd => (machines::ADD_PLACE, machines::add_view(s, list)),
             Popup::ReviewOn => (machines::REVIEW_PLACE, machines::review_view(s, list)),
             Popup::Questions => {
-                let (place, below) = questions::place(s, cx);
+                let (place, key_bar) = questions::place(s, cx);
                 let body = questions::view(s, cx);
                 let close = model::Action::Popup(model::PopupAction::Close);
-                return Some(overlay::frame_above(s, key, place, body, close, below));
+                return Some(overlay::frame_above(s, key, place, body, close, key_bar));
             }
             _ => return None,
         },
