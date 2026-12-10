@@ -48,7 +48,7 @@ const PI_CODE_BLOCK: &str = "#68B78D";
 
 pub fn row_key(key: &Key) -> String {
     let machine = key.machine.as_deref().unwrap_or("");
-    format!("qr-{machine}-{}-{}", key.orchestration, key.id).replace('/', ":")
+    format!("qr-{machine}-{}-{}", key.store, key.id).replace('/', ":")
 }
 
 fn age(asked_ms: u64) -> String {
@@ -242,7 +242,7 @@ fn reader(s: &State, face: &Face) -> El {
     .px(18.0)
     .pt(8.0);
     let reason = withdrawn.as_ref().map(|why| {
-        text(format!("Withdrawn by the orchestrator: {why}"))
+        text(format!("Withdrawn: {why}"))
             .key("withdrawn")
             .font(terminal)
             .color(hex(WITHDRAWN))

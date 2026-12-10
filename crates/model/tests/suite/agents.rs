@@ -706,7 +706,7 @@ fn an_orchestrator_with_open_questions_ranks_under_needs_you_with_its_own_mark()
     assert_eq!(
         (row(&list, "t5").questions, row(&list, "t5").edge),
         (0, None),
-        "only orchestrators ask"
+        "workers never ask"
     );
     assert!(
         list.published["inputs"]
@@ -806,6 +806,61 @@ fn each_question_new_to_a_label_is_asked_once_and_none_on_the_first_listing() {
         asked(&mut tracker),
         [want("q3")],
         "ids are per orchestration"
+    );
+}
+
+#[test]
+fn an_ordinary_session_asks_as_an_orchestrator_does_under_its_own_name_and_store() {
+    let mut core = orchestration();
+    let mut m = connected(&mut core);
+    let mut tracker = Tracker::default();
+    drive(&mut m, &mut core, Action::FocusAgent("t5".into()));
+    let ordinary = |ids: &[&str]| {
+        let questions: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({"id": id, "question": format!("Ship {id}?"), "asked_ms": NOW, "store": "session-s5"}))
+            .collect();
+        pi("t5", Idle, json!({"questions": questions}))
+    };
+    update(&mut m, &mut core, vec![ordinary(&[])]);
+    build(&mut tracker, &m, &Opts::default());
+    update(&mut m, &mut core, vec![ordinary(&["q1"])]);
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(lines(&list)[..2], ["# Needs you 1", "stray [idle] 1"]);
+    let row = row(&list, "t5");
+    assert_eq!((row.questions, row.edge), (1, Some(Displayed::Blocked)));
+    assert_eq!(
+        asked(&mut tracker),
+        [("t5".into(), "stray asks you".into(), "Ship q1?".into())]
+    );
+    let keys: Vec<(String, String, String)> = model::questions::asking(&list)
+        .into_iter()
+        .map(|a| (a.name, a.key.store, a.key.id))
+        .collect();
+    assert_eq!(keys, [("stray".into(), "session-s5".into(), "q1".into())]);
+
+    let promoted = pi(
+        "t1",
+        Idle,
+        json!({"role": "orchestrator", "orchestration": "o1", "questions": [
+            {"id": "q1", "question": "Before?", "asked_ms": NOW, "store": "session-s1"},
+            {"id": "q2", "question": "After?", "asked_ms": NOW + 1},
+        ]}),
+    );
+    update(&mut m, &mut core, vec![promoted]);
+    let list = build(&mut tracker, &m, &Opts::default());
+    let keys: Vec<(String, String)> = model::questions::asking(&list)
+        .into_iter()
+        .filter(|a| a.address == "t1")
+        .map(|a| (a.key.store, a.key.id))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("session-s1".into(), "q1".into()),
+            ("o1".into(), "q2".into())
+        ],
+        "a promoted orchestrator's earlier questions keep their store"
     );
 }
 

@@ -41,11 +41,12 @@ agent:
 - Body: "<space> / <tab>".
 - Click: focuses the agent.
 
-## Orchestrator questions
+## Questions
 
-Each question new to a Pi orchestrator's `dotfiles.pi_pr_watch` label raises a toast, whether or
-not the person is looking: "<orchestrator> asks you" (error), the question as its body, the
-orchestrator named as its sidebar row is. A press opens the questions popup on that question
+Each question new to the `dotfiles.pi_pr_watch` label of a Pi session that isn't a worker (an
+orchestrator or an ordinary session) raises a toast, whether or not the person is looking:
+"<session> asks you" (error), the question as its body, the session named as its sidebar row is.
+A question is new by its store and id (`docs/popups.md`). A press opens the questions popup on that question
 (`docs/popups.md`), and the toast goes when the popup shows its question. Nothing alerts on the
 first listing, nor for an agent just come into the list or on a hidden machine.
 

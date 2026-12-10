@@ -207,7 +207,7 @@ pub fn title(action: &Action) -> String {
             Popup::Machines => "Machines",
             Popup::MachineAdd => "Add a machine",
             Popup::ReviewOn => "Review on",
-            Popup::Questions => "Answer the orchestrators' questions",
+            Popup::Questions => "Answer agents' questions",
         }
         .into(),
         Action::CopyMode => "Copy mode".into(),

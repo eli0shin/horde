@@ -193,7 +193,6 @@ pub struct Card {
 pub struct Asked {
     pub address: String,
     pub name: String,
-    pub orchestration: String,
     pub question: Question,
 }
 
@@ -201,7 +200,7 @@ impl Asked {
     pub fn toast(&self) -> Toast {
         let key = crate::questions::Key {
             machine: machine_of(&self.address).map(str::to_owned),
-            orchestration: self.orchestration.clone(),
+            store: self.question.store.clone(),
             id: self.question.id.clone(),
         };
         Toast::new(
@@ -327,6 +326,7 @@ pub fn space_text_color(value: &str) -> Option<String> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Question {
     pub id: String,
+    pub store: String,
     pub question: String,
     pub asked_ms: u64,
 }
@@ -375,6 +375,7 @@ impl Watch {
             }
             _ => Vec::new(),
         };
+        let orchestration = string("orchestration").filter(|s| !s.is_empty());
         let questions = match obj.get("questions") {
             Some(Value::Array(list)) => list
                 .iter()
@@ -382,6 +383,9 @@ impl Watch {
                     let text = |k: &str| q.get(k)?.as_str().filter(|s| !s.is_empty());
                     Some(Question {
                         id: text("id")?.to_owned(),
+                        store: text("store")
+                            .map(str::to_owned)
+                            .or_else(|| orchestration.clone())?,
                         question: text("question")?.to_owned(),
                         asked_ms: q.get("asked_ms").and_then(Value::as_u64).unwrap_or(0),
                     })
@@ -391,7 +395,7 @@ impl Watch {
         };
         Some(Watch {
             role: string("role"),
-            orchestration: string("orchestration").filter(|s| !s.is_empty()),
+            orchestration,
             ticket: string("ticket").filter(|s| !s.is_empty()),
             prs,
             refs,
@@ -402,10 +406,10 @@ impl Watch {
     }
 
     pub fn open_questions(&self) -> &[Question] {
-        if self.role.as_deref() == Some("orchestrator") {
-            &self.questions
-        } else {
+        if self.role.as_deref() == Some("worker") {
             &[]
+        } else {
+            &self.questions
         }
     }
 
@@ -518,11 +522,11 @@ impl Tracker {
         std::mem::take(&mut self.asked)
     }
 
-    fn note_questions(&mut self, asking: Vec<(&str, String, &[Question], Option<&str>)>) {
+    fn note_questions(&mut self, asking: Vec<(&str, String, &[Question])>) {
         let mut known = BTreeMap::new();
         let mut fresh = Vec::new();
-        for (address, name, questions, orchestration) in asking {
-            let key = |q: &Question| (orchestration.unwrap_or("").to_owned(), q.id.clone());
+        for (address, name, questions) in asking {
+            let key = |q: &Question| (q.store.clone(), q.id.clone());
             if let Some(before) = self.known.get(address) {
                 fresh.extend(
                     questions
@@ -531,7 +535,6 @@ impl Tracker {
                         .map(|q| Asked {
                             address: address.to_owned(),
                             name: name.clone(),
-                            orchestration: orchestration.unwrap_or("").to_owned(),
                             question: q.clone(),
                         }),
                 );
@@ -1086,17 +1089,7 @@ impl Tracker {
         let empty = list.is_empty().then_some(why);
         let asking = visible
             .iter()
-            .map(|a| {
-                let orchestration = watches
-                    .get(a.address)
-                    .and_then(|w| w.orchestration.as_deref());
-                (
-                    a.address,
-                    title_of(a),
-                    questions_of(a.address),
-                    orchestration,
-                )
-            })
+            .map(|a| (a.address, title_of(a), questions_of(a.address)))
             .collect();
         self.note_questions(asking);
         List {
@@ -1287,15 +1280,40 @@ mod tests {
         assert!(Watch::of(&t, &Program::default()).is_none(), "not Pi");
         t.labels.insert(
             WATCH_LABEL.into(),
-            r#"{"role":"orchestrator","questions":[{"id":"q1","question":"Ship it?","asked_ms":7},{"id":"q2"},{"question":"no id"},{"id":"q3","question":"When?"}]}"#.into(),
+            r#"{"role":"orchestrator","orchestration":"o1","questions":[{"id":"q1","question":"Ship it?","asked_ms":7},{"id":"q2"},{"question":"no id"},{"id":"q3","question":"When?","store":"session-s1"}]}"#.into(),
         );
         let w = Watch::of(&t, &pi).unwrap();
-        let questions: Vec<(&str, &str, u64)> = w
+        let questions: Vec<(&str, &str, &str, u64)> = w
             .questions
             .iter()
-            .map(|q| (q.id.as_str(), q.question.as_str(), q.asked_ms))
+            .map(|q| {
+                (
+                    q.id.as_str(),
+                    q.store.as_str(),
+                    q.question.as_str(),
+                    q.asked_ms,
+                )
+            })
             .collect();
-        assert_eq!(questions, [("q1", "Ship it?", 7), ("q3", "When?", 0)]);
+        assert_eq!(
+            questions,
+            [
+                ("q1", "o1", "Ship it?", 7),
+                ("q3", "session-s1", "When?", 0)
+            ],
+            "a question without a store is the orchestration's"
+        );
+        t.labels.insert(
+            WATCH_LABEL.into(),
+            r#"{"questions":[{"id":"q1","question":"Ship it?"},{"id":"q2","question":"Where?","store":"session-s1"}]}"#.into(),
+        );
+        let w = Watch::of(&t, &pi).unwrap();
+        let ids: Vec<&str> = w.open_questions().iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["q2"],
+            "an ordinary session's questions, each with its store"
+        );
         t.labels.insert(WATCH_LABEL.into(), "[1]".into());
         assert!(Watch::of(&t, &pi).is_none(), "not an object");
     }

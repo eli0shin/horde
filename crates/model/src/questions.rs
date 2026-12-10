@@ -10,7 +10,7 @@ pub const TIMEOUT: f64 = 5.0;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
     pub machine: Option<String>,
-    pub orchestration: String,
+    pub store: String,
     pub id: String,
 }
 
@@ -60,8 +60,8 @@ impl Lookup {
     pub fn exec(&self, answer: Option<&str>) -> MachineExec {
         let (machine, args): (&Option<String>, Vec<&str>) = match self {
             Lookup::List(machine) => (machine, vec!["list"]),
-            Lookup::Get(key) => (&key.machine, vec!["get", &key.orchestration, &key.id]),
-            Lookup::Answer(key) => (&key.machine, vec!["answer", &key.orchestration, &key.id]),
+            Lookup::Get(key) => (&key.machine, vec!["get", &key.store, &key.id]),
+            Lookup::Answer(key) => (&key.machine, vec!["answer", &key.store, &key.id]),
         };
         let mut exec = MachineExec {
             argv: std::iter::once(COMMAND)
@@ -85,13 +85,10 @@ pub fn asking(list: &crate::agents::List) -> Vec<Asking> {
         let Some(watch) = &card.watch else {
             continue;
         };
-        let Some(orchestration) = &watch.orchestration else {
-            continue;
-        };
         asking.extend(watch.open_questions().iter().map(|q| Asking {
             key: Key {
                 machine: herdr_shared::machine_of(&card.address).map(str::to_owned),
-                orchestration: orchestration.clone(),
+                store: q.store.clone(),
                 id: q.id.clone(),
             },
             address: card.address.clone(),
@@ -339,10 +336,10 @@ impl Questions {
         if let Ok(Value::Array(items)) = &list {
             for item in items {
                 let text = |k: &str| item.get(k).and_then(Value::as_str);
-                if let (Some(orchestration), Some(id)) = (text("orchestration"), text("id")) {
+                if let (Some(store), Some(id)) = (text("orchestration"), text("id")) {
                     let key = Key {
                         machine: machine.clone(),
-                        orchestration: orchestration.to_owned(),
+                        store: store.to_owned(),
                         id: id.to_owned(),
                     };
                     found.insert(key, text("context").unwrap_or("").to_owned());
@@ -459,7 +456,7 @@ mod tests {
     fn key(id: &str) -> Key {
         Key {
             machine: None,
-            orchestration: "o1".into(),
+            store: "o1".into(),
             id: id.into(),
         }
     }
@@ -467,7 +464,7 @@ mod tests {
     fn ask(address: &str, id: &str, asked_ms: u64) -> Asking {
         Asking {
             key: Key {
-                orchestration: format!("o-{address}"),
+                store: format!("o-{address}"),
                 ..key(id)
             },
             address: address.into(),

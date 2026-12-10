@@ -21,8 +21,8 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
 - **Rows.** Line 1 has the program icon (a one-color glyph in the program's color, Pi purple, as
   the tab bar has it), the title, a fold control (for an agent with
   sub-agents), the status and the jump label. Line 2 has the space in its color (without a space
-  header above), an orchestrator's ticket, its yellow "? N" open questions (a press opens the
-  questions popup on its oldest, `docs/popups.md`), "N workers" and PR chips, the machine of a remote agent, and the time since the last change. Live rows have a
+  header above), an orchestrator's ticket, the yellow "? N" open questions of a Pi session that isn't a worker (a
+  press opens the questions popup on its oldest, `docs/popups.md`), "N workers" and PR chips, the machine of a remote agent, and the time since the last change. Live rows have a
   status-colored left edge. An orchestrator's edge is its section's instead (the rank its
   workers and sub-agents lift it to, in every view), so an idle one with a working worker has
   the working edge; a worker under it has none, though it keeps its status mark. Its title and
@@ -52,8 +52,9 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
 - **Pi orchestrations** (`dotfiles.pi_pr_watch`, trusted only while the terminal runs Pi).
   Workers nest under their orchestrator, which shows them only while it or one of them has
   focus. A working or blocked worker lifts its orchestrator; a done one doesn't. A worker whose
-  orchestrator isn't listed is an ordinary row. An orchestrator with open questions (the label's
-  `questions`) ranks under Needs you with the yellow edge, and keeps its own status mark.
+  orchestrator isn't listed is an ordinary row. An orchestrator or an ordinary Pi session (a label
+  without a `role`) with open questions (the label's `questions`) ranks under Needs you with the
+  yellow edge, and keeps its own status mark; a worker's questions count for nothing.
 - **A viewed done agent stays in Done** until you leave it, even though looking made it idle.
 - **Jump labels** (1–9, 0, then letters; two letters each past 36 rows) on every row. They
   brighten (working blue, semibold) while the jump bar is open.
@@ -107,7 +108,7 @@ The list has two orders. The rows' order drives the row
 numbers and jump labels. The navigation order holds every listed agent and all its workers, open
 or folded, and `agent.next`/`agent.prev` follow it. The rows' order also goes to the shared
 `dotfiles.agents.order` (`{inputs, addresses}`, where `inputs` signs the sort, the focused agent
-and each agent's address, status, pin and an orchestrator's open questions), as `eli-agents`
+and each agent's address, status, pin and open questions), as `eli-agents`
 writes it. Unlike Herdr app, where the mod only runs while the sidebar shows, the list is built
 whether or not the sidebar is visible, so the order is never stale.
 
