@@ -1877,7 +1877,7 @@ impl Model {
             .armed
             .filter(|_| !matches!(self.mode, Mode::Prefix { .. }));
         let (reveal, cancelled) = match before {
-            Some(a) if prefix && !a.prefix => {
+            Some(a) if prefix && !a.prefix && !self.mode.holds_keyboard() => {
                 let reveal = chord.resumed(self.now);
                 (reveal, (reveal != chord).then_some(chord))
             }

@@ -697,3 +697,30 @@ fn the_bar_s_ctrl_g_after_a_cancelling_key_shows_its_popup_on_ctrl_s_timer() {
         "the prefix ran: ctrl's popup stays cancelled"
     );
 }
+
+#[test]
+fn the_bar_s_ctrl_g_in_a_popup_leaves_a_cancelled_ctrl_s_popup_cancelled() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    m.set_keymap(
+        model::Keymap::from_json(r#"{"popup": {"ctrl-j": "popup.down", "ctrl-k": "popup.up"}}"#)
+            .unwrap(),
+    );
+    let ctrl = Chord::parse("ctrl-x").unwrap().mods;
+    m.step(10.0, Action::Open(Popup::Palette));
+    arm(&mut m, 10.0, ctrl, false);
+    tick(&mut m, 10.0 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl")
+    );
+    at(&mut m, 11.0, "ctrl-j");
+    assert_eq!(m.which_key_armed(ctrl, false, true), None);
+    arm(&mut m, 12.0, ctrl, true);
+    tick(&mut m, 13.0);
+    assert_eq!(
+        m.which_key_armed(ctrl, true, true),
+        None,
+        "⌃G lists no prefix in a popup: ctrl's stays cancelled"
+    );
+}
