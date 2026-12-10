@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.10.2
+
+### Patch Changes
+
+- [#222](https://github.com/eli0shin/horde/pull/222) [`a7b214d`](https://github.com/eli0shin/horde/commit/a7b214d781e32bb0bfdbad3eb4778e05b3bcb18b) Thanks [@eli0shin](https://github.com/eli0shin)! - The Questions popup reads like your terminal: the questions, their context and your answer use the terminal's font, size and weight, and code in the context is drawn as Pi draws it, inline code purple with no grey box behind it. `ctrl-g a` with no open questions now opens the popup, which says no questions are waiting and shows the next one that arrives.
+
 ## 0.10.1
 
 ### Patch Changes
