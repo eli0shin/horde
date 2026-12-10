@@ -5,8 +5,8 @@ use rune::{Cx, El};
 use crate::State;
 use crate::view::overlay;
 use crate::view::{
-    dialog, help, jump, list, machines, menu, new_space, palette, picker, pr_finder, settings,
-    space_picker,
+    dialog, help, jump, list, machines, menu, new_space, palette, picker, pr_finder, questions,
+    settings, space_picker,
 };
 
 pub struct Listing {
@@ -45,6 +45,7 @@ pub fn drawn(popup: Popup) -> bool {
             | Popup::Machines
             | Popup::MachineAdd
             | Popup::ReviewOn
+            | Popup::Questions
     )
 }
 
@@ -134,6 +135,7 @@ fn box_key(state: &PopupState) -> &'static str {
             Popup::Machines => "machines",
             Popup::MachineAdd => "machine-add",
             Popup::ReviewOn => "review-on",
+            Popup::Questions => "questions-popup",
             _ => "popup",
         },
         PopupState::Prompt(_) => "prompt",
@@ -174,6 +176,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
             Popup::Machines => (machines::MACHINES_PLACE, machines::machines_view(s, list)),
             Popup::MachineAdd => (machines::ADD_PLACE, machines::add_view(s, list)),
             Popup::ReviewOn => (machines::REVIEW_PLACE, machines::review_view(s, list)),
+            Popup::Questions => (questions::PLACE, questions::view(s, cx)),
             _ => return None,
         },
         PopupState::Prompt(prompt) => (dialog::PLACE, dialog::prompt(s, prompt)),

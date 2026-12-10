@@ -419,11 +419,18 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
             .truncate()
     });
     let questions = (r.questions > 0).then(|| {
-        chip("questions").fill(a(c.blocked, 0x1F)).child(
-            text(format!("? {}", r.questions))
-                .font(s.ui_font(11.5, 600.0))
-                .color(c.blocked),
-        )
+        let target = r.address.clone();
+        chip("questions")
+            .fill(a(c.blocked, 0x1F))
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(move |s: &mut State, tx| {
+                s.act(Action::OpenQuestionsOf(target.clone()), tx)
+            })
+            .child(
+                text(format!("? {}", r.questions))
+                    .font(s.ui_font(11.5, 600.0))
+                    .color(c.blocked),
+            )
     });
     let workers = (r.workers > 0).then(|| {
         chip("workers").child(

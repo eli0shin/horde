@@ -28,6 +28,20 @@ overlay. The machine popups are described in `docs/machines.md`.
   `merge of #N` sha watch counts as that PR when nothing else is watched. No `gh` call is made:
   the mod reads labels only.
 
+## Where the questions come from
+
+The questions popup lists the open questions of every Pi orchestrator in the Agents list
+(`dotfiles.pi_pr_watch`'s `questions`, with its `orchestration`; hidden machines left out, as
+the list leaves them). Their context comes from `pi-questions list`, run with `machine.exec` (5 s)
+on each machine whose orchestrators have a question without one, when the popup opens and when a
+new question arrives while it's open. A list that fails says why in place of the context and is
+tried again the next time the popup opens. A send runs `pi-questions answer <orchestration> <id>`
+on the orchestrator's machine with the answer on stdin, trimmed; one that exits non-zero puts the
+question back with its draft and raises "Your answer wasn't sent" with the command's stderr. A
+question that leaves its label while it's on screen is asked about with `pi-questions get
+<orchestration> <id>`: withdrawn, it stays; answered elsewhere or unreadable, it goes. Nothing
+here peeks the orchestrator or moves pane focus.
+
 ## The frame and the list
 
 Every popup uses Herdr app's overlay frame: a box in the popover color with a 1 pt border, radius 8 and a shadow.
@@ -114,6 +128,7 @@ The new-space picker and the PR finder keep their mods' own matching:
 | Machine filter | `ctrl-g /`, the sidebar's monitor button | 340 wide, 40 from the top, ≤ 0.5 | "All machines", this computer, each machine: a checkbox, "offline", the agent count, "⏎ only" on the cursor's row. J/K move too; Space or a click shows or hides one. | Shows only that machine (or all) and closes. | No: J/K move |
 | Review on | `ctrl-g /` on the review | 340 wide, 40 from the top, ≤ 0.5 | This computer and each machine: its status dot, "offline" when it isn't up, a check on the machine whose review shows (the cursor starts there), "⏎ review" on the cursor's row (`docs/review-and-peek.md`). | Shows that machine's review, starting one there if none runs, and closes. | No: J/K move |
 | Machines | the palette, the settings dialog's Machines row | 520 wide dialog | This computer and each machine: its line, hc version and what it needs run; "Add a machine". | Opens the machine's menu (Connect now, Copy <command>, Rename, Remove), or the add dialog. | No: J/K move (a machine's menu too) |
+| Questions | `ctrl-g a` (`questions.open`), a "? N" chip, a question's toast | 880 wide, 40 from the top, ≤ 0.9; "Questions", "N open · Esc" | Every open question, grouped by orchestrator (its icon and name), the group with the oldest question first and each oldest first: a yellow dot, the question, "draft" once an answer is started, its age. 230 tall at most; the rest scroll. Under them the selected question: the orchestrator and age, the context (Markdown: paragraphs, lists, headings, code, bold, italic, links' text; scrolls), the question in yellow, an answer field growing to 8 lines, and the keys. `ctrl-g a` opens on the oldest question, a chip on that orchestrator's oldest, a toast on its question; nothing opens with none open. Ctrl+J/K move through the list, wrapping; a press on a row selects it. Drafts are kept per question until sent or the question goes. A question withdrawn while on screen stays, dimmed and struck through, with "Withdrawn by the orchestrator: <reason>" and its unsent draft read-only, until Ctrl+J/K or Esc. | Sends the answer; the question leaves and the oldest left is selected; the popup closes when none are left. An empty answer sends nothing. | Yes |
 | Add a machine | the palette, the Machines dialog | 560 wide dialog | A `user@host` field over the ssh config's hosts not added yet, then "Add <typed>". A row says when it's connecting and what went wrong. | Adds the machine and stays open; copies `hc machine add <target>` when it needs a terminal. | Yes |
 
 A key shown beside a command (the palette's rows, menu items, the keys help's first key) is its
@@ -150,3 +165,5 @@ the name only in the rename prompt, as its starting value.
 ![the new-space folder picker](images/shell-new-space.png)
 
 ![the PR finder](images/shell-pr-finder.png)
+
+![the questions popup](images/shell-questions-popup.png)

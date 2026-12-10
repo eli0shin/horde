@@ -59,6 +59,11 @@ impl Offsets {
         self.at.borrow().get(key).map(|at| at.offset[i])
     }
 
+    pub fn viewport(&self, key: &'static str, axis: Axis) -> Option<f32> {
+        let i = usize::from(axis == Axis::Y);
+        self.at.borrow().get(key).map(|at| at.viewport[i])
+    }
+
     pub fn scroll_to(&self, key: &'static str, axis: Axis, offset: f32, tx: &mut Tx) -> bool {
         let mut offsets = self.at.borrow_mut();
         let Some(at) = offsets.get_mut(key) else {

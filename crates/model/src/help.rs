@@ -165,7 +165,8 @@ fn group(action: &Action, context: Context) -> &'static str {
             | Popup::AgentMachines
             | Popup::PrFinder
             | Popup::SortMenu
-            | Popup::ReviewOn,
+            | Popup::ReviewOn
+            | Popup::Questions,
         ) => "agents",
         Action::Terminal(_) | Action::CopyMode => "terminal",
         Action::Popup(_) | Action::AgentJumpKey(_) => "popups",
@@ -206,6 +207,7 @@ pub fn title(action: &Action) -> String {
             Popup::Machines => "Machines",
             Popup::MachineAdd => "Add a machine",
             Popup::ReviewOn => "Review on",
+            Popup::Questions => "Answer the orchestrators' questions",
         }
         .into(),
         Action::CopyMode => "Copy mode".into(),
@@ -278,6 +280,8 @@ pub fn title(action: &Action) -> String {
             PopupAction::CloseItem => "Close the selected item",
             PopupAction::PageUp => "Page up",
             PopupAction::PageDown => "Page down",
+            PopupAction::ScrollUp => "Scroll up half a page",
+            PopupAction::ScrollDown => "Scroll down half a page",
             PopupAction::Query(_) => "Filter",
         }
         .into(),

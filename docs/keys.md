@@ -9,7 +9,8 @@ matched twice.
 `keys.json` sits in Horde's config folder (`$XDG_CONFIG_HOME/horde`, else
 `~/.config/horde`; `docs/settings.md` "Config and state"). It uses the format of Eli's
 Herdr app `keys.json`, and the default file is that file verbatim (the table of
-`research/feature-inventory.md` §22). On Linux the default is the same file with Ghostty's Linux
+`research/feature-inventory.md` §22), plus `ctrl-g a` for the questions popup
+(`questions.open`, `docs/popups.md`). On Linux the default is the same file with Ghostty's Linux
 keys beside it ([On Linux](#on-linux)).
 
 ```json
@@ -98,7 +99,11 @@ review", and the which-key popup titles the key "Review on" while the review has
   instead. Lists read ↑/↓, Ctrl+P/N, Page Up/Down (ten rows, `popup.page_up` and
   `popup.page_down`), Enter and Esc; the picker also Ctrl+D. A context menu (the tab menu, the
   terminal menu, a machine's menu) reads ↑ and ↓ (wrapping), Enter and Esc, and holds every other
-  key; prompts and confirm dialogs read Enter and Esc. What each popup lists is `docs/popups.md`.
+  key; prompts and confirm dialogs read Enter and Esc. The questions popup reads Enter (send),
+  Ctrl+J and Ctrl+K (next and previous question, `popup.down` and `popup.up`), Ctrl+U and Ctrl+D
+  (half a page of the context, `popup.scroll_up` and `popup.scroll_down`) and Esc, and types
+  everything else into its answer, Shift+Enter a new line; it binds no arrow and no Page Up/Down.
+  What each popup lists is `docs/popups.md`.
 - **H/J/K/L in a popup without a text field.** The settings dialog, the Machines dialog, the
   machine filter, "Review on", the sort menu, the context menus and the confirm dialog have no
   field, so plain H, J, K and L stand for ←, ↓, ↑ and → there and do what that popup's arrow does:
@@ -204,7 +209,7 @@ A popup of the keys that can come next, as Eli's Neovim shows them (folke/which-
 An action whose feature isn't built yet shows a
 "Not yet" toast that names the command. A popup the window doesn't draw yet closes at once with
 that toast, so it can't hold the keyboard unseen. The window draws the keys help, the palette,
-the pickers (the new-space folder picker and the PR finder too), the prompt and confirm
+the pickers (the new-space folder picker and the PR finder too), the questions popup, the prompt and confirm
 dialogs, the menus, the settings dialog (`docs/popups.md`), the sidebar's sort menu, the
 agent-jump bar (`docs/sidebar.md`), the machine popups (`docs/machines.md`) and copy mode's bar
 (above). The terminal's sends, paste, copy, paste-image, select all and copy mode run in the

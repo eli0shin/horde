@@ -13,6 +13,7 @@ use crate::mode::{
 };
 use crate::model::{EDITOR_LABEL, Launch, Model, NAVIGATE_TIMEOUT, Pending};
 use crate::popups;
+use crate::questions::{self, Target};
 use crate::world::SpaceExt;
 
 impl Model {
@@ -131,6 +132,8 @@ impl Model {
                 }
             }
             Action::FocusAgent(address) => self.focus_agent(&address, fx),
+            Action::OpenQuestion(key) => self.open_questions(Target::Question(key), fx),
+            Action::OpenQuestionsOf(address) => self.open_questions(Target::Agent(address), fx),
             Action::FocusPane(pane) => {
                 self.view.focus_pane(&self.world, &pane);
             }
@@ -864,6 +867,10 @@ impl Model {
         if already {
             return;
         }
+        if popup == Popup::Questions {
+            self.open_questions(Target::Oldest, fx);
+            return;
+        }
         let state = match popup {
             Popup::AgentJump => PopupState::Jump(JumpPopup::default()),
             Popup::SpacePicker => {
@@ -891,6 +898,95 @@ impl Model {
             _ => PopupState::List(ListPopup::new(popup)),
         };
         self.open_popup(state, fx);
+    }
+
+    pub(crate) fn questions_showing(&self) -> bool {
+        self.mode.popup().and_then(PopupState::popup) == Some(Popup::Questions)
+    }
+
+    fn open_questions(&mut self, target: Target, fx: &mut Effects) {
+        if self.questions_showing() {
+            self.questions.select(&target);
+            return;
+        }
+        let lookups = self.questions.open_on(&target);
+        if self.questions.shown().is_none() {
+            return;
+        }
+        self.open_popup(PopupState::List(ListPopup::new(Popup::Questions)), fx);
+        self.look_up_questions(lookups, fx);
+    }
+
+    pub(crate) fn look_up_questions(&mut self, lookups: Vec<questions::Lookup>, fx: &mut Effects) {
+        for lookup in lookups {
+            self.call(
+                fx,
+                Request::Exec(lookup.exec(None)),
+                Some(Pending::Questions(lookup)),
+            );
+        }
+    }
+
+    fn questions_key(&mut self, action: PopupAction, fx: &mut Effects) {
+        match action {
+            PopupAction::Close => {
+                self.questions.close();
+                self.mode = Mode::Normal;
+            }
+            PopupAction::Down => self.questions.step(1),
+            PopupAction::Up => self.questions.step(-1),
+            PopupAction::ScrollDown => fx.push(Effect::ScrollHalf { down: true }),
+            PopupAction::ScrollUp => fx.push(Effect::ScrollHalf { down: false }),
+            PopupAction::Query(text) => self.questions.edit(text),
+            PopupAction::Choose => {
+                let Some((key, answer)) = self.questions.send() else {
+                    return;
+                };
+                let lookup = questions::Lookup::Answer(key);
+                self.call(
+                    fx,
+                    Request::Exec(lookup.exec(Some(&answer))),
+                    Some(Pending::Questions(lookup)),
+                );
+                if self.questions.is_empty() {
+                    self.mode = Mode::Normal;
+                }
+            }
+            PopupAction::Toggle
+            | PopupAction::CloseItem
+            | PopupAction::PageUp
+            | PopupAction::PageDown => {}
+        }
+    }
+
+    pub(crate) fn questions_answered(
+        &mut self,
+        lookup: questions::Lookup,
+        result: &Result<herdr_proto::methods::ExecResult, herdr_proto::RpcError>,
+        fx: &mut Effects,
+    ) {
+        match lookup {
+            questions::Lookup::List(machine) => self.questions.listed_on(&machine, result),
+            questions::Lookup::Get(key) => {
+                self.questions.got(&key, result);
+                self.close_answered_questions();
+            }
+            questions::Lookup::Answer(key) => {
+                if let Some(why) = self.questions.answered(&key, result) {
+                    fx.push(Effect::Toast(Toast::new(
+                        Level::Error,
+                        "Your answer wasn't sent",
+                        why,
+                    )));
+                }
+            }
+        }
+    }
+
+    pub(crate) fn close_answered_questions(&mut self) {
+        if self.questions_showing() && self.questions.is_empty() {
+            self.mode = Mode::Normal;
+        }
     }
 
     fn look_for_folders(&mut self, fx: &mut Effects) {
@@ -955,6 +1051,10 @@ impl Model {
     }
 
     fn popup(&mut self, action: PopupAction, fx: &mut Effects) {
+        if self.questions_showing() {
+            self.questions_key(action, fx);
+            return;
+        }
         let Mode::Popup(state) = &mut self.mode else {
             return;
         };

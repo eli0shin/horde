@@ -21,8 +21,8 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
 - **Rows.** Line 1 has the program icon (a one-color glyph in the program's color, Pi purple, as
   the tab bar has it), the title, a fold control (for an agent with
   sub-agents), the status and the jump label. Line 2 has the space in its color (without a space
-  header above), an orchestrator's ticket, its yellow "? N" open questions, "N workers" and PR
-  chips, the machine of a remote agent, and the time since the last change. Live rows have a
+  header above), an orchestrator's ticket, its yellow "? N" open questions (a press opens the
+  questions popup on its oldest, `docs/popups.md`), "N workers" and PR chips, the machine of a remote agent, and the time since the last change. Live rows have a
   status-colored left edge. An orchestrator's edge is its section's instead (the rank its
   workers and sub-agents lift it to, in every view), so an idle one with a working worker has
   the working edge; a worker under it has none, though it keeps its status mark. Its title and

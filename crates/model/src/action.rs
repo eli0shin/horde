@@ -60,10 +60,11 @@ pub enum Popup {
     Machines,
     MachineAdd,
     ReviewOn,
+    Questions,
 }
 
 impl Popup {
-    pub const ALL: [Popup; 13] = [
+    pub const ALL: [Popup; 14] = [
         Popup::Palette,
         Popup::Settings,
         Popup::Help,
@@ -77,6 +78,7 @@ impl Popup {
         Popup::Machines,
         Popup::MachineAdd,
         Popup::ReviewOn,
+        Popup::Questions,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -94,6 +96,7 @@ impl Popup {
             Popup::Machines => "machines",
             Popup::MachineAdd => "machine-add",
             Popup::ReviewOn => "review-on",
+            Popup::Questions => "questions",
         }
     }
 
@@ -172,6 +175,8 @@ pub enum PopupAction {
     CloseItem,
     PageUp,
     PageDown,
+    ScrollUp,
+    ScrollDown,
     Query(String),
 }
 
@@ -325,6 +330,8 @@ pub enum Action {
     NewTabIn(String),
     FocusPane(String),
     FocusAgent(String),
+    OpenQuestion(crate::questions::Key),
+    OpenQuestionsOf(String),
     Peek(String),
     ClosePeek,
     KeepPeek,
@@ -388,6 +395,7 @@ impl Action {
     pub fn name(&self) -> Option<String> {
         Some(match self {
             Action::App(command) => command.as_str().to_owned(),
+            Action::Open(Popup::Questions) => "questions.open".into(),
             Action::Open(popup) => format!("popup.{}", popup.as_str()),
             Action::CopyMode => "copy_mode".into(),
             Action::Review => "review".into(),
@@ -429,6 +437,8 @@ impl Action {
             Action::Popup(PopupAction::CloseItem) => "popup.close_item".into(),
             Action::Popup(PopupAction::PageUp) => "popup.page_up".into(),
             Action::Popup(PopupAction::PageDown) => "popup.page_down".into(),
+            Action::Popup(PopupAction::ScrollUp) => "popup.scroll_up".into(),
+            Action::Popup(PopupAction::ScrollDown) => "popup.scroll_down".into(),
             Action::Copy(copy) => format!("copy_mode.{}", copy.as_str()),
             Action::Popup(PopupAction::Query(_))
             | Action::SpaceNew(Some(_))
@@ -450,6 +460,8 @@ impl Action {
             | Action::NewTabIn(_)
             | Action::FocusPane(_)
             | Action::FocusAgent(_)
+            | Action::OpenQuestion(_)
+            | Action::OpenQuestionsOf(_)
             | Action::Peek(_)
             | Action::ClosePeek
             | Action::KeepPeek
@@ -535,6 +547,9 @@ impl Action {
             ("popup.close_item", None) => Action::Popup(PopupAction::CloseItem),
             ("popup.page_up", None) => Action::Popup(PopupAction::PageUp),
             ("popup.page_down", None) => Action::Popup(PopupAction::PageDown),
+            ("popup.scroll_up", None) => Action::Popup(PopupAction::ScrollUp),
+            ("popup.scroll_down", None) => Action::Popup(PopupAction::ScrollDown),
+            ("questions.open", None) => Action::Open(Popup::Questions),
             (popup, None) if popup.starts_with("popup.") => {
                 Action::Open(Popup::parse(&popup["popup.".len()..])?)
             }
@@ -598,6 +613,8 @@ mod tests {
             Action::Popup(PopupAction::CloseItem),
             Action::Popup(PopupAction::PageUp),
             Action::Popup(PopupAction::PageDown),
+            Action::Popup(PopupAction::ScrollUp),
+            Action::Popup(PopupAction::ScrollDown),
         ]);
         all.extend((1..=9).map(Action::TabSelect));
         all.extend((1..=9).map(Action::SpaceSelect));
@@ -667,6 +684,7 @@ mod tests {
                 Action::Open(Popup::AgentMachines),
             ),
             ("mod.open:pr-finder", Action::Open(Popup::PrFinder)),
+            ("questions.open", Action::Open(Popup::Questions)),
             ("mod.open:copy-mode", Action::CopyMode),
             ("copy-mode.escape", Action::Copy(CopyAction::Escape)),
             ("space.select:3", Action::SpaceSelect(3)),

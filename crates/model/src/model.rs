@@ -24,6 +24,7 @@ use crate::geometry::{self, Geometry, Rect};
 use crate::keys::{Chord, Context, Key, Keymap, Lookup, Mods, Press};
 use crate::mode::{self, Mode};
 use crate::owner::Owner;
+use crate::questions::{self, Questions};
 use crate::view::{Before, SeenRecord, View};
 use crate::which_key::{self, Reveal, WhichKey};
 use crate::world::{SpaceExt, World, tab_name};
@@ -148,6 +149,7 @@ pub enum Event {
     CopyYanked(String),
     PopupRows(usize),
     PopupCursor(usize),
+    Questions(Vec<questions::Asking>),
 }
 
 impl Event {
@@ -233,6 +235,7 @@ pub(crate) enum Pending {
         before: BTreeMap<String, Candidate>,
         paths: Vec<String>,
     },
+    Questions(questions::Lookup),
 }
 
 #[derive(Clone, Debug)]
@@ -272,6 +275,7 @@ pub struct Model {
     pub(crate) retry_at: BTreeMap<Option<String>, f64>,
     pub(crate) scan: bool,
     pub(crate) new_space: Option<NewSpace>,
+    pub(crate) questions: Questions,
     pub(crate) openings: u64,
     pub(crate) checks: BTreeMap<String, Check>,
     pub(crate) front: Front,
@@ -343,6 +347,7 @@ impl Model {
             retry_at: BTreeMap::new(),
             scan: false,
             new_space: None,
+            questions: Questions::default(),
             openings: 0,
             checks: BTreeMap::new(),
             front: Front::default(),
@@ -532,6 +537,10 @@ impl Model {
 
     pub fn folder_picker(&self) -> Option<&NewSpace> {
         self.new_space.as_ref()
+    }
+
+    pub fn questions(&self) -> &Questions {
+        &self.questions
     }
 
     pub fn active_space(&self) -> Option<&Space> {
@@ -1020,6 +1029,12 @@ impl Model {
                 }
                 _ => {}
             },
+            Event::Questions(open) => {
+                let showing = self.questions_showing();
+                let lookups = self.questions.update(open, showing);
+                self.look_up_questions(lookups, fx);
+                self.close_answered_questions();
+            }
         }
     }
 
@@ -1296,7 +1311,8 @@ impl Model {
             | Pending::Link { .. }
             | Pending::LaunchFailed { .. }
             | Pending::Checkout { .. }
-            | Pending::DeadSpaces { .. } => {}
+            | Pending::DeadSpaces { .. }
+            | Pending::Questions(_) => {}
         }
     }
 
@@ -1330,6 +1346,7 @@ impl Model {
                 self.checked(&cwd, &terminals, checkout, repo);
             }
             Pending::DeadSpaces { before, paths } => self.swept(before, &paths, &result, fx),
+            Pending::Questions(lookup) => self.questions_answered(lookup, &result, fx),
             Pending::Launch { .. }
             | Pending::Adopt(_)
             | Pending::Kill(_)

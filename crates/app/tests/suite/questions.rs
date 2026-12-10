@@ -1,0 +1,423 @@
+use base64::Engine;
+use herdr_frontend::config::settings::Settings;
+use herdr_frontend::fixtures::{self, agents_core};
+use herdr_frontend::link::Fake;
+use herdr_frontend::{SIZE, State, app};
+use model::{Mode, Popup, PopupState, Request};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
+
+const CONTEXT: &str =
+    "Worker 047 found that **#21** needs a rebase.\n\n- CI is green\n- the release is cut tomorrow";
+
+fn runtime() -> (Runtime<State>, Fake) {
+    let fake = agents_core();
+    fixtures::question_contexts(
+        &fake,
+        &[
+            ("o1", "q1", CONTEXT),
+            ("o1", "q2", "The macOS job failed 3 times this week."),
+            ("o1", "q3", "A third one."),
+        ],
+    );
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(fake.clone()));
+    rt.state.settle();
+    frames(&mut rt, 3);
+    (rt, fake)
+}
+
+fn ask(rt: &mut Runtime<State>, fake: &Fake, questions: &[(&str, &str)]) {
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(&t12, questions));
+    rt.state.settle();
+    frames(rt, 2);
+}
+
+fn frames(rt: &mut Runtime<State>, n: usize) {
+    for _ in 0..n {
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn element(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+}
+
+fn has(rt: &Runtime<State>, key: &str) -> bool {
+    element(rt, key).is_some()
+}
+
+fn text_of(rt: &Runtime<State>, key: &str) -> String {
+    let e = element(rt, key).unwrap_or_else(|| panic!("no {key}"));
+    e.text.or(e.label).unwrap_or_default()
+}
+
+fn text_at(rt: &Runtime<State>, path_end: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.path.ends_with(path_end) && !e.exiting)
+        .and_then(|e| e.text)
+}
+
+fn focused(rt: &Runtime<State>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key)
+}
+
+fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.state.settle();
+    frames(rt, 2);
+}
+
+fn ctrl(rt: &mut Runtime<State>, c: char) {
+    key(
+        rt,
+        Key::Text(c.to_string()),
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    );
+}
+
+fn plain(rt: &mut Runtime<State>, k: Key) {
+    key(rt, k, Mods::default());
+}
+
+fn type_text(rt: &mut Runtime<State>, text: &str) {
+    for c in text.chars() {
+        plain(rt, Key::Text(c.to_string()));
+    }
+}
+
+fn open(rt: &mut Runtime<State>) {
+    ctrl(rt, 'g');
+    plain(rt, Key::Text("a".into()));
+    frames(rt, 2);
+}
+
+fn click(rt: &mut Runtime<State>, path: &str) {
+    let (x, y) = rt.find(path).unwrap_or_else(|| panic!("no {path}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.state.settle();
+    frames(rt, 2);
+}
+
+fn showing(rt: &Runtime<State>) -> bool {
+    matches!(rt.state.model.mode(), Mode::Popup(PopupState::List(l)) if l.popup == Popup::Questions)
+}
+
+fn shown(rt: &Runtime<State>) -> Option<String> {
+    rt.state.model.questions().shown().map(|a| a.key.id.clone())
+}
+
+fn execs(fake: &Fake) -> Vec<(Vec<String>, Option<String>, Option<String>)> {
+    fake.core()
+        .calls
+        .iter()
+        .filter_map(|c| match c {
+            Request::Exec(e) if e.argv.first().map(String::as_str) == Some("pi-questions") => {
+                let input = e.input.as_ref().map(|b| {
+                    let bytes = base64::engine::general_purpose::STANDARD.decode(b).unwrap();
+                    String::from_utf8(bytes).unwrap()
+                });
+                Some((e.argv.clone(), e.on.clone(), input))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn answers(fake: &Fake) -> Vec<(String, String)> {
+    execs(fake)
+        .into_iter()
+        .filter(|(argv, _, _)| argv[1] == "answer")
+        .map(|(argv, _, input)| (argv[3].clone(), input.unwrap_or_default()))
+        .collect()
+}
+
+fn row(id: &str) -> String {
+    format!("qr--o1-{id}")
+}
+
+#[test]
+fn ctrl_g_a_opens_the_oldest_question_with_its_context_and_enter_sends_the_answer() {
+    let (mut rt, fake) = runtime();
+    open(&mut rt);
+    assert!(!showing(&rt), "nothing to answer, nothing opens");
+    ask(
+        &mut rt,
+        &fake,
+        &[
+            ("q2", "Drop the flaky macOS job?"),
+            ("q1", "Merge #21 before the release cut?"),
+        ],
+    );
+    let focused_before = rt.state.model.focused_pane();
+
+    open(&mut rt);
+    assert!(showing(&rt));
+    let popup = element(&rt, "questions-popup").expect("the questions popup");
+    assert_eq!(popup.rect[2], 880.0);
+    assert_eq!(text_of(&rt, "questions-title"), "Questions");
+    assert_eq!(text_of(&rt, "questions-count"), "2 open · Esc");
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+    assert_eq!(shown(&rt).as_deref(), Some("q1"), "the oldest");
+    assert!(has(&rt, &row("q1")) && has(&rt, &row("q2")));
+    assert!(element(&rt, &row("q1")).unwrap().rect[1] < element(&rt, &row("q2")).unwrap().rect[1]);
+    assert_eq!(
+        text_at(&rt, "qg-t12/name").as_deref(),
+        Some("orchestrate"),
+        "grouped under the orchestrator"
+    );
+    assert_eq!(
+        execs(&fake),
+        [(vec!["pi-questions".into(), "list".into()], None, None)],
+        "the context comes from this machine's pi-questions"
+    );
+    assert_eq!(
+        text_of(&rt, "md-0"),
+        "Worker 047 found that #21 needs a rebase."
+    );
+    assert_eq!(
+        text_of(&rt, "question"),
+        "Merge #21 before the release cut?"
+    );
+    assert!(text_of(&rt, "meta").starts_with("orchestrate · "));
+
+    plain(&mut rt, Key::Enter);
+    assert!(answers(&fake).is_empty(), "an empty answer sends nothing");
+    type_text(&mut rt, "yes");
+    key(
+        &mut rt,
+        Key::Enter,
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    type_text(&mut rt, "rebase first");
+    assert!(showing(&rt));
+    plain(&mut rt, Key::Enter);
+    assert_eq!(
+        answers(&fake),
+        [("q1".into(), "yes\nrebase first".into())],
+        "pi-questions answer o1 q1, the answer on stdin"
+    );
+    assert!(!has(&rt, &row("q1")), "the question leaves the list");
+    assert_eq!(shown(&rt).as_deref(), Some("q2"), "the next oldest");
+    assert_eq!(text_of(&rt, "questions-count"), "1 open · Esc");
+    assert_eq!(rt.state.answer.text, "", "q2 has no draft");
+
+    type_text(&mut rt, "no");
+    plain(&mut rt, Key::Enter);
+    assert!(!showing(&rt), "none left: it closes");
+    assert_eq!(answers(&fake).len(), 2);
+    assert_eq!(rt.state.model.focused_pane(), focused_before);
+    assert_eq!(
+        rt.state.model.peeked(),
+        None,
+        "never peeks the orchestrator"
+    );
+}
+
+#[test]
+fn drafts_stay_with_their_question_and_esc_keeps_them() {
+    let (mut rt, fake) = runtime();
+    ask(
+        &mut rt,
+        &fake,
+        &[
+            ("q1", "Merge #21?"),
+            ("q2", "Drop the job?"),
+            ("q3", "Third?"),
+        ],
+    );
+    open(&mut rt);
+    type_text(&mut rt, "maybe");
+    assert_eq!(
+        text_at(&rt, &format!("{}/draft", row("q1"))).as_deref(),
+        Some("draft")
+    );
+    ctrl(&mut rt, 'j');
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    assert_eq!(rt.state.answer.text, "");
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+    type_text(&mut rt, "keep it");
+    ctrl(&mut rt, 'k');
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
+    assert_eq!(rt.state.answer.text, "maybe");
+    ctrl(&mut rt, 'k');
+    assert_eq!(shown(&rt).as_deref(), Some("q3"), "wraps");
+
+    plain(&mut rt, Key::Escape);
+    assert!(!showing(&rt));
+    assert!(answers(&fake).is_empty());
+    open(&mut rt);
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
+    assert_eq!(rt.state.answer.text, "maybe");
+    ctrl(&mut rt, 'j');
+    assert_eq!(rt.state.answer.text, "keep it");
+}
+
+#[test]
+fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_draft() {
+    let (mut rt, fake) = runtime();
+    fixtures::exec_answers(
+        &fake,
+        &["pi-questions", "get", "o1", "q1"],
+        0,
+        r#"{"id":"q1","state":"withdrawn","reason":"The ticket already settles it."}"#,
+    );
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
+    );
+    open(&mut rt);
+    type_text(&mut rt, "half an answ");
+
+    ask(&mut rt, &fake, &[("q2", "Drop the job?")]);
+    assert!(showing(&rt));
+    assert!(
+        execs(&fake)
+            .iter()
+            .any(|(argv, _, _)| argv[1..] == ["get", "o1", "q1"])
+    );
+    assert_eq!(shown(&rt).as_deref(), Some("q1"), "it stays on screen");
+    assert_eq!(
+        text_of(&rt, "withdrawn"),
+        "Withdrawn by the orchestrator: The ticket already settles it."
+    );
+    assert_eq!(rt.state.answer.text, "half an answ");
+    assert!(!has(&rt, &row("q1")));
+    assert_eq!(text_of(&rt, "questions-count"), "1 open · Esc");
+    plain(&mut rt, Key::Enter);
+    assert!(
+        answers(&fake).is_empty(),
+        "a withdrawn question takes no answer"
+    );
+
+    ctrl(&mut rt, 'j');
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    assert!(!has(&rt, "withdrawn"));
+    assert_eq!(rt.state.answer.text, "");
+}
+
+#[test]
+fn a_question_answered_elsewhere_leaves_and_the_popup_closes_when_none_are_left() {
+    let (mut rt, fake) = runtime();
+    fixtures::exec_answers(
+        &fake,
+        &["pi-questions", "get", "o1", "q1"],
+        0,
+        r#"{"id":"q1","state":"answered"}"#,
+    );
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    open(&mut rt);
+    ask(&mut rt, &fake, &[]);
+    assert!(!showing(&rt));
+}
+
+#[test]
+fn an_answer_pi_questions_refuses_comes_back_with_a_toast() {
+    let (mut rt, fake) = runtime();
+    fixtures::exec_answers(
+        &fake,
+        &["pi-questions", "answer", "o1", "q1"],
+        1,
+        "q1 is not an open question\n",
+    );
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
+    );
+    open(&mut rt);
+    type_text(&mut rt, "yes");
+    plain(&mut rt, Key::Enter);
+    let toast = &rt.state.toasts.shown.last().expect("a toast").toast;
+    assert_eq!(
+        (toast.title.as_str(), toast.body.as_str()),
+        ("Your answer wasn't sent", "q1 is not an open question")
+    );
+    assert!(has(&rt, &row("q1")), "back in the list");
+    ctrl(&mut rt, 'k');
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
+    assert_eq!(rt.state.answer.text, "yes", "the draft is kept");
+}
+
+#[test]
+fn the_chip_and_the_toast_open_the_popup_on_their_question() {
+    let (mut rt, fake) = runtime();
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
+    );
+    let id = rt
+        .state
+        .toasts
+        .shown
+        .iter()
+        .find(|t| t.toast.body == "Drop the job?")
+        .expect("a toast for q2")
+        .id;
+    let focused_before = rt.state.model.focused_pane();
+    click(&mut rt, &format!("toast-{id}"));
+    assert!(showing(&rt));
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    plain(&mut rt, Key::Escape);
+
+    click(&mut rt, "ag-t12/body/line2/questions");
+    assert!(showing(&rt));
+    assert_eq!(
+        shown(&rt).as_deref(),
+        Some("q1"),
+        "the orchestrator's oldest"
+    );
+    click(&mut rt, &row("q2"));
+    assert_eq!(
+        shown(&rt).as_deref(),
+        Some("q2"),
+        "a press on a row selects it"
+    );
+    assert_eq!(rt.state.model.focused_pane(), focused_before);
+    assert_eq!(rt.state.model.peeked(), None);
+}
+
+#[test]
+fn ctrl_d_and_ctrl_u_scroll_the_context_half_a_page() {
+    let (mut rt, fake) = runtime();
+    let long: Vec<String> = (1..=80)
+        .map(|i| format!("Paragraph {i} of the context."))
+        .collect();
+    fixtures::question_contexts(&fake, &[("o1", "q1", &long.join("\n\n"))]);
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    open(&mut rt);
+    frames(&mut rt, 10);
+    let top = |rt: &Runtime<State>| element(rt, "md-0").unwrap().rect[1];
+    let start = top(&rt);
+    let viewport = element(&rt, "question-context").unwrap().rect[3];
+    assert!(viewport > 100.0, "{viewport}");
+    ctrl(&mut rt, 'd');
+    frames(&mut rt, 10);
+    assert!(
+        (start - top(&rt) - viewport / 2.0).abs() < 1.0,
+        "{start} {} {viewport}",
+        top(&rt)
+    );
+    ctrl(&mut rt, 'u');
+    frames(&mut rt, 10);
+    assert!((top(&rt) - start).abs() < 1.0);
+    assert!(showing(&rt), "ctrl-d isn't the picker's close");
+}
