@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
-use herdr_frontend::ios::{AppKey, Device, FONT_MAX, Ios, Machines};
+use herdr_frontend::ios::{AppKey, Device, FONT_MAX, Ios, Machines, Request};
 use herdr_frontend::link::Offline;
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
@@ -180,7 +180,7 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
-fn an_armed_key_bar_modifier_shows_the_which_key_popup_at_once() {
+fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_250_ms_and_closes_after_5_s() {
     let (mut rt, _) = runtime("keybar-which-key");
     let key = focused_pane_key(&rt);
     tap(&mut rt, &key);
@@ -192,20 +192,30 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_at_once() {
             .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
             .and_then(|e| e.text)
     };
+    let esc = |rt: &mut Runtime<State>| {
+        tap(rt, "keybar-esc");
+        for request in rt.state.take_ios_requests() {
+            if let Request::Keys(presses) = request {
+                for press in presses {
+                    rt.key(press.event);
+                }
+            }
+        }
+        rt.state.settle();
+        frames(rt, 1);
+    };
+    let later = |rt: &mut Runtime<State>, secs: f64| {
+        rt.invalidate();
+        rt.frame(secs);
+        frames(rt, 1);
+    };
     assert_eq!(title(&rt), None);
     tap(&mut rt, "keybar-prefix");
-    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"));
-    rt.state
-        .ios_tap_modifier(herdr_frontend::ios::Modifier::Prefix, 10.0);
-    frames(&mut rt, 1);
-    assert_eq!(title(&rt), None);
+    assert_eq!(title(&rt), None, "not at once");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"), "at 250 ms");
     tap(&mut rt, "keybar-ctrl");
-    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
-    tap(&mut rt, "keybar-esc");
-    assert_eq!(title(&rt), None);
-    tap(&mut rt, "keybar-prefix");
-    tap(&mut rt, "keybar-ctrl");
-    assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"));
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"), "kept open");
     let row_s = rt.elements().into_iter().any(|e| {
         e.key
             .as_deref()
@@ -213,23 +223,178 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_at_once() {
             && e.text.as_deref() == Some("New space in a picked folder")
     });
     assert!(row_s, "s: ctrl-g ctrl-s");
-    tap(&mut rt, "keybar-esc");
+    later(&mut rt, 4.9);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"));
+    later(&mut rt, 0.2);
+    assert_eq!(title(&rt), None, "closed at 5 s");
+    esc(&mut rt);
     assert_eq!(title(&rt), None);
     tap(&mut rt, "keybar-ctrl");
+    frames(&mut rt, 2);
+    esc(&mut rt);
+    frames(&mut rt, 20);
+    assert_eq!(title(&rt), None, "a shortcut finished within 250 ms");
+    tap(&mut rt, "keybar-ctrl");
+    frames(&mut rt, 16);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
     rt.state.ios_hardware_keyboard(true);
     frames(&mut rt, 2);
     assert_eq!(title(&rt), None);
     rt.state.ios_hardware_keyboard(false);
-    frames(&mut rt, 2);
+    frames(&mut rt, 16);
     assert_eq!(
         title(&rt).as_deref(),
         Some("ctrl"),
-        "back with the bar, as it was"
+        "back with the bar, as it was, 250 ms later"
     );
-    tap(&mut rt, "keybar-esc");
+    esc(&mut rt);
     tap(&mut rt, "keybar-shift");
+    frames(&mut rt, 20);
     assert_eq!(title(&rt), None);
+}
+
+#[test]
+fn a_key_typed_after_the_key_bar_s_prefix_keeps_its_popup_open() {
+    let (mut rt, _) = runtime("keybar-which-key-typed");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    rt.state.model.set_keymap(
+        model::Keymap::from_json(r#"{"global": {"ctrl-g w h": "pane.go:left"}}"#).unwrap(),
+    );
+    tap(&mut rt, "keybar-prefix");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"));
+    for press in rt.state.ios_typed(KeyEvent {
+        key: Key::Text("w".into()),
+        mods: Mods::default(),
+    }) {
+        rt.key(press.event);
+    }
+    rt.state.settle();
+    frames(&mut rt, 1);
+    assert!(!rt.state.ios().unwrap().keybar.active(), "spent");
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g w"), "kept open");
+}
+
+#[test]
+fn text_typed_after_an_armed_modifier_spends_its_popup_timing() {
+    let (mut rt, _) = runtime("keybar-which-key-text");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    tap(&mut rt, "keybar-ctrl");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
+    for press in rt.state.ios_typed(KeyEvent {
+        key: Key::Text("hello".into()),
+        mods: Mods::default(),
+    }) {
+        rt.key(press.event);
+    }
+    frames(&mut rt, 1);
+    assert_eq!(
+        rt.state.model.key_bar(),
+        (model::Mods::NONE, false),
+        "spent"
+    );
+    assert_eq!(title(&rt), None);
+    tap(&mut rt, "keybar-ctrl");
+    assert_eq!(title(&rt), None, "a new chord: not at once");
+    frames(&mut rt, 16);
+    assert_eq!(
+        title(&rt).as_deref(),
+        Some("ctrl"),
+        "250 ms after the new tap"
+    );
+}
+
+#[test]
+fn a_latched_ctrl_s_popup_stays_open_into_the_prefix_its_key_starts() {
+    let (mut rt, _) = runtime("keybar-which-key-latched");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    let (x, y) = rt.find("keybar-ctrl").unwrap();
+    rt.touch(9, TouchPhase::Started, x, y, 0.0);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.01);
+    rt.touch(9, TouchPhase::Started, x, y, 0.02);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.03);
+    frames(&mut rt, 1);
+    assert_eq!(
+        rt.state
+            .ios()
+            .unwrap()
+            .keybar
+            .hold(herdr_frontend::ios::Modifier::Ctrl),
+        herdr_frontend::ios::Hold::Latched
+    );
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
+    for press in rt.state.ios_typed(KeyEvent {
+        key: Key::Text("g".into()),
+        mods: Mods::default(),
+    }) {
+        rt.key(press.event);
+    }
+    rt.state.settle();
+    frames(&mut rt, 1);
+    assert!(rt.state.ios().unwrap().keybar.active(), "still latched");
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"), "kept open");
+}
+
+#[test]
+fn a_hardware_keyboard_prefix_waits_250_ms_though_the_hidden_key_bar_was_open() {
+    let (mut rt, _) = runtime("keybar-which-key-hardware");
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 2);
+    let title = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("which-key-title") && !e.exiting)
+            .and_then(|e| e.text)
+    };
+    tap(&mut rt, "keybar-ctrl");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl"));
+    rt.state.ios_hardware_keyboard(true);
+    frames(&mut rt, 1);
+    rt.key(KeyEvent {
+        key: Key::Text("g".into()),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    });
+    rt.state.settle();
+    frames(&mut rt, 1);
+    assert!(matches!(rt.state.model.mode(), model::Mode::Prefix { .. }));
+    assert_eq!(title(&rt), None, "not at once");
+    frames(&mut rt, 16);
+    assert_eq!(title(&rt).as_deref(), Some("ctrl-g"), "at 250 ms");
 }
 
 #[test]

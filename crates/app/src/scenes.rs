@@ -421,6 +421,7 @@ fn shell_copy_mode(s: &mut State) {
 fn shell_which_key(s: &mut State) {
     shell(s);
     s.step(0.0, model::Event::key(model::Chord::ctrl('g'), true));
+    s.step(model::which_key::OPEN_DELAY, model::Event::Tick);
     s.settle();
 }
 
@@ -437,7 +438,7 @@ fn shell_which_key_held(s: &mut State) {
             terminal: true,
         },
     );
-    s.step(model::which_key::HOLD_DELAY, model::Event::Tick);
+    s.step(model::which_key::OPEN_DELAY, model::Event::Tick);
     s.settle();
 }
 

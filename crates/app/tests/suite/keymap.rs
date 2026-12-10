@@ -117,7 +117,7 @@ fn a_prefix_sequence_runs_from_the_focused_pane_and_never_reaches_it() {
         panic!("{:?}", rt.state.model.mode())
     };
     assert_eq!(keys.len(), 1);
-    frames(&mut rt, 1);
+    frames(&mut rt, 16);
     assert!(
         rt.elements()
             .iter()

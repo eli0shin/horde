@@ -55,9 +55,15 @@ fn a_prefix_waits_for_its_next_key_then_runs_the_sequence() {
     let mut m = connected(&mut core);
     let fx = press(&mut m, "ctrl-g", true);
     assert!(fx.handled);
-    assert!(
-        fx.list.iter().all(|e| !matches!(e, Effect::WakeAt(_))),
-        "a prefix has no timeout to wake for"
+    let wakes: Vec<&Effect> = fx
+        .list
+        .iter()
+        .filter(|e| matches!(e, Effect::WakeAt(_)))
+        .collect();
+    assert_eq!(
+        wakes,
+        [&Effect::WakeAt(m.now() + model::which_key::OPEN_DELAY)],
+        "only the which-key popup's opening: a prefix has no timeout to wake for"
     );
     assert!(matches!(m.mode(), Mode::Prefix { keys, .. } if keys.len() == 1));
     key(&mut m, &mut core, "s", true);

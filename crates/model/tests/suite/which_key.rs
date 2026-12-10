@@ -1,7 +1,7 @@
 use crate::support;
 
 use model::mode::PopupState;
-use model::which_key::{HOLD_DELAY, WhichKey};
+use model::which_key::{OPEN_DELAY, OPEN_FOR, WhichKey};
 use model::{Action, Chord, Effect, Event, Mode, Mods, Popup};
 use support::*;
 
@@ -35,6 +35,24 @@ fn hold(m: &mut model::Model, now: f64, mods: &str) -> model::Effects {
     )
 }
 
+fn tick(m: &mut model::Model, now: f64) -> model::Effects {
+    m.step(now, Event::Tick)
+}
+
+fn wakes(fx: &model::Effects) -> Vec<f64> {
+    fx.list
+        .iter()
+        .filter_map(|e| match e {
+            Effect::WakeAt(at) => Some(*at),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ran(fx: &model::Effects) -> bool {
+    fx.list.iter().any(|e| matches!(e, Effect::Call { .. }))
+}
+
 fn title(w: Option<WhichKey>) -> Option<String> {
     w.map(|w| w.title)
 }
@@ -44,14 +62,17 @@ fn label(w: &WhichKey, key: &str) -> Option<String> {
 }
 
 #[test]
-fn a_prefix_shows_its_next_keys_at_once() {
+fn a_prefix_shows_its_next_keys_after_250_ms() {
     let mut core = one_tab();
     let mut m = connected(&mut core);
     assert_eq!(m.which_key(), None);
-    at(&mut m, 10.0, "ctrl-g");
-    let w = m
-        .which_key()
-        .expect("shown with the prefix, in the same step");
+    let fx = at(&mut m, 10.0, "ctrl-g");
+    assert_eq!(wakes(&fx), [10.0 + OPEN_DELAY]);
+    assert_eq!(m.which_key(), None, "not with the prefix");
+    tick(&mut m, 10.2);
+    assert_eq!(m.which_key(), None, "not before 250 ms");
+    tick(&mut m, 10.0 + OPEN_DELAY);
+    let w = m.which_key().expect("shown at 250 ms");
     assert_eq!(w.title, "ctrl-g");
     assert!(w.prefix);
     assert_eq!(label(&w, "t").as_deref(), Some("New tab"));
@@ -63,9 +84,109 @@ fn a_prefix_shows_its_next_keys_at_once() {
         Some("Next tab / next agent on an agent's tab")
     );
     assert_eq!(label(&w, "ctrl-l").as_deref(), Some("Clear screen"));
-    at(&mut m, 10.2, "s");
+    at(&mut m, 10.3, "s");
     assert!(matches!(m.mode(), Mode::Popup(PopupState::List(l)) if l.popup == Popup::SpacePicker));
     assert_eq!(m.which_key(), None);
+}
+
+#[test]
+fn a_shortcut_finished_under_250_ms_never_shows_it() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    m.set_keymap(
+        model::Keymap::from_json(
+            r#"{"global": {"ctrl-g t": "tab.new", "ctrl-g w h": "pane.go:left"}}"#,
+        )
+        .unwrap(),
+    );
+    at(&mut m, 10.0, "ctrl-g");
+    let fx = at(&mut m, 10.2, "t");
+    assert!(ran(&fx), "tab.new");
+    assert_eq!(*m.mode(), Mode::Normal);
+    for now in [10.25, 10.5, 16.0] {
+        tick(&mut m, now);
+        assert_eq!(m.which_key(), None, "at {now}");
+    }
+    at(&mut m, 20.0, "ctrl-g");
+    let fx = at(&mut m, 20.1, "w");
+    assert_eq!(
+        wakes(&fx),
+        [20.0 + OPEN_DELAY],
+        "the prefix's 250 ms carries on"
+    );
+    at(&mut m, 20.2, "h");
+    assert_eq!(*m.mode(), Mode::Normal);
+    tick(&mut m, 20.0 + OPEN_DELAY);
+    assert_eq!(m.which_key(), None);
+    at(&mut m, 30.0, "ctrl-g");
+    at(&mut m, 30.2, "w");
+    tick(&mut m, 30.0 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g w"),
+        "at 250 ms from ctrl-g, not from w"
+    );
+}
+
+#[test]
+fn the_popup_closes_5_s_after_it_opens_and_the_prefix_stays_pending() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    let opens = 10.0 + OPEN_DELAY;
+    at(&mut m, 10.0, "ctrl-g");
+    let fx = tick(&mut m, opens);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    assert_eq!(wakes(&fx), [opens + OPEN_FOR]);
+    tick(&mut m, opens + 4.9);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    tick(&mut m, opens + OPEN_FOR);
+    assert_eq!(m.which_key(), None, "closed at 5 s");
+    assert!(matches!(m.mode(), Mode::Prefix { keys, .. } if keys.len() == 1));
+    tick(&mut m, 60.0);
+    assert!(matches!(m.mode(), Mode::Prefix { .. }), "no prefix timeout");
+    let fx = at(&mut m, 60.0, "t");
+    assert!(ran(&fx), "the next key still runs: tab.new");
+    assert_eq!(*m.mode(), Mode::Normal);
+    at(&mut m, 70.0, "ctrl-g");
+    tick(&mut m, 80.0);
+    assert_eq!(m.which_key(), None);
+    let fx = at(&mut m, 80.0, "escape");
+    assert!(fx.handled);
+    assert_eq!(*m.mode(), Mode::Normal, "Esc still cancels");
+}
+
+#[test]
+fn a_further_level_or_backspace_changes_its_contents_and_never_its_timing() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    m.set_keymap(
+        model::Keymap::from_json(
+            r#"{"global": {"ctrl-g t": "tab.new", "ctrl-g w h": "pane.go:left"}}"#,
+        )
+        .unwrap(),
+    );
+    let closes = 10.0 + OPEN_DELAY + OPEN_FOR;
+    at(&mut m, 10.0, "ctrl-g");
+    tick(&mut m, 10.0 + OPEN_DELAY);
+    let fx = at(&mut m, 14.0, "w");
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g w"),
+        "kept open"
+    );
+    assert_eq!(wakes(&fx), [closes], "the 5 s from when it opened");
+    let fx = at(&mut m, 15.0, "backspace");
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"), "kept open");
+    assert_eq!(wakes(&fx), [closes]);
+    tick(&mut m, closes - 0.01);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    tick(&mut m, closes);
+    assert_eq!(m.which_key(), None);
+    at(&mut m, 30.0, "w");
+    tick(&mut m, 30.0 + OPEN_DELAY);
+    tick(&mut m, 40.0);
+    assert_eq!(m.which_key(), None, "one popup per chord: it stays closed");
+    assert!(matches!(m.mode(), Mode::Prefix { keys, .. } if keys.len() == 2));
 }
 
 #[test]
@@ -79,12 +200,13 @@ fn backspace_goes_back_a_level_and_esc_closes() {
         .unwrap(),
     );
     at(&mut m, 10.0, "ctrl-g w");
+    tick(&mut m, 10.0 + OPEN_DELAY);
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g w"));
-    let fx = at(&mut m, 10.1, "backspace");
+    let fx = at(&mut m, 10.3, "backspace");
     assert!(fx.handled, "Backspace doesn't reach the terminal");
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
     assert!(matches!(m.mode(), Mode::Prefix { keys, .. } if keys.len() == 1));
-    at(&mut m, 10.2, "backspace");
+    at(&mut m, 10.4, "backspace");
     assert_eq!(*m.mode(), Mode::Normal);
     assert_eq!(m.which_key(), None);
     at(&mut m, 11.0, "ctrl-g");
@@ -108,12 +230,12 @@ fn a_modifier_held_alone_shows_its_keys_after_the_delay() {
     let mut core = one_tab();
     let mut m = connected(&mut core);
     let fx = hold(&mut m, 20.0, "ctrl");
-    assert!(fx.list.contains(&Effect::WakeAt(20.0 + HOLD_DELAY)));
+    assert_eq!(wakes(&fx), [20.0 + OPEN_DELAY]);
     assert_eq!(m.which_key(), None, "not before the delay");
-    m.step(20.05, Event::Tick);
+    m.step(20.2, Event::Tick);
     assert_eq!(m.which_key(), None, "still not");
-    m.step(20.0 + HOLD_DELAY, Event::Tick);
-    let w = m.which_key().expect("shown after the delay");
+    m.step(20.0 + OPEN_DELAY, Event::Tick);
+    let w = m.which_key().expect("shown at 250 ms");
     assert_eq!(w.title, "ctrl");
     assert!(!w.prefix);
     assert_eq!(label(&w, "1–9").as_deref(), Some("Go to space"));
@@ -138,11 +260,98 @@ fn a_modifier_held_alone_shows_its_keys_after_the_delay() {
 }
 
 #[test]
+fn a_held_modifier_s_popup_closes_5_s_after_it_opens() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    let opens = 20.0 + OPEN_DELAY;
+    hold(&mut m, 20.0, "ctrl");
+    let fx = tick(&mut m, opens);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl"));
+    assert_eq!(wakes(&fx), [opens + OPEN_FOR]);
+    hold(&mut m, 21.0, "ctrl");
+    tick(&mut m, opens + OPEN_FOR);
+    assert_eq!(m.which_key(), None, "closed while still held");
+    hold(&mut m, 26.0, "ctrl-shift");
+    tick(&mut m, 27.0);
+    assert_eq!(m.which_key(), None, "the same chord: ctrl never went up");
+    at(&mut m, 27.0, "ctrl-g");
+    tick(&mut m, 28.0);
+    assert_eq!(m.which_key(), None, "nor does its prefix reopen it");
+    at(&mut m, 28.0, "escape");
+    hold(&mut m, 29.0, "");
+    hold(&mut m, 30.0, "ctrl-shift");
+    tick(&mut m, 30.0 + OPEN_DELAY);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-shift"));
+    let fx = hold(&mut m, 31.0, "ctrl");
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl"),
+        "new contents"
+    );
+    assert_eq!(wakes(&fx), [30.0 + OPEN_DELAY + OPEN_FOR], "the same 5 s");
+    tick(&mut m, 30.0 + OPEN_DELAY + OPEN_FOR);
+    assert_eq!(m.which_key(), None);
+}
+
+#[test]
+fn ctrl_held_100_ms_then_g_opens_the_ctrl_g_popup_250_ms_after_ctrl() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    hold(&mut m, 20.0, "ctrl");
+    let fx = at(&mut m, 20.1, "ctrl-g");
+    assert_eq!(
+        wakes(&fx),
+        [20.0 + OPEN_DELAY],
+        "ctrl's 250 ms carries over"
+    );
+    assert_eq!(m.which_key(), None);
+    tick(&mut m, 20.2);
+    assert_eq!(m.which_key(), None, "not before 250 ms from ctrl");
+    tick(&mut m, 20.0 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g"),
+        "150 ms after g"
+    );
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR - 0.1);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR);
+    assert_eq!(m.which_key(), None, "5 s after it opened");
+    assert!(matches!(m.mode(), Mode::Prefix { .. }));
+    hold(&mut m, 30.0, "ctrl");
+    at(&mut m, 30.1, "ctrl-g");
+    at(&mut m, 30.2, "t");
+    tick(&mut m, 30.0 + OPEN_DELAY);
+    assert_eq!(m.which_key(), None, "finished within 250 ms of ctrl");
+}
+
+#[test]
+fn ctrl_held_300_ms_then_g_shows_the_ctrl_g_popup_at_once() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    hold(&mut m, 20.0, "ctrl");
+    tick(&mut m, 20.0 + OPEN_DELAY);
+    tick(&mut m, 20.3);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl"));
+    let fx = at(&mut m, 20.3, "ctrl-g");
+    assert_eq!(
+        title(m.which_key()).as_deref(),
+        Some("ctrl-g"),
+        "in the same step: no new 250 ms"
+    );
+    assert_eq!(wakes(&fx), [20.0 + OPEN_DELAY + OPEN_FOR]);
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR - 0.01);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g"));
+    tick(&mut m, 20.0 + OPEN_DELAY + OPEN_FOR);
+    assert_eq!(m.which_key(), None, "5 s from when ctrl's popup opened");
+}
+
+#[test]
 fn the_window_going_to_the_background_lets_go_of_held_keys() {
     let mut core = one_tab();
     let mut m = connected(&mut core);
     hold(&mut m, 60.0, "cmd");
-    m.step(60.0 + HOLD_DELAY, Event::Tick);
+    m.step(60.0 + OPEN_DELAY, Event::Tick);
     assert_eq!(title(m.which_key()).as_deref(), Some("cmd"));
     m.step(61.0, Event::WindowActive(false));
     assert_eq!(m.which_key(), None);
@@ -156,8 +365,8 @@ fn a_tap_shows_nothing_and_shift_alone_never_shows() {
     let mut core = one_tab();
     let mut m = connected(&mut core);
     hold(&mut m, 30.0, "cmd");
-    hold(&mut m, 30.05, "");
-    m.step(30.0 + HOLD_DELAY, Event::Tick);
+    hold(&mut m, 30.2, "");
+    m.step(30.0 + OPEN_DELAY, Event::Tick);
     m.step(31.0, Event::Tick);
     assert_eq!(m.which_key(), None);
     let fx = hold(&mut m, 32.0, "shift");
@@ -173,14 +382,14 @@ fn a_key_while_held_hides_it_until_held_on_again() {
     hold(&mut m, 40.0, "ctrl");
     let fx = at(&mut m, 40.05, "ctrl-c");
     assert!(!fx.handled, "Ctrl+C goes to the terminal as ever");
-    assert!(fx.list.contains(&Effect::WakeAt(40.05 + HOLD_DELAY)));
-    m.step(40.1, Event::Tick);
+    assert_eq!(wakes(&fx), [40.05 + OPEN_DELAY]);
+    m.step(40.2, Event::Tick);
     assert_eq!(m.which_key(), None);
-    m.step(40.05 + HOLD_DELAY, Event::Tick);
+    m.step(40.05 + OPEN_DELAY, Event::Tick);
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl"));
     at(&mut m, 41.0, "ctrl-1");
     assert_eq!(m.which_key(), None);
-    m.step(41.0 + HOLD_DELAY, Event::Tick);
+    m.step(41.0 + OPEN_DELAY, Event::Tick);
     assert_eq!(title(m.which_key()).as_deref(), Some("ctrl"));
 }
 
@@ -189,12 +398,12 @@ fn the_prefix_comes_before_held_keys_and_popups_list_their_own() {
     let mut core = one_tab();
     let mut m = connected(&mut core);
     hold(&mut m, 50.0, "ctrl");
-    m.step(50.0 + HOLD_DELAY, Event::Tick);
+    m.step(50.0 + OPEN_DELAY, Event::Tick);
     at(&mut m, 50.5, "ctrl-g");
     assert_eq!(
         title(m.which_key()).as_deref(),
         Some("ctrl-g"),
-        "the prefix's"
+        "the prefix's, kept open from the held popup"
     );
     at(&mut m, 50.6, "escape");
     m.step(51.0, Action::Open(Popup::Palette));
@@ -207,45 +416,131 @@ fn the_prefix_comes_before_held_keys_and_popups_list_their_own() {
     assert_eq!(w.rows.len(), 1);
 }
 
+fn arm(m: &mut model::Model, now: f64, mods: Mods, prefix: bool) -> model::Effects {
+    m.step(now, Event::KeyBar { mods, prefix })
+}
+
 #[test]
-fn armed_key_bar_modifiers_show_at_once() {
+fn armed_key_bar_modifiers_show_after_250_ms_and_close_after_5_s() {
     let mut core = one_tab();
     let mut m = connected(&mut core);
     let ctrl = Chord::parse("ctrl-x").unwrap().mods;
+    let shift = Chord::parse("shift-x").unwrap().mods;
     assert_eq!(m.which_key_armed(Mods::NONE, false, true), None);
+    let fx = arm(&mut m, 1.0, Mods::NONE, true);
+    assert_eq!(wakes(&fx), [1.0 + OPEN_DELAY]);
+    assert_eq!(m.which_key_armed(Mods::NONE, true, true), None, "not yet");
+    tick(&mut m, 1.0 + OPEN_DELAY);
     let w = m
         .which_key_armed(Mods::NONE, true, true)
         .expect("the bar's ⌃G");
     assert_eq!(w.title, "ctrl-g");
     assert_eq!(label(&w, "t").as_deref(), Some("New tab"));
-    let w = m.which_key_armed(ctrl, false, true).expect("ctrl armed");
-    assert_eq!(w.title, "ctrl");
-    let shift = Chord::parse("shift-x").unwrap().mods;
-    assert_eq!(m.which_key_armed(shift, false, true), None);
-    let w = m.which_key_armed(ctrl, true, true).expect("⌃G and ctrl");
+    arm(&mut m, 2.0, ctrl, true);
+    let w = m.which_key_armed(ctrl, true, true).expect("kept open");
     assert_eq!(w.title, "ctrl-g ctrl");
     assert_eq!(
         label(&w, "s").as_deref(),
         Some("New space in a picked folder")
     );
     assert_eq!(label(&w, "t"), None);
+    arm(&mut m, 3.0, shift, true);
     let w = m.which_key_armed(shift, true, true).expect("⌃G and shift");
     assert_eq!(label(&w, "q").as_deref(), Some("Close tab"));
-    at(&mut m, 1.0, "ctrl-g");
+    tick(&mut m, 1.0 + OPEN_DELAY + OPEN_FOR - 0.01);
+    assert!(m.which_key_armed(shift, true, true).is_some(), "one popup");
+    tick(&mut m, 1.0 + OPEN_DELAY + OPEN_FOR);
+    assert_eq!(m.which_key_armed(shift, true, true), None, "closed at 5 s");
+    arm(&mut m, 10.0, Mods::NONE, false);
+    arm(&mut m, 11.0, ctrl, false);
+    assert_eq!(m.which_key_armed(ctrl, false, true), None);
+    tick(&mut m, 11.0 + OPEN_DELAY);
+    let w = m.which_key_armed(ctrl, false, true).expect("ctrl armed");
+    assert_eq!(w.title, "ctrl");
+    arm(&mut m, 12.0, Mods::NONE, false);
+    arm(&mut m, 12.1, shift, false);
+    tick(&mut m, 13.0);
+    assert_eq!(m.which_key_armed(shift, false, true), None);
+}
+
+#[test]
+fn a_key_typed_from_the_bar_keeps_its_popup_open_into_the_prefix() {
+    let mut core = one_tab();
+    let mut m = connected(&mut core);
+    m.set_keymap(
+        model::Keymap::from_json(
+            r#"{"global": {"ctrl-g s": "mod.open:space-picker", "ctrl-g ctrl-s": "mod.open:new-space",
+                "ctrl-g w h": "pane.go:left", "ctrl-g w ctrl-h": "pane.go:left",
+                "ctrl-g w ctrl-g l": "pane.go:right"}}"#,
+        )
+        .unwrap(),
+    );
+    let ctrl = Chord::parse("ctrl-x").unwrap().mods;
+    arm(&mut m, 1.0, Mods::NONE, true);
+    tick(&mut m, 1.0 + OPEN_DELAY);
+    at(&mut m, 2.0, "ctrl-g w");
+    arm(&mut m, 2.0, Mods::NONE, false);
+    assert_eq!(title(m.which_key()).as_deref(), Some("ctrl-g w"));
+    arm(&mut m, 3.0, ctrl, false);
     let w = m
         .which_key_armed(ctrl, false, true)
-        .expect("the prefix with ctrl armed");
-    assert_eq!(w.title, "ctrl-g ctrl");
-    assert_eq!(
-        label(&w, "s").as_deref(),
-        Some("New space in a picked folder")
-    );
-    let w = m
-        .which_key_armed(Mods::NONE, false, true)
-        .expect("the prefix");
+        .expect("the prefix with ctrl armed, kept open");
+    assert_eq!(w.title, "ctrl-g w ctrl");
+    at(&mut m, 3.5, "escape");
+    arm(&mut m, 3.5, Mods::NONE, false);
+    at(&mut m, 4.0, "ctrl-g");
+    assert_eq!(m.which_key(), None, "closed by Esc, so it waits 250 ms");
+    tick(&mut m, 4.0 + OPEN_DELAY);
+    let w = m.which_key().expect("the prefix");
     assert_eq!(label(&w, "s").as_deref(), Some("Space picker"));
-    assert_eq!(label(&w, "ctrl-s"), None);
-    at(&mut m, 1.1, "escape");
-    m.step(1.0, Action::Open(Popup::Palette));
+    at(&mut m, 4.5, "escape");
+    arm(&mut m, 4.6, ctrl, false);
+    tick(&mut m, 4.6 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl")
+    );
+    at(&mut m, 4.9, "ctrl-g");
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl-g ctrl"),
+        "a latched ctrl's popup kept open into the prefix"
+    );
+    tick(&mut m, 4.6 + OPEN_DELAY + OPEN_FOR - 0.01);
+    assert!(m.which_key_armed(ctrl, false, true).is_some());
+    tick(&mut m, 4.6 + OPEN_DELAY + OPEN_FOR);
+    assert_eq!(
+        m.which_key_armed(ctrl, false, true),
+        None,
+        "5 s from when ctrl's popup opened"
+    );
+    at(&mut m, 10.0, "escape");
+    arm(&mut m, 10.0, Mods::NONE, true);
+    tick(&mut m, 10.0 + OPEN_DELAY);
+    at(&mut m, 10.5, "ctrl-g w");
+    assert_eq!(
+        title(m.which_key_armed(Mods::NONE, true, true)).as_deref(),
+        Some("ctrl-g w ctrl-g"),
+        "a latched ⌃G's popup kept open into the level"
+    );
+    at(&mut m, 11.0, "escape");
+    arm(&mut m, 11.0, ctrl, false);
+    tick(&mut m, 11.0 + OPEN_DELAY);
+    at(&mut m, 11.5, "ctrl-c");
+    assert_eq!(
+        m.which_key_armed(ctrl, false, true),
+        None,
+        "a key that isn't a prefix hides it as a held one does"
+    );
+    tick(&mut m, 11.5 + OPEN_DELAY);
+    assert_eq!(
+        title(m.which_key_armed(ctrl, false, true)).as_deref(),
+        Some("ctrl")
+    );
+    at(&mut m, 12.0, "escape");
+    arm(&mut m, 12.0, Mods::NONE, false);
+    m.step(12.0, Action::Open(Popup::Palette));
+    arm(&mut m, 12.0, Mods::NONE, true);
+    tick(&mut m, 13.0);
     assert_eq!(m.which_key_armed(Mods::NONE, true, true), None);
 }

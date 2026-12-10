@@ -25,7 +25,7 @@ use crate::keys::{Chord, Context, Key, Keymap, Lookup, Mods, Press};
 use crate::mode::{self, Mode};
 use crate::owner::Owner;
 use crate::view::{Before, SeenRecord, View};
-use crate::which_key::{self, WhichKey};
+use crate::which_key::{self, Reveal, WhichKey};
 use crate::world::{SpaceExt, World, tab_name};
 
 pub const REVIEW_LABEL: &str = "dotfiles.review";
@@ -105,6 +105,10 @@ pub enum Event {
     Modifiers {
         mods: Mods,
         terminal: bool,
+    },
+    KeyBar {
+        mods: Mods,
+        prefix: bool,
     },
     Connected,
     Lost,
@@ -276,19 +280,22 @@ pub struct Model {
     last_focus: Option<Focus>,
     last_saved: View,
     held: Option<Held>,
+    armed: Option<Armed>,
+    prefix_reveal: Option<Reveal>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Held {
     mods: Mods,
     terminal: bool,
-    since: f64,
+    reveal: Reveal,
 }
 
-impl Held {
-    fn due(&self) -> f64 {
-        self.since + which_key::HOLD_DELAY
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Armed {
+    mods: Mods,
+    prefix: bool,
+    reveal: Reveal,
 }
 
 impl Model {
@@ -344,6 +351,8 @@ impl Model {
             last_focus: None,
             last_saved,
             held: None,
+            armed: None,
+            prefix_reveal: None,
         }
     }
 
@@ -395,11 +404,9 @@ impl Model {
 
     pub fn which_key(&self) -> Option<WhichKey> {
         let popup = match &self.mode {
-            Mode::Prefix { keys, terminal, .. } => Some(which_key::prefix(
-                &self.keymap,
-                Context::normal(*terminal),
-                keys,
-            )),
+            Mode::Prefix { keys, terminal } => self
+                .prefix_shown()
+                .then(|| which_key::prefix(&self.keymap, Context::normal(*terminal), keys)),
             _ => self.held_shown().map(|(mods, terminal)| {
                 which_key::held(&self.keymap, self.held_contexts(terminal), mods)
             }),
@@ -411,6 +418,13 @@ impl Model {
 
     pub fn which_key_armed(&self, mods: Mods, prefix: bool, terminal: bool) -> Option<WhichKey> {
         let ctrl_g = Press::new(Chord::ctrl('g'));
+        let prefixed = matches!(self.mode, Mode::Prefix { .. });
+        if !prefixed && self.held_shown().is_some() {
+            return self.which_key();
+        }
+        if !self.armed_shown() {
+            return None;
+        }
         let popup = match &self.mode {
             Mode::Prefix { keys, terminal } => {
                 let mut keys = keys.clone();
@@ -420,7 +434,6 @@ impl Model {
                 let contexts = Context::normal(*terminal);
                 which_key::prefix_armed(&self.keymap, contexts, &keys, mods)
             }
-            _ if self.held_shown().is_some() => return self.which_key(),
             _ if prefix && !self.mode.holds_keyboard() => {
                 which_key::prefix_armed(&self.keymap, Context::normal(terminal), &[ctrl_g], mods)
             }
@@ -442,8 +455,59 @@ impl Model {
 
     pub fn held_shown(&self) -> Option<(Mods, bool)> {
         self.held
-            .filter(|h| self.now >= h.due())
+            .filter(|h| h.reveal.shown(self.now))
             .map(|h| (h.mods, h.terminal))
+    }
+
+    pub fn which_key_open(&self) -> bool {
+        self.open_reveal().is_some()
+    }
+
+    pub fn key_bar(&self) -> (Mods, bool) {
+        self.armed
+            .map_or((Mods::NONE, false), |a| (a.mods, a.prefix))
+    }
+
+    pub fn prefix_shown(&self) -> bool {
+        matches!(self.mode, Mode::Prefix { .. })
+            && self.prefix_reveal.is_some_and(|r| r.shown(self.now))
+    }
+
+    fn armed_shown(&self) -> bool {
+        self.armed.is_some_and(|a| a.reveal.shown(self.now))
+    }
+
+    fn reveals(&self) -> impl Iterator<Item = Reveal> {
+        let prefix = self
+            .prefix_reveal
+            .filter(|_| matches!(self.mode, Mode::Prefix { .. }));
+        [
+            prefix,
+            self.armed.map(|a| a.reveal),
+            self.held.map(|h| h.reveal),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn open_reveal(&self) -> Option<Reveal> {
+        self.reveals().find(|r| r.shown(self.now))
+    }
+
+    fn chord_reveal(&self) -> Reveal {
+        self.reveals().next().unwrap_or(Reveal::after(self.now))
+    }
+
+    fn which_key_due(&self) -> Option<f64> {
+        self.reveals()
+            .filter_map(|r| r.due(self.now))
+            .reduce(f64::min)
+    }
+
+    fn wake_which_key(&self, fx: &mut Effects) {
+        if let Some(due) = self.which_key_due() {
+            fx.push(Effect::WakeAt(due));
+        }
     }
 
     pub fn attention(&self) -> &Attention {
@@ -830,7 +894,7 @@ impl Model {
                     .values()
                     .copied()
                     .chain(self.dead_spaces.due)
-                    .chain(self.held.map(|h| h.due()))
+                    .chain(self.which_key_due())
                     .filter(|&due| due > self.now)
                     .reduce(f64::min);
                 if let Some(due) = next {
@@ -838,13 +902,23 @@ impl Model {
                 }
             }
             Event::Key { press, terminal } => {
-                if let Some(held) = &mut self.held {
-                    held.since = self.now;
-                    fx.push(Effect::WakeAt(held.due()));
+                let chord = self.chord_reveal();
+                self.key(press, terminal, chord, fx);
+                let reveal = match self.mode {
+                    Mode::Prefix { .. } => self.prefix_reveal,
+                    _ => None,
                 }
-                self.key(press, terminal, fx);
+                .unwrap_or(Reveal::after(self.now));
+                if let Some(held) = &mut self.held {
+                    held.reveal = reveal;
+                }
+                if let Some(armed) = &mut self.armed {
+                    armed.reveal = reveal;
+                }
+                self.wake_which_key(fx);
             }
             Event::Modifiers { mods, terminal } => self.modifiers(mods, terminal, fx),
+            Event::KeyBar { mods, prefix } => self.arm(mods, prefix, fx),
             Event::Connected => {
                 self.connected = true;
                 self.listed = false;
@@ -1643,7 +1717,7 @@ impl Model {
         }
     }
 
-    fn key(&mut self, press: Press, terminal: bool, fx: &mut Effects) {
+    fn key(&mut self, press: Press, terminal: bool, chord: Reveal, fx: &mut Effects) {
         let reset = Chord::new(
             Key::Escape,
             Mods {
@@ -1664,7 +1738,7 @@ impl Model {
                     let action = action.clone();
                     self.run_key(action, fx);
                 }
-                Lookup::Pending => self.wait_for_more(vec![press], terminal),
+                Lookup::Pending => self.wait_for_more(vec![press], terminal, chord),
                 Lookup::Program | Lookup::None => fx.handled = false,
             },
             Mode::Prefix { .. } if press.matches(&Chord::new(Key::Escape, Mods::default())) => {}
@@ -1675,13 +1749,13 @@ impl Model {
                         let action = action.clone();
                         self.run_key(action, fx);
                     }
-                    Lookup::Pending => self.wait_for_more(keys, terminal),
+                    Lookup::Pending => self.wait_for_more(keys, terminal, chord),
                     Lookup::Program | Lookup::None
                         if press.matches(&Chord::plain(Key::Backspace)) =>
                     {
                         keys.truncate(keys.len().saturating_sub(2));
                         if !keys.is_empty() {
-                            self.wait_for_more(keys, terminal);
+                            self.wait_for_more(keys, terminal, chord);
                         }
                     }
                     Lookup::Program | Lookup::None => {}
@@ -1749,8 +1823,9 @@ impl Model {
         }
     }
 
-    fn wait_for_more(&mut self, keys: Vec<Press>, terminal: bool) {
+    fn wait_for_more(&mut self, keys: Vec<Press>, terminal: bool, chord: Reveal) {
         self.mode = Mode::Prefix { keys, terminal };
+        self.prefix_reveal = Some(chord);
     }
 
     fn modifiers(&mut self, mods: Mods, terminal: bool, fx: &mut Effects) {
@@ -1758,19 +1833,30 @@ impl Model {
             self.held = None;
             return;
         }
-        let since = match self.held {
-            Some(held) if self.now >= held.due() => held.since,
-            _ => self.now,
+        let reveal = match self.held {
+            Some(held) => held.reveal,
+            None => Reveal::after(self.now),
         };
-        let held = Held {
+        self.held = Some(Held {
             mods,
             terminal,
-            since,
-        };
-        if self.now < held.due() {
-            fx.push(Effect::WakeAt(held.due()));
+            reveal,
+        });
+        self.wake_which_key(fx);
+    }
+
+    fn arm(&mut self, mods: Mods, prefix: bool, fx: &mut Effects) {
+        if mods.is_empty() && !prefix {
+            self.armed = None;
+            return;
         }
-        self.held = Some(held);
+        let reveal = self.chord_reveal();
+        self.armed = Some(Armed {
+            mods,
+            prefix,
+            reveal,
+        });
+        self.wake_which_key(fx);
     }
 
     pub(crate) fn close_mode(&mut self, fx: &mut Effects) {

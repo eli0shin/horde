@@ -4,7 +4,7 @@ use herdr_proto::types::{MachineState, MachineView};
 use herdr_proto::{StatusState, TerminalState};
 use model::machines::Line;
 use model::review::{MachineRow, REVIEW_ARGV, REVIEW_NAME, machine_rows};
-use model::which_key::What;
+use model::which_key::{OPEN_DELAY, What};
 use model::{Action, Event, Model, Popup, PopupState, REVIEW_LABEL, View};
 use support::*;
 
@@ -151,6 +151,8 @@ fn which_key_names_the_slash_on_the_review_review_on() {
             .map(|r| r.what)
     };
     key(&mut m, &mut core, "ctrl-g", true);
+    core.now += OPEN_DELAY;
+    drive(&mut m, &mut core, Event::Tick);
     assert_eq!(
         slash(&m),
         Some(What::Run {
@@ -161,6 +163,8 @@ fn which_key_names_the_slash_on_the_review_review_on() {
     key(&mut m, &mut core, "escape", true);
     key(&mut m, &mut core, "cmd-r", true);
     key(&mut m, &mut core, "ctrl-g", true);
+    core.now += OPEN_DELAY;
+    drive(&mut m, &mut core, Event::Tick);
     assert_eq!(
         slash(&m),
         Some(What::Run {
