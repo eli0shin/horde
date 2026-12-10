@@ -1,12 +1,15 @@
 use model::agents::duration;
 use model::questions::{Asking, Context, Key, Leaving};
 use model::{Action, PopupAction};
-use rune::{Color, Cx, El, ScrollSpec, auto_grow, col, el, hairline, row, text, text_input};
+use rune::{
+    Color, Cx, El, ScrollSpec, TextStyle, auto_grow, col, el, hairline, row, text, text_input,
+};
 use rune_kit::markdown::{Markdown, MarkdownStyle};
 
 use crate::State;
 use crate::view::overlay::{self, Place};
 use crate::view::sidebar::{a, hex, program_pic};
+use crate::view::terminal::font::Face;
 use crate::view::wheel::{self, Axis};
 
 pub const PLACE: Place = Place::Top {
@@ -40,6 +43,8 @@ pub const ROWS: &str = "question-rows";
 pub const CONTEXT: &str = "question-context";
 const LIST_H: f32 = 230.0;
 const WITHDRAWN: &str = "#E58A7A";
+const PI_CODE: &str = "#A798D7";
+const PI_CODE_BLOCK: &str = "#68B78D";
 
 pub fn row_key(key: &Key) -> String {
     let machine = key.machine.as_deref().unwrap_or("");
@@ -53,6 +58,7 @@ fn age(asked_ms: u64) -> String {
 pub fn view(s: &State, cx: &Cx<State>) -> El {
     let questions = s.model.questions();
     let listed = questions.listed();
+    let face = s.face(cx.env().scale);
     let title = overlay::title(
         s,
         "questions-title",
@@ -64,12 +70,12 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         .min_h(0.0)
         .shrink()
         .child(el().w_full().px(18.0).pt(16.0).pb(6.0).child(title))
-        .child(list(s, &listed, cx))
+        .child(list(s, &listed, face.style(), cx))
         .child(hairline(s.chrome.border).mt(6.0))
-        .child(reader(s))
+        .child(reader(s, &face))
 }
 
-fn list(s: &State, listed: &[&Asking], cx: &Cx<State>) -> El {
+fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> El {
     let c = &s.chrome;
     let questions = s.model.questions();
     let selected = questions
@@ -112,7 +118,7 @@ fn list(s: &State, listed: &[&Asking], cx: &Cx<State>) -> El {
         places.push(
             row()
                 .key(row_key(&asking.key))
-                .h(38.0)
+                .h(terminal.line_height.max(22.0) + 16.0)
                 .mx(6.0)
                 .px(12.0)
                 .gap(10.0)
@@ -128,7 +134,7 @@ fn list(s: &State, listed: &[&Asking], cx: &Cx<State>) -> El {
                 .child(
                     text(asking.question.clone())
                         .key("question")
-                        .font(s.ui_font(14.0, 400.0))
+                        .font(terminal)
                         .color(c.foreground)
                         .grow(1.0)
                         .min_w(0.0)
@@ -152,26 +158,45 @@ fn list(s: &State, listed: &[&Asking], cx: &Cx<State>) -> El {
     wheel::notches_at_once(rows, ROWS, Axis::Y, s)
 }
 
-fn markdown_style(s: &State) -> MarkdownStyle {
+fn markdown_style(s: &State, face: &Face) -> MarkdownStyle {
     let c = &s.chrome;
-    let body = s.ui_font(13.5, 400.0).lh(13.5 * 1.55);
+    let terminal = face.style();
+    let (cell_w, line) = face.cell_pt();
+    let bold = TextStyle {
+        weight: 700.0,
+        ..terminal
+    };
     MarkdownStyle::neutral(true)
         .text(c.foreground)
         .muted(c.dim)
         .link(c.accent)
-        .body_font(body)
+        .body_font(terminal)
+        .heading_font(1, bold)
+        .heading_font(2, bold)
+        .heading_font(3, bold)
+        .strong_weight(bold.weight)
         .strong_color(hex(crate::view::sidebar::LIVE_TITLE))
-        .inline_code_text(c.accent)
-        .code_block(c.raised, c.border)
+        .inline_code_font(1.0, terminal.weight)
+        .inline_code_bg(Color::TRANSPARENT)
+        .inline_code_pad(0.0)
+        .inline_code_text(hex(PI_CODE))
+        .code_block_font(terminal)
+        .code_block(Color::TRANSPARENT, Color::TRANSPARENT)
+        .code_block_padding(2.0 * cell_w, 0.0)
+        .plain_code_text(hex(PI_CODE_BLOCK))
+        .paragraph_margin(0.0, line)
+        .code_margin(0.0, line)
         .rule(c.border)
         .quote_rule(c.border)
 }
 
-fn reader(s: &State) -> El {
+fn reader(s: &State, face: &Face) -> El {
     let c = &s.chrome;
+    let terminal = face.style();
     let questions = s.model.questions();
+    let note = |words: String| text(words).font(terminal).color(c.dim);
     let Some(asking) = questions.shown() else {
-        return overlay::note(s, "Nothing is waiting on you.")
+        return note("No questions are waiting on you.".into())
             .key("questions-empty")
             .padding(18.0);
     };
@@ -187,12 +212,10 @@ fn reader(s: &State) -> El {
     };
     let body = match questions.context(&asking.key) {
         Context::Text(context) => Markdown::new(context)
-            .render(&markdown_style(s))
+            .render(&markdown_style(s, face))
             .key("context"),
-        Context::Loading => overlay::note(s, "Loading the context…").key("context-loading"),
-        Context::Missing(why) => {
-            overlay::note(s, format!("No context: {why}")).key("context-missing")
-        }
+        Context::Loading => note("Loading the context…".into()).key("context-loading"),
+        Context::Missing(why) => note(format!("No context: {why}")).key("context-missing"),
     };
     let context = col()
         .key(CONTEXT)
@@ -213,20 +236,22 @@ fn reader(s: &State) -> El {
         None => text(line).color(c.blocked),
     }
     .key("question")
-    .font(s.ui_font(14.0, 600.0))
+    .font(terminal)
+    .wrap()
     .w_full()
     .px(18.0)
     .pt(8.0);
     let reason = withdrawn.as_ref().map(|why| {
         text(format!("Withdrawn by the orchestrator: {why}"))
             .key("withdrawn")
-            .font(s.ui_font(12.5, 400.0))
+            .font(terminal)
             .color(hex(WITHDRAWN))
+            .wrap()
             .w_full()
             .px(14.0)
             .pt(8.0)
     });
-    let field = text_input(&s.answer, s.ui_font(14.0, 400.0).lh(14.0 * 1.45))
+    let field = text_input(&s.answer, terminal)
         .key(overlay::FIELD)
         .label("Answer")
         .placeholder("Answer…", c.dim)

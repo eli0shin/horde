@@ -44,6 +44,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-questions", shell_questions),
     ("shell-questions-popup", shell_questions_popup),
     ("shell-questions-withdrawn", shell_questions_withdrawn),
+    ("shell-questions-none", shell_questions_none),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -289,6 +290,13 @@ fn shell_questions_withdrawn(s: &mut State) {
         &t12,
         &[("q2", "Drop the flaky macOS job?")],
     ));
+    s.settle();
+}
+
+fn shell_questions_none(s: &mut State) {
+    s.connect(Box::new(fixtures::agents_core()));
+    s.settle();
+    s.step(0.0, model::Action::Open(model::Popup::Questions));
     s.settle();
 }
 

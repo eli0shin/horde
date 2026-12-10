@@ -329,6 +329,7 @@ pub struct State {
     pub panes: Vec<TerminalPane>,
     pub font: Font,
     ui_family: Option<&'static str>,
+    mono_family: Option<&'static str>,
     pub theme: Theme,
     pub look: Look,
     pub chrome: Chrome,
@@ -507,6 +508,7 @@ impl State {
             panes: Vec::new(),
             font: Font::jetbrains_mono(TERMINAL_POINTS),
             ui_family: None,
+            mono_family: None,
             theme: Theme::default(),
             look: Look::default(),
             chrome: config.theme.chrome(),
@@ -1653,6 +1655,11 @@ impl State {
 
     fn apply_ui(&mut self, tx: &mut Tx) {
         self.ios_native_popups();
+        let mono = self.font.families();
+        if self.mono_family != Some(mono) {
+            tx.set_font_families(crate::SANS, mono);
+            self.mono_family = Some(mono);
+        }
         match self.ui.focus.take() {
             Some(Focus::Pane(pane)) => tx.focus_when_shown(pane_key(&pane), false),
             Some(Focus::Popup) => {
