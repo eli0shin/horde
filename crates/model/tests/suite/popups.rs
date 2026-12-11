@@ -5,9 +5,7 @@ use herdr_proto::{StatusState, Terminal};
 use herdr_shared::{Displayed, Document};
 use model::mode::{Confirmed, ListPopup, PopupState, Rename};
 use model::popups::{self, PickerRow};
-use model::{
-    Action, AppCommand, Effect, Event, MenuIcon, Mode, Popup, PopupAction, Request, Split,
-};
+use model::{Action, Effect, Event, MenuIcon, Mode, Popup, PopupAction, Request, Split};
 use serde_json::json;
 use support::*;
 
@@ -246,10 +244,6 @@ fn the_palette_lists_recent_commands_first_then_every_group() {
     assert_eq!(key_of("Close tab").as_deref(), Some("ctrl-g shift-q"));
     assert_eq!(key_of("Rename tab").as_deref(), Some("ctrl-g r"));
     assert_eq!(key_of("Zoom pane").as_deref(), Some("cmd-shift-enter"));
-    assert!(
-        rows.iter()
-            .all(|r| r.action != Action::App(AppCommand::Reset))
-    );
     let groups: Vec<&str> = rows.iter().map(|r| r.head).collect();
     let mut order: Vec<&str> = groups.clone();
     order.dedup();

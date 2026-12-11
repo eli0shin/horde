@@ -267,7 +267,7 @@ mod tests {
         assert!(!about_hidden_machine(&note("omarchy/t3"), &hidden));
         assert!(!about_hidden_machine(&note("t3"), &hidden));
         assert!(about_hidden_machine(&note("t3"), &["".to_owned()].into()));
-        let plain = Toast::new(Level::Info, "Keys reset", "");
+        let plain = Toast::new(Level::Info, "Copied", "");
         assert!(!about_hidden_machine(&plain, &["".to_owned()].into()));
     }
 

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use model::{ELI_KEYS, KEY_FILE, Keymap};
 
@@ -12,7 +12,6 @@ pub const EVERY: Duration = Duration::from_millis(500);
 pub enum Loaded {
     Keys(Keymap),
     Bad(String),
-    Reset(Result<String, String>),
 }
 
 #[derive(Debug)]
@@ -24,7 +23,7 @@ pub struct Start {
 
 pub fn load(dir: &Path) -> Start {
     let text = std::fs::read_to_string(dir.join(KEY_FILE)).ok();
-    let (keymap, problem) = match text.as_deref().map(Keymap::from_json) {
+    let (keymap, problem) = match text.as_deref().map(Keymap::from_key_file) {
         Some(Ok(keys)) => (keys, None),
         Some(Err(e)) => (Keymap::eli(), Some(e.to_string())),
         None => (Keymap::eli(), None),
@@ -38,7 +37,7 @@ pub fn load(dir: &Path) -> Start {
 
 pub struct Watcher {
     news: Receiver<Loaded>,
-    reset: Sender<()>,
+    _alive: Sender<()>,
 }
 
 impl Watcher {
@@ -50,20 +49,19 @@ impl Watcher {
         wake: rune::Waker,
     ) -> Watcher {
         let (news_tx, news) = mpsc::channel();
-        let (reset, resets) = mpsc::channel();
+        let (alive, gone) = mpsc::channel();
         std::thread::Builder::new()
             .name("horde-keys".into())
-            .spawn(move || watch(&dir, &state, known, every, &resets, &news_tx, &wake))
+            .spawn(move || watch(&dir, &state, known, every, &gone, &news_tx, &wake))
             .expect("spawning the key file thread");
-        Watcher { news, reset }
+        Watcher {
+            news,
+            _alive: alive,
+        }
     }
 
     pub fn next(&self) -> Option<Loaded> {
         self.news.try_recv().ok()
-    }
-
-    pub fn reset(&self) {
-        let _ = self.reset.send(());
     }
 }
 
@@ -72,7 +70,7 @@ fn watch(
     state: &Path,
     known: Option<String>,
     every: Duration,
-    resets: &Receiver<()>,
+    gone: &Receiver<()>,
     news: &Sender<Loaded>,
     wake: &rune::Waker,
 ) {
@@ -84,19 +82,7 @@ fn watch(
         last = Some(ELI_KEYS.to_owned());
     }
     errors(state, last.as_deref());
-    loop {
-        match resets.recv_timeout(every) {
-            Ok(()) => {
-                let aside = set_aside(&path);
-                write_defaults(&path);
-                if news.send(Loaded::Reset(aside)).is_err() {
-                    return;
-                }
-                wake();
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
+    while let Err(RecvTimeoutError::Timeout) = gone.recv_timeout(every) {
         let mut text = read();
         if text == last {
             continue;
@@ -112,7 +98,7 @@ fn watch(
             text = again;
         }
         last = text;
-        let loaded = match last.as_deref().map(Keymap::from_json) {
+        let loaded = match last.as_deref().map(Keymap::from_key_file) {
             None => Loaded::Keys(Keymap::eli()),
             Some(Ok(keys)) => Loaded::Keys(keys),
             Some(Err(e)) => Loaded::Bad(e.to_string()),
@@ -156,22 +142,10 @@ fn write_defaults(path: &Path) {
     }
 }
 
-fn set_aside(path: &Path) -> Result<String, String> {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let name = format!("{KEY_FILE}.reset-{secs}");
-    let aside = path.with_file_name(&name);
-    match std::fs::rename(path, &aside) {
-        Ok(()) => Ok(name),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("there was no key file".into()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use model::{Action, Chord};
     use std::sync::Arc;
     use std::time::Instant;
 
@@ -181,6 +155,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn seq(text: &str) -> Vec<Chord> {
+        Chord::parse_sequence(text).unwrap()
     }
 
     fn next(w: &Watcher) -> Loaded {
@@ -243,9 +221,8 @@ mod tests {
         let start = load(&dir);
         assert_eq!(start.problem, None);
         assert_eq!(
-            start.keymap.bindings().len(),
-            2,
-            "cmd-k and the escape hatch"
+            start.keymap.lookup(false, &seq("cmd-k")),
+            model::Lookup::Action(&Action::TabNew)
         );
         let state = dir.join("state");
         let w = Watcher::start(
@@ -263,7 +240,10 @@ mod tests {
         let Loaded::Keys(keys) = next(&w) else {
             panic!("the new keys")
         };
-        assert_eq!(keys.keys_for(&model::Action::TabClose).len(), 1);
+        assert_eq!(
+            keys.lookup(false, &seq("cmd-k")),
+            model::Lookup::Action(&Action::TabClose)
+        );
 
         save(&file, r#"{"global": {"cmd-j": "tab.nope"}}"#);
         let Loaded::Bad(why) = next(&w) else {
@@ -284,29 +264,32 @@ mod tests {
     }
 
     #[test]
-    fn the_escape_hatch_sets_the_file_aside_and_writes_elis_keys() {
-        let dir = scratch("reset");
+    fn the_file_is_read_over_the_defaults_and_never_written() {
+        let dir = scratch("over");
         let file = dir.join(KEY_FILE);
-        let mine = r#"{"global": {"cmd-k": "tab.new"}}"#;
+        let mine = r#"{"global": {"ctrl-g s": "tab.new"}}"#;
         std::fs::write(&file, mine).unwrap();
+        let start = load(&dir);
+        let run = |k: &Keymap, keys: &str| match k.lookup(true, &seq(keys)) {
+            model::Lookup::Action(action) => Some(action.clone()),
+            _ => None,
+        };
+        assert_eq!(run(&start.keymap, "ctrl-g s"), Some(Action::TabNew));
+        assert_eq!(
+            run(&start.keymap, "ctrl-g a"),
+            Some(Action::Open(model::Popup::Questions))
+        );
         let w = Watcher::start(
             dir.clone(),
             dir.clone(),
-            load(&dir).text,
+            start.text,
             Duration::from_millis(10),
             Arc::new(|| {}),
         );
-        w.reset();
-        let Loaded::Reset(Ok(name)) = next(&w) else {
-            panic!("set aside")
-        };
-        assert!(name.starts_with("keys.json.reset-"), "{name}");
-        assert_eq!(std::fs::read_to_string(dir.join(&name)).unwrap(), mine);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), ELI_KEYS);
-        let Loaded::Keys(keys) = next(&w) else {
-            panic!("Eli's keys")
-        };
-        assert_eq!(keys, Keymap::eli());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(w.next().is_none(), "nothing changed");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), mine);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no other file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

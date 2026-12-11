@@ -7,7 +7,7 @@ use herdr_frontend::home::Home;
 use herdr_frontend::link::{Fake, Out};
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{SIZE, State, app};
-use model::{Mode, Popup, PopupState};
+use model::{Action, Chord, Lookup, Mode, Popup, PopupState};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalKeyCode, Runtime};
 
 fn runtime_with(home: Option<Home>) -> (Runtime<State>, Fake) {
@@ -323,22 +323,18 @@ fn the_key_file_in_the_home_applies_live_and_a_bad_one_keeps_the_keys() {
     let file = dir.join(model::KEY_FILE);
     save(&file, r#"{"global": {"cmd-k": "mod.open:picker"}}"#);
     let (mut rt, _) = runtime_with(Some(Home::at(&dir)));
-    assert_eq!(
-        rt.state
-            .model
-            .keymap()
-            .keys_for(&model::Action::TabNew)
-            .len(),
-        0
-    );
+    let cmd_k = |s: &State| match s
+        .model
+        .keymap()
+        .lookup(false, &[Chord::parse("cmd-k").unwrap()])
+    {
+        Lookup::Action(action) => Some(action.clone()),
+        _ => None,
+    };
+    assert_eq!(cmd_k(&rt.state), Some(Action::Open(Popup::Picker)));
 
     save(&file, r#"{"global": {"cmd-k": "app.help"}}"#);
-    until(&mut rt, |s| {
-        !s.model
-            .keymap()
-            .keys_for(&model::Action::Open(Popup::Help))
-            .is_empty()
-    });
+    until(&mut rt, |s| cmd_k(s) == Some(Action::Open(Popup::Help)));
     ch(&mut rt, "⌘", 'k');
     assert!(matches!(
         rt.state.model.mode(),
@@ -362,21 +358,29 @@ fn the_key_file_in_the_home_applies_live_and_a_bad_one_keeps_the_keys() {
 }
 
 #[test]
-fn the_escape_hatch_brings_elis_keys_back_and_sets_the_file_aside() {
-    let dir = scratch("reset");
-    let file = dir.join(model::KEY_FILE);
-    save(&file, r#"{"global": {"cmd-k": "tab.new"}}"#);
-    let (mut rt, _) = runtime_with(Some(Home::at(&dir)));
-    press(&mut rt, "⌃⌥⇧", Key::Escape);
-    assert_eq!(*rt.state.model.keymap(), model::Keymap::eli());
-    until(&mut rt, |s| !s.toasts.shown.is_empty());
-    let shown = toast_titles(&rt);
-    assert!(
-        shown[0].starts_with("Keys reset: Eli's keys are back; yours are in keys.json.reset-"),
-        "{shown:?}"
-    );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), model::ELI_KEYS);
-    let _ = std::fs::remove_dir_all(&dir);
+fn a_key_file_without_ctrl_g_a_still_opens_the_questions_popup_and_stays_as_it_was() {
+    let old_default = model::ELI_KEYS.replace("    \"ctrl-g a\": \"questions.open\",\n", "");
+    let edited = r#"{"global": {"cmd-k": "app.help"}}"#;
+    for (name, text) in [("old", old_default.as_str()), ("edited", edited)] {
+        let dir = scratch(name);
+        let file = dir.join(model::KEY_FILE);
+        save(&file, text);
+        let (mut rt, _) = runtime_with(Some(Home::at(&dir)));
+        ch(&mut rt, "⌃", 'g');
+        ch(&mut rt, "", 'a');
+        assert!(
+            matches!(
+                rt.state.model.mode(),
+                Mode::Popup(PopupState::List(l)) if l.popup == Popup::Questions
+            ),
+            "{name}: {:?}",
+            rt.state.model.mode()
+        );
+        press(&mut rt, "", Key::Escape);
+        frames(&mut rt, 3);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{name}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]

@@ -37,9 +37,13 @@ keys beside it ([On Linux](#on-linux)).
   `navigator-status.tab-next` and `mod.open:picker`) or `send:<text>`. The action `"terminal"`
   passes the key to the program over a less specific binding. It takes a single key, outside
   popups and copy mode.
-- The file is the whole keymap, as Herdr app's is: a key it leaves out is unbound.
-- `ctrl-alt-shift-escape` is built in and can't be bound. It works in every mode and sets the
-  file aside as `keys.json.reset-<seconds>`, then writes the defaults in its place.
+- The file goes over the defaults. A key sequence the file binds does what the file says, in
+  every section read with it (`global`, `layout:eli` and `terminal` together; `popup`; `copy`),
+  and so does a longer sequence it starts or a shorter one that starts it. Every other default
+  binding stays in effect. So an old copy of the defaults, or a file edited by hand, gets the
+  defaults added since (`ctrl-g a`) on the next start, with nothing to do and the file
+  unchanged. A shifted symbol written either way (`ctrl-g !`, `ctrl-g shift-1`) is one key here
+  too.
 
 ### Live reload
 
@@ -48,7 +52,7 @@ good keys. Its problems, every one with its section and key, go to an error toas
 `keys.error` in the state folder, which is removed once the file is good again. A text that doesn't
 parse counts as bad only after it stays the same for another look, so the app doesn't report a
 half-saved file. At start, a config folder without a key file gets the defaults written to it.
-That and the escape hatch above are the only writes the app makes in the config folder.
+That is the only write the app makes to the key file: it never rewrites, moves or resets one.
 
 ## On Linux
 

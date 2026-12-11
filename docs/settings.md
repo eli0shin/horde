@@ -19,10 +19,9 @@ The config folder holds what the person writes and can keep in dotfiles: `settin
 holds `frontend`, the frontend selection file that Eli's tools read to pick Horde or
 Herdr app (`docs/cli.md` "Frontend selection"). Its path is always
 `${XDG_CONFIG_HOME:-$HOME/.config}/horde/frontend`, even when `$HORDE_HOME` is
-set, and the app never reads it. The app reads the rest live and never writes them, with two
-exceptions for `keys.json`. A missing one is
-created with Eli's keys so there is a file to edit, and the escape hatch sets a broken one aside
-and writes Eli's keys in its place (`docs/keys.md`).
+set, and the app never reads it. The app reads the rest live and never writes them, with one
+exception: a missing `keys.json` is created with Eli's keys so there is a file to edit
+(`docs/keys.md`).
 
 Everything the app writes goes in its state folder (`$XDG_STATE_HOME/horde`, else
 `~/.local/state/horde`), so it never shows up as a dotfiles diff. Before the rename both folders
