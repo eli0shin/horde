@@ -709,7 +709,7 @@ mod tests {
         .unwrap();
         let w = prefix(&k, Context::normal(false), &[]);
         assert_eq!(label_of(&w, "alt-!–@").as_deref(), Some("Go to agent row"));
-        assert_eq!(w.rows.len(), 2, "and the escape hatch: {:?}", shown(&w));
+        assert_eq!(w.rows.len(), 1, "{:?}", shown(&w));
         let k = Keymap::from_json(
             r#"{"global": {"ctrl-g shift-9": "agent.select:9", "ctrl-g shift-0": "agent.select:10"}}"#,
         )

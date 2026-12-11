@@ -164,18 +164,6 @@ fn app_keys_become_app_commands() {
 }
 
 #[test]
-fn the_escape_hatch_works_in_every_mode() {
-    let mut core = agents();
-    let mut m = connected(&mut core);
-    for setup in ["cmd-p", "ctrl-g", "ctrl-g [", "ctrl-;", "f2"] {
-        press(&mut m, setup, true);
-        let fx = press(&mut m, "ctrl-alt-shift-escape", true);
-        assert!(fx.list.contains(&Effect::App(AppCommand::Reset)), "{setup}");
-        assert_eq!(*m.mode(), Mode::Normal, "{setup}");
-    }
-}
-
-#[test]
 fn list_popups_move_wrap_pick_and_close() {
     let mut core = agents();
     let mut m = connected(&mut core);

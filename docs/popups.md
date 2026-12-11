@@ -138,8 +138,7 @@ A key shown beside a command (the palette's rows, menu items, the keys help's fi
 prefix key when it has one, since Eli drives almost everything by his `ctrl-g` prefix: New tab
 shows `ctrl-g t`, not `cmd-t`; Close tab `ctrl-g shift-q`; Rename tab `ctrl-g r`. A command with
 no sequence shows its other key (Zoom pane: `cmd-shift-enter`). Only `global` and `layout:eli`
-keys count. There is no command to reset the keys: the key file is the
-keymap, and the built-in escape hatch (`docs/keys.md`) stays a key only.
+keys count. There is no command or key that resets the keys (`docs/keys.md`).
 "Send right-clicks to pane" sets the terminal's `herdr.right-click=program` label, which Herdr
 app reads too; "Use Herdr right-click menu" clears it. "Send back to <parent>" is
 `terminal.park`: the terminal's `herdr.space` and `herdr.tab` labels are cleared, then keep is

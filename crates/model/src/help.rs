@@ -182,7 +182,6 @@ pub fn title(action: &Action) -> String {
             AppCommand::Quit => "Quit",
             AppCommand::Hide => "Hide app",
             AppCommand::HideOthers => "Hide others",
-            AppCommand::Reset => "Escape hatch: default keys",
             AppCommand::ZoomIn => "Zoom in",
             AppCommand::ZoomOut => "Zoom out",
             AppCommand::ZoomReset => "Reset zoom",
@@ -500,10 +499,6 @@ mod tests {
         .unwrap();
         let rows = rows(&k);
         assert_eq!(row(&rows, "tab.new", None).keys, ["cmd-k"]);
-        assert_eq!(
-            row(&rows, "app.reset", None).keys,
-            ["ctrl-alt-shift-escape"]
-        );
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 1);
     }
 }

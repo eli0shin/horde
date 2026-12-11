@@ -1444,15 +1444,6 @@ impl State {
                 self.share(shared::SIDEBAR_HIDDEN_KEY, json!(self.sidebar.hidden));
                 self.redraw = true;
             }
-            AppCommand::Reset => {
-                self.model.set_keymap(model::Keymap::eli());
-                match &self.keys {
-                    Some(keys) => keys.reset(),
-                    None => {
-                        self.toast(Toast::new(Level::Info, "Keys reset", "Eli's keys are back"))
-                    }
-                }
-            }
             AppCommand::ZoomIn => self.zoom_by(1),
             AppCommand::ZoomOut => self.zoom_by(-1),
             AppCommand::ZoomReset => self.zoom_by(0),
@@ -1498,16 +1489,6 @@ impl State {
                     self.keys_problem = Some(why.clone());
                     self.toast(Toast::new(Level::Error, "keys.json can't be used", why))
                 }
-                Loaded::Reset(Ok(aside)) => self.toast(Toast::new(
-                    Level::Info,
-                    "Keys reset",
-                    format!("Eli's keys are back; yours are in {aside}"),
-                )),
-                Loaded::Reset(Err(why)) => self.toast(Toast::new(
-                    Level::Info,
-                    "Keys reset",
-                    format!("Eli's keys are back ({why})"),
-                )),
             }
         }
     }

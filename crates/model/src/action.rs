@@ -110,7 +110,6 @@ pub enum AppCommand {
     Quit,
     Hide,
     HideOthers,
-    Reset,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -122,11 +121,10 @@ pub enum AppCommand {
 }
 
 impl AppCommand {
-    pub const ALL: [AppCommand; 12] = [
+    pub const ALL: [AppCommand; 11] = [
         AppCommand::Quit,
         AppCommand::Hide,
         AppCommand::HideOthers,
-        AppCommand::Reset,
         AppCommand::ZoomIn,
         AppCommand::ZoomOut,
         AppCommand::ZoomReset,
@@ -142,7 +140,6 @@ impl AppCommand {
             AppCommand::Quit => "app.quit",
             AppCommand::Hide => "app.hide",
             AppCommand::HideOthers => "app.hide_others",
-            AppCommand::Reset => "app.reset",
             AppCommand::ZoomIn => "app.zoom_in",
             AppCommand::ZoomOut => "app.zoom_out",
             AppCommand::ZoomReset => "app.zoom_reset",

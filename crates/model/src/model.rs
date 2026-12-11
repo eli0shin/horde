@@ -14,7 +14,7 @@ use herdr_shared::{
     SinceTracker, SinceWrite, Space, Tab, adoption, closed, labels, local, machine_of, qualify,
 };
 
-use crate::action::{Action, AppCommand, Direction};
+use crate::action::{Action, Direction};
 use crate::checkouts::{self, Check, Front};
 use crate::control::{Call, CallId, answer_call};
 use crate::dead_spaces::{self, Candidate, DeadSpaces};
@@ -1740,20 +1740,6 @@ impl Model {
     }
 
     fn key(&mut self, press: Press, terminal: bool, chord: Reveal, fx: &mut Effects) {
-        let reset = Chord::new(
-            Key::Escape,
-            Mods {
-                cmd: false,
-                ctrl: true,
-                alt: true,
-                shift: true,
-            },
-        );
-        if press.matches(&reset) {
-            self.close_mode(fx);
-            self.run(Action::App(AppCommand::Reset), fx);
-            return;
-        }
         match std::mem::take(&mut self.mode) {
             Mode::Normal => match self.keymap.lookup_in(Context::normal(terminal), &[press]) {
                 Lookup::Action(action) => {

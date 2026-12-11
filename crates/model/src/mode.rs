@@ -400,7 +400,7 @@ pub fn vim_key(press: Press) -> Option<copy_mode::Key> {
     })
 }
 
-fn shifted(c: char) -> char {
+pub(crate) fn shifted(c: char) -> char {
     const PLAIN: &str = "`1234567890-=[]\\;',./";
     const SHIFTED: &str = "~!@#$%^&*()_+{}|:\"<>?";
     match PLAIN.chars().position(|p| p == c) {

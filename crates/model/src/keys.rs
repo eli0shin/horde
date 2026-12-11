@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::action::{Action, AppCommand};
+use crate::action::Action;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Mods {
@@ -160,6 +160,25 @@ impl Chord {
         Ok(Chord { key, mods })
     }
 
+    fn typed(self) -> Chord {
+        match self.key {
+            Key::Char(c) if self.mods.shift && !c.is_ascii_alphabetic() => {
+                let symbol = crate::mode::shifted(c);
+                if symbol == c {
+                    return self;
+                }
+                Chord::new(
+                    Key::Char(symbol),
+                    Mods {
+                        shift: false,
+                        ..self.mods
+                    },
+                )
+            }
+            _ => self,
+        }
+    }
+
     pub fn parse_sequence(text: &str) -> Result<Vec<Chord>, BadKey> {
         let chords: Vec<Chord> = text
             .split_whitespace()
@@ -244,6 +263,11 @@ impl Context {
         }
     }
 
+    fn read_with(self, other: Context) -> bool {
+        let normal = |c| matches!(c, Context::Global | Context::Layout | Context::Terminal);
+        self == other || normal(self) && normal(other)
+    }
+
     pub fn section(self) -> &'static str {
         match self {
             Context::Global => "global",
@@ -256,8 +280,6 @@ impl Context {
 }
 
 pub const LAYOUT_SECTION: &str = "layout:eli";
-
-pub const RESET: &str = "ctrl-alt-shift-escape";
 
 pub const KEY_FILE: &str = "keys.json";
 
@@ -299,6 +321,17 @@ pub struct Binding {
     pub context: Context,
     pub keys: Vec<Chord>,
     pub action: Option<Action>,
+}
+
+impl Binding {
+    fn hides(&self, other: &Binding) -> bool {
+        self.context.read_with(other.context)
+            && self
+                .keys
+                .iter()
+                .zip(&other.keys)
+                .all(|(a, b)| a.typed() == b.typed())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -411,7 +444,6 @@ impl Keymap {
                 "the file must be an object of sections".into(),
             ]));
         };
-        let reset = Chord::parse_sequence(RESET).expect("built-in key");
         let mut k = Keymap::new();
         let mut errors = Vec::new();
         for (section, keys) in &sections {
@@ -440,10 +472,6 @@ impl Keymap {
                         continue;
                     }
                 };
-                if chords == reset {
-                    errors.push(format!("{at}: {RESET} is built in and can't be bound"));
-                    continue;
-                }
                 let one_key = chords.len() == 1;
                 if matches!(context, Context::Popup | Context::Copy) && !one_key {
                     errors.push(format!("{at}: popups and copy mode take single keys"));
@@ -472,19 +500,32 @@ impl Keymap {
         if !errors.is_empty() {
             return Err(KeyFileError(errors));
         }
-        k.bind(Context::Global, reset, Action::App(AppCommand::Reset));
         Ok(k)
     }
 
     pub fn eli() -> Keymap {
         Keymap::from_json(ELI_KEYS).expect("Eli's key file reads")
     }
+
+    pub fn from_key_file(text: &str) -> Result<Keymap, KeyFileError> {
+        Keymap::from_json(text).map(|file| file.over(Keymap::eli()))
+    }
+
+    fn over(mut self, defaults: Keymap) -> Keymap {
+        let left: Vec<Binding> = defaults
+            .bindings
+            .into_iter()
+            .filter(|d| !self.bindings.iter().any(|b| b.hides(d)))
+            .collect();
+        self.bindings.extend(left);
+        self
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::action::{CopyAction, Popup, TerminalAction};
+    use crate::action::{AppCommand, CopyAction, Popup, TerminalAction};
 
     fn seq(text: &str) -> Vec<Chord> {
         Chord::parse_sequence(text).unwrap()
@@ -748,7 +789,6 @@ mod tests {
             ("shift-f2", "space.rename"),
             ("ctrl-g x", "space.close"),
             ("ctrl-g d", "window.close"),
-            ("ctrl-alt-shift-escape", "app.reset"),
         ];
         let k = Keymap::eli();
         let check = |terminal: bool, keys: &str, name: &str| {
@@ -876,14 +916,74 @@ mod tests {
             at(Context::Copy, "escape"),
             Some(Action::Copy(crate::CopyAction::Escape))
         );
+    }
+
+    #[test]
+    fn an_old_default_copy_gets_the_new_default_keys() {
+        let old = ELI_KEYS.replace("    \"ctrl-g a\": \"questions.open\",\n", "");
+        assert_ne!(old, ELI_KEYS);
         assert_eq!(
-            at(Context::Global, RESET),
-            Some(Action::App(AppCommand::Reset))
+            Keymap::from_json(&old)
+                .unwrap()
+                .lookup(true, &seq("ctrl-g a")),
+            Lookup::None
+        );
+        let k = Keymap::from_key_file(&old).unwrap();
+        assert_eq!(
+            k.lookup(true, &seq("ctrl-g a")),
+            Lookup::Action(&Action::Open(Popup::Questions))
+        );
+        assert_eq!(Keymap::from_key_file(ELI_KEYS).unwrap(), Keymap::eli());
+    }
+
+    #[test]
+    fn an_edited_file_keeps_its_keys_and_gets_the_defaults_it_leaves_out() {
+        let k = Keymap::from_key_file(
+            r#"{
+                "global": {"ctrl-g s": "tab.close", "ctrl-h": "tab.new", "cmd-t x": "tab.close"},
+                "layout:eli": {"ctrl-g !": "tab.new"},
+                "copy": {"escape": "copy_mode.yank"}
+            }"#,
+        )
+        .unwrap();
+        let run = |terminal: bool, keys: &str| match k.lookup(terminal, &seq(keys)) {
+            Lookup::Action(action) => Some(action.clone()),
+            _ => None,
+        };
+        assert_eq!(run(true, "ctrl-g s"), Some(Action::TabClose));
+        assert_eq!(run(false, "ctrl-h"), Some(Action::TabNew));
+        assert_eq!(run(true, "ctrl-h"), Some(Action::TabNew));
+        assert_eq!(k.lookup(true, &seq("cmd-t")), Lookup::Pending);
+        assert_eq!(run(true, "cmd-t x"), Some(Action::TabClose));
+        assert_eq!(
+            k.lookup_in(
+                Context::normal(true),
+                &[press("ctrl-g", None), press("shift-1", Some("!"))]
+            ),
+            Lookup::Action(&Action::TabNew)
+        );
+        assert!(
+            !k.bindings().iter().any(|b| b.keys == seq("ctrl-g shift-1")),
+            "ctrl-g ! is ctrl-g shift-1 typed"
+        );
+        assert_eq!(
+            k.lookup_in(&[Context::Copy], &[press("escape", None)]),
+            Lookup::Action(&Action::Copy(CopyAction::Yank))
+        );
+        assert_eq!(run(true, "ctrl-g a"), Some(Action::Open(Popup::Questions)));
+        assert_eq!(
+            run(false, "ctrl-j"),
+            Some(Action::PaneNavigate(crate::Direction::Down))
+        );
+        assert_eq!(
+            Keymap::from_key_file("{}").unwrap(),
+            Keymap::eli(),
+            "an empty file is the defaults"
         );
     }
 
     #[test]
-    fn a_key_file_is_the_whole_keymap() {
+    fn a_key_file_reads_into_its_own_bindings() {
         let k = Keymap::from_json(
             r#"{
                 "global": {"cmd-k": "tab.new", "ctrl-a s": "mod.open:space-picker"},
@@ -942,10 +1042,6 @@ mod tests {
         assert_eq!(
             err(r#"{"global": {"cmd-k": {"command": "tab.new"}}}"#),
             r#"global "cmd-k": the action must be a command name"#
-        );
-        assert_eq!(
-            err(r#"{"global": {"ctrl-alt-shift-escape": "tab.new"}}"#),
-            r#"global "ctrl-alt-shift-escape": ctrl-alt-shift-escape is built in and can't be bound"#
         );
         assert_eq!(
             err(r#"{"popup": {"ctrl-g j": "popup.down"}}"#),
