@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.11.2
+
+### Patch Changes
+
+- [#231](https://github.com/eli0shin/horde/pull/231) [`c3df5c6`](https://github.com/eli0shin/horde/commit/c3df5c6f1efaff2238b54a0a49724ceeaa779e95) Thanks [@eli0shin](https://github.com/eli0shin)! - Your `keys.json` now sits on top of the default keys instead of replacing them. A key it binds still does what it says, and every default key it leaves out works too. An old copy of the defaults, like the one an iPhone or iPad got on its first launch, or a file you edited, now gets keys added since, such as `ctrl-g a` for the questions popup, on the next start, without the file being changed. `ctrl-alt-shift-escape` no longer resets your keys or moves `keys.json` aside.
+
 ## 0.11.1
 
 ### Patch Changes
