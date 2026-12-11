@@ -35,9 +35,10 @@ worker: orchestrators and ordinary sessions alike (`dotfiles.pi_pr_watch`'s `que
 machines left out, as the list leaves them). Each question belongs to its `store`, or to the
 label's `orchestration` when it names none, as Pi labels from before ordinary sessions asked
 don't; one with neither is left out. Their context comes from `pi-questions list` (whose
-`orchestration` names the store), run with `machine.exec` (5 s) on each machine whose sessions have
+`orchestration` names the store), run with `machine.exec` (30 s) on each machine whose sessions have
 a question without one, when the popup opens and when a new question arrives while it's open. A
-list that fails says why in place of the context and is tried again the next time the popup
+list that takes longer leaves the context loading and is run again while the popup stays open; one
+that fails otherwise says why in place of the context and is tried again the next time the popup
 opens. A question that arrives while its machine's list is running waits for the next list. A send
 runs `pi-questions answer <store> <id>` on the asking session's machine with the answer on stdin,
 trimmed; one that exits non-zero puts the question back with its draft and raises "Your answer
