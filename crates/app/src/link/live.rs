@@ -294,7 +294,14 @@ impl Link for Live {
             Request::Kill(kill) => CallAnswer::Record(connection.call(kill)),
             Request::Keep(keep) => CallAnswer::Record(connection.call(keep)),
             Request::Label(label) => CallAnswer::Record(connection.call(label)),
-            Request::Exec(exec) => CallAnswer::Exec(connection.call(exec)),
+            Request::Exec(exec) => {
+                let wait = self.options.connect.call_timeout
+                    + exec
+                        .timeout
+                        .and_then(|t| Duration::try_from_secs_f64(t).ok())
+                        .unwrap_or_default();
+                CallAnswer::Exec(connection.call_timeout(exec, Some(wait)))
+            }
             Request::Read(read) => CallAnswer::Read(connection.call(read)),
         };
         self.calls.push((token, answer));

@@ -503,6 +503,63 @@ fn ctrl_d_and_ctrl_u_scroll_the_context_half_a_page() {
 }
 
 #[test]
+fn a_context_lookup_that_times_out_stays_loading_and_the_retry_fills_it() {
+    let (mut rt, fake) = runtime();
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21 before the release cut?")],
+    );
+    let list = vec!["pi-questions".to_owned(), "list".to_owned()];
+    let filled = fake.core().exec_by[&list].clone();
+    fake.core().exec_by.insert(
+        list.clone(),
+        Ok(herdr_proto::methods::ExecResult {
+            timed_out: true,
+            ..Default::default()
+        }),
+    );
+    fake.core().quiet = true;
+    open(&mut rt);
+    assert!(has(&rt, "context-loading"));
+
+    fake.core().exec_by.insert(list.clone(), filled);
+    fake.core().quiet = false;
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert!(!has(&rt, "context-missing"));
+    let context = texts_under(&rt, "/context/");
+    assert!(
+        context
+            .iter()
+            .any(|t| t == "Worker 047 found that #21 needs a rebase."),
+        "{context:?}"
+    );
+    let lists = execs(&fake)
+        .into_iter()
+        .filter(|(argv, _, _)| argv == &list)
+        .count();
+    assert_eq!(lists, 2, "the timed-out list and its retry");
+}
+
+#[test]
+fn a_context_lookup_that_fails_otherwise_says_why_there_is_no_context() {
+    let (mut rt, fake) = runtime();
+    fixtures::exec_answers(&fake, &["pi-questions", "list"], 127, "");
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21 before the release cut?")],
+    );
+    open(&mut rt);
+    assert_eq!(
+        text_of(&rt, "context-missing"),
+        "No context: pi-questions exited 127"
+    );
+    assert_eq!(execs(&fake).len(), 1, "not asked again until reopened");
+}
+
+#[test]
 fn ctrl_g_a_with_nothing_open_says_no_questions_are_waiting_until_one_arrives() {
     let (mut rt, fake) = runtime();
     open(&mut rt);

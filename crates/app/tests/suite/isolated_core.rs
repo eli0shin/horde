@@ -237,6 +237,51 @@ fn a_parser_behind_the_output_holds_the_core_to_the_credit_window() {
     drop(rt);
 }
 
+#[test]
+fn an_exec_gets_its_own_time_limit_on_top_of_the_usual_wait_for_a_reply() {
+    use herdr_frontend::link::{Link, News};
+    use herdr_proto::methods::MachineExec;
+    use model::{Event, Request, Token};
+
+    let Some(core) = IsolatedCore::new() else {
+        return;
+    };
+    let mut options = herdr_client::SupervisorOptions::new(core.transport());
+    options.connect.call_timeout = Duration::from_millis(300);
+    let mut live = Live::with_options(options);
+    live.start(std::sync::Arc::new(|| {}));
+    let deadline = Instant::now() + WAIT;
+    let mut news = Vec::new();
+    while !news.iter().any(|n| matches!(n, News::Connected(_))) {
+        assert!(Instant::now() < deadline, "timed out connecting");
+        std::thread::sleep(Duration::from_millis(20));
+        live.poll(&mut news);
+    }
+    live.call(
+        Token(1),
+        Request::Exec(MachineExec {
+            line: Some("sleep 1; echo slept".into()),
+            timeout: Some(5.0),
+            ..Default::default()
+        }),
+    );
+    let result = loop {
+        assert!(Instant::now() < deadline, "timed out waiting for the exec");
+        std::thread::sleep(Duration::from_millis(20));
+        news.clear();
+        live.poll(&mut news);
+        if let Some(result) = news.drain(..).find_map(|n| match n {
+            News::Event(Event::Executed { result, .. }) => Some(result),
+            _ => None,
+        }) {
+            break result;
+        }
+    };
+    let result = result.expect("the exec waited past the 300 ms call timeout");
+    assert!(result.succeeded(), "{result:?}");
+    assert_eq!(result.stdout_text().trim(), "slept");
+}
+
 fn read_doc(conn: &Connection) -> (serde_json::Value, u64) {
     let read = conn
         .call(DocGet {

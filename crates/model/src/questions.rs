@@ -5,7 +5,7 @@ use herdr_proto::methods::{ExecResult, MachineExec};
 use serde_json::Value;
 
 pub const COMMAND: &str = "pi-questions";
-pub const TIMEOUT: f64 = 5.0;
+pub const TIMEOUT: f64 = 30.0;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
@@ -327,6 +327,7 @@ impl Questions {
         result: &Result<ExecResult, RpcError>,
     ) {
         let asked = self.listing.remove(machine).unwrap_or_default();
+        let timed_out = matches!(result, Ok(r) if r.timed_out);
         let list = match result {
             Ok(r) if r.succeeded() => serde_json::from_str::<Value>(&r.stdout_text())
                 .map_err(|_| format!("{COMMAND} list didn't answer JSON")),
@@ -359,6 +360,7 @@ impl Questions {
                 (Some(text), _) => Context::Text(text),
                 _ if !asked.contains(&key) => continue,
                 (None, Ok(_)) => Context::Missing(format!("{COMMAND} list has no {}", key.id)),
+                (None, Err(_)) if timed_out => continue,
                 (None, Err(why)) => Context::Missing(why.clone()),
             };
             self.contexts.insert(key, context);
@@ -613,6 +615,31 @@ mod tests {
     }
 
     #[test]
+    fn a_list_that_times_out_keeps_the_context_loading_and_is_asked_again() {
+        let mut q = Questions::default();
+        let asking = Asking {
+            key: key("q1"),
+            ..ask("t1", "q1", 1)
+        };
+        q.update(vec![asking.clone()], false);
+        assert_eq!(q.open_on(&Target::Oldest), [Lookup::List(None)]);
+        q.listed_on(
+            &None,
+            &Ok(ExecResult {
+                timed_out: true,
+                ..Default::default()
+            }),
+        );
+        assert_eq!(q.context(&asking.key), Context::Loading);
+        assert_eq!(q.lookups(), [Lookup::List(None)], "asked again");
+        q.listed_on(
+            &None,
+            &exec(0, r#"[{"orchestration":"o1","id":"q1","context":"Why."}]"#),
+        );
+        assert_eq!(q.context(&asking.key), Context::Text("Why.".into()));
+    }
+
+    #[test]
     fn a_question_asked_while_its_machine_is_being_listed_waits_for_the_next_list() {
         let mut q = Questions::default();
         let first = Asking {
@@ -657,6 +684,11 @@ mod tests {
         assert_eq!(
             (list.argv.as_slice(), list.input),
             (&["pi-questions".to_owned(), "list".to_owned()][..], None)
+        );
+        assert_eq!(
+            list.timeout,
+            Some(30.0),
+            "a cold pi-questions on a busy machine"
         );
     }
 }
