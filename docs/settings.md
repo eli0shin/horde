@@ -19,8 +19,9 @@ The config folder holds what the person writes and can keep in dotfiles: `settin
 holds `frontend`, the frontend selection file that Eli's tools read to pick Horde or
 Herdr app (`docs/cli.md` "Frontend selection"). Its path is always
 `${XDG_CONFIG_HOME:-$HOME/.config}/horde/frontend`, even when `$HORDE_HOME` is
-set, and the app never reads it. The app reads the rest live and never writes them, with one
-exception: a missing `keys.json` is created with Eli's keys so there is a file to edit
+set, and the app never reads it. The app reads the rest live and never writes them, with two
+exceptions for `keys.json`: a missing one is created with Eli's keys so there is a file to edit,
+and on iPhone and iPad one that is exactly the Linux defaults becomes the macOS defaults
 (`docs/keys.md`).
 
 Everything the app writes goes in its state folder (`$XDG_STATE_HOME/horde`, else

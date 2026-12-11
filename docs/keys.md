@@ -52,7 +52,9 @@ good keys. Its problems, every one with its section and key, go to an error toas
 `keys.error` in the state folder, which is removed once the file is good again. A text that doesn't
 parse counts as bad only after it stays the same for another look, so the app doesn't report a
 half-saved file. At start, a config folder without a key file gets the defaults written to it.
-That is the only write the app makes to the key file: it never rewrites, moves or resets one.
+On iPhone and iPad, a key file that is exactly the Linux defaults becomes the macOS defaults at
+start. Those are the only writes the app makes to the key file: it never rewrites an edited one,
+and never moves or resets one.
 
 ## On Linux
 
