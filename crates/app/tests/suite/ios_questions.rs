@@ -388,20 +388,22 @@ fn on_ipad_the_key_bars_paste_fills_the_answer_and_its_share_leaves_while_the_po
         .to_owned();
     let sent = fake.sent_to(&address).len();
     tap(&mut rt, "qr--o1-q2");
-    assert_ne!(
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    assert_eq!(
         rt.presented_focus_key(),
         Some("popup-filter"),
-        "the row took the tap"
+        "the answer keeps the focus through a tap on a row"
     );
     rt.state.take_ios_requests();
     tap(&mut rt, "keybar-paste");
     assert_eq!(
         rt.state.take_ios_requests(),
-        [],
-        "no paste reaches the terminal behind the popup"
+        [Request::PasteField],
+        "the paste goes to the next question's answer"
     );
-    rt.paste("into the terminal?");
+    rt.paste("drop it");
     frames(&mut rt, 2);
+    assert_eq!(rt.state.answer.text, "drop it");
     assert_eq!(
         fake.sent_to(&address).len(),
         sent,
@@ -488,4 +490,292 @@ fn a_paste_into_a_withdrawn_questions_answer_never_reaches_the_terminal_behind()
         sent,
         "the terminal behind the popup hears no paste"
     );
+}
+
+const FIVE: [(&str, &str); 5] = [
+    ("q1", "Merge #21?"),
+    ("q2", "Drop the job?"),
+    ("q3", "Rebase #22?"),
+    ("q4", "Close #23?"),
+    ("q5", "Ship it?"),
+];
+
+fn host_tap(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.state.ios_finger(true);
+    rt.touch(9, TouchPhase::Started, x, y, 0.0);
+    rt.state.ios_tapped();
+    rt.touch(9, TouchPhase::Ended, x, y, 0.05);
+    frames(rt, 2);
+}
+
+fn keyboard_put_away(rt: &mut Runtime<State>) {
+    let focused = rt.presented_focus_key().map(str::to_owned);
+    rt.state.ios_keyboard_dismissed(focused.as_deref());
+    rt.set_keyboard_inset(0.0);
+    frames(rt, 2);
+}
+
+fn away_and_back(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| State::on_focus(s, false, tx));
+    rt.window_focus(false);
+    keyboard_put_away(rt);
+    rt.state.pause();
+    frames(rt, 2);
+    rt.state.resume();
+    rt.update(|s, tx| State::on_focus(s, true, tx));
+    rt.window_focus(true);
+    frames(rt, 2);
+}
+
+fn hard_type(rt: &mut Runtime<State>, text: &str) {
+    for c in text.chars() {
+        rt.key(KeyEvent {
+            key: Key::Text(c.to_string()),
+            mods: Mods::default(),
+        });
+        frames(rt, 1);
+    }
+}
+
+fn lands(rt: &mut Runtime<State>, soft: bool, what: &str) {
+    if soft {
+        assert!(
+            rt.state.wants_soft_keyboard(rt.presented_focus_key()),
+            "{what}: the on-screen keyboard is up"
+        );
+    }
+    let before = rt.state.answer.text.clone();
+    let typed = format!("{}", before.len() % 10);
+    match soft {
+        true => soft_type(rt, &typed),
+        false => hard_type(rt, &typed),
+    }
+    assert_eq!(
+        rt.state.answer.text,
+        format!("{before}{typed}"),
+        "{what}: typing lands in the answer"
+    );
+    assert_eq!(
+        rt.presented_focus_key(),
+        Some("popup-filter"),
+        "{what}: the answer keeps the focus"
+    );
+}
+
+#[test]
+fn on_iphone_and_ipad_five_questions_list_two_rows_that_scroll_above_the_context_and_answer() {
+    for (name, size, safe, keyboard) in [
+        ("two-phone", PHONE, PHONE_SAFE, 336.0),
+        ("two-pad", PAD, PAD_SAFE, 0.0),
+        ("two-pad-portrait", PAD_PORTRAIT, PAD_SAFE, 320.0),
+    ] {
+        let (mut rt, fake) = runtime(name, size, safe);
+        ask(&mut rt, &fake, &FIVE);
+        rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+        rt.set_keyboard_inset(keyboard);
+        frames(&mut rt, 3);
+        let list = element(&rt, "question-rows").expect("the list").rect;
+        let row = element(&rt, "qr--o1-q1").expect("a row").rect;
+        let group = element(&rt, "qg-t12").expect("the group's header").rect;
+        assert!(
+            list[3] <= group[3] + 2.0 * row[3] + 0.5,
+            "{name}: no taller than its header and two rows: {list:?}, a row {row:?}"
+        );
+        let inside = |key: &str, rt: &Runtime<State>| {
+            let r = element(rt, key).unwrap().rect;
+            r[1] >= list[1] - 0.5 && r[1] + r[3] <= list[1] + list[3] + 0.5
+        };
+        assert!(
+            inside("qr--o1-q1", &rt) && inside("qr--o1-q2", &rt),
+            "{name}: two show"
+        );
+        assert!(
+            !inside("qr--o1-q3", &rt),
+            "{name}: the third is below the fold"
+        );
+        let popup = element(&rt, "questions-popup").unwrap().rect;
+        for key in ["question-context", "answer"] {
+            let r = element(&rt, key).unwrap().rect;
+            assert!(
+                r[1] >= list[1] + list[3] - 0.5 && r[1] + r[3] <= popup[1] + popup[3] + 0.5,
+                "{name}: {key} shows below the list: {r:?} in {popup:?}"
+            );
+        }
+        let context = element(&rt, "question-context").unwrap().rect;
+        assert!(context[3] > 0.0, "{name}: the context has room");
+
+        let (x, y) = rt.find("qr--o1-q2").unwrap();
+        rt.touch(5, TouchPhase::Started, x, y, 0.0);
+        for i in 1..=8 {
+            rt.touch(
+                5,
+                TouchPhase::Moved,
+                x,
+                y - 10.0 * i as f32,
+                0.02 * f64::from(i),
+            );
+            frames(&mut rt, 1);
+        }
+        rt.touch(5, TouchPhase::Ended, x, y - 80.0, 0.3);
+        frames(&mut rt, 30);
+        assert!(
+            element(&rt, "qr--o1-q1").unwrap().rect[1] < row[1] - 30.0,
+            "{name}: a finger scrolls the list"
+        );
+        assert!(inside("qr--o1-q4", &rt), "{name}: and brings up the rest");
+        assert_eq!(
+            shown(&rt).as_deref(),
+            Some("q1"),
+            "{name}: a drag isn't a tap"
+        );
+    }
+}
+
+#[test]
+fn on_iphone_typing_always_lands_in_the_answer() {
+    let (mut rt, fake) = runtime("focus-phone", PHONE, PHONE_SAFE);
+    ask(&mut rt, &fake, &FIVE);
+    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    frames(&mut rt, 3);
+    host_tap(&mut rt, "ag-t12/body/line2/questions");
+    rt.set_keyboard_inset(336.0);
+    frames(&mut rt, 2);
+    lands(&mut rt, true, "on open");
+
+    host_tap(&mut rt, "qr--o1-q2");
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    lands(&mut rt, true, "after a tap on another question");
+
+    tap_bar_key(&mut rt, "keybar-ctrl");
+    soft_type(&mut rt, "j");
+    assert_eq!(shown(&rt).as_deref(), Some("q3"));
+    lands(&mut rt, true, "after ctrl-j");
+    tap_bar_key(&mut rt, "keybar-ctrl");
+    soft_type(&mut rt, "k");
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    lands(&mut rt, true, "after ctrl-k");
+
+    for key in ["question-context", "meta", "questions-title", "hints"] {
+        host_tap(&mut rt, key);
+        assert!(showing(&rt), "{key}");
+        lands(&mut rt, true, &format!("after a tap on {key}"));
+    }
+
+    let id = rt
+        .state
+        .toasts
+        .shown
+        .iter()
+        .find(|t| t.toast.body == "Ship it?")
+        .expect("a toast for q5 over the popup")
+        .id;
+    host_tap(&mut rt, &format!("toast-{id}"));
+    assert_eq!(shown(&rt).as_deref(), Some("q5"));
+    lands(&mut rt, true, "after a tap on a question's toast");
+
+    soft_type(&mut rt, "\n");
+    assert_eq!(answers(&fake).len(), 1, "sent");
+    assert_eq!(shown(&rt).as_deref(), Some("q1"), "the next one");
+    lands(&mut rt, true, "after an answer is sent");
+
+    away_and_back(&mut rt);
+    lands(&mut rt, true, "back in the foreground");
+
+    keyboard_put_away(&mut rt);
+    assert!(!rt.state.wants_soft_keyboard(rt.presented_focus_key()));
+    tap(&mut rt, "keybar-keyboard");
+    lands(&mut rt, true, "the key bar brings the keyboard back");
+
+    keyboard_put_away(&mut rt);
+    host_tap(&mut rt, "question-context");
+    lands(&mut rt, true, "a tap in the popup brings the keyboard back");
+}
+
+#[test]
+fn on_ipad_typing_always_lands_in_the_answer_from_a_hardware_keyboard() {
+    let (mut rt, fake) = runtime("focus-pad", PAD, PAD_SAFE);
+    ask(&mut rt, &fake, &FIVE);
+    rt.state.ios_hardware_keyboard(true);
+    frames(&mut rt, 2);
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    let chord = |rt: &mut Runtime<State>, c: &str, mods: Mods| {
+        rt.key(KeyEvent {
+            key: Key::Text(c.into()),
+            mods,
+        });
+        frames(rt, 2);
+    };
+    chord(&mut rt, "g", ctrl);
+    chord(&mut rt, "a", Mods::default());
+    assert!(showing(&rt));
+    lands(&mut rt, false, "on open");
+
+    host_tap(&mut rt, "qr--o1-q2");
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    lands(&mut rt, false, "after a tap on another question");
+    chord(&mut rt, "j", ctrl);
+    assert_eq!(shown(&rt).as_deref(), Some("q3"));
+    lands(&mut rt, false, "after ctrl-j");
+    chord(&mut rt, "k", ctrl);
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    lands(&mut rt, false, "after ctrl-k");
+    host_tap(&mut rt, "question-context");
+    lands(&mut rt, false, "after a tap on the context");
+
+    rt.key_with(
+        KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        },
+        PhysicalKeyCode::Enter,
+        None,
+    );
+    frames(&mut rt, 2);
+    assert_eq!(answers(&fake).len(), 1, "sent");
+    lands(&mut rt, false, "after an answer is sent");
+
+    rt.update(|s, tx| State::on_focus(s, false, tx));
+    rt.window_focus(false);
+    rt.state.pause();
+    frames(&mut rt, 2);
+    rt.state.resume();
+    rt.update(|s, tx| State::on_focus(s, true, tx));
+    rt.window_focus(true);
+    frames(&mut rt, 2);
+    lands(&mut rt, false, "back in the foreground");
+
+    rt.state.ios_hardware_keyboard(false);
+    frames(&mut rt, 2);
+    lands(
+        &mut rt,
+        true,
+        "the on-screen keyboard once the hardware one goes",
+    );
+    keyboard_put_away(&mut rt);
+    rt.state.ios_hardware_keyboard(true);
+    frames(&mut rt, 2);
+    lands(&mut rt, false, "the hardware keyboard back");
+}
+
+#[test]
+fn on_iphone_a_key_that_arrives_while_the_answer_lost_focus_lands_in_it() {
+    let (mut rt, _) = runtime("lost-phone", PHONE, PHONE_SAFE);
+    rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+    rt.set_keyboard_inset(336.0);
+    frames(&mut rt, 3);
+    rt.update(|_, tx| tx.blur());
+    frames(&mut rt, 1);
+    assert_eq!(rt.presented_focus_key(), None);
+    soft_type(&mut rt, "ok");
+    assert_eq!(rt.state.answer.text, "ok", "no key is dropped");
+    assert_eq!(rt.presented_focus_key(), Some("popup-filter"));
+    rt.update(|_, tx| tx.focus("qr--o1-q2", false));
+    frames(&mut rt, 1);
+    soft_type(&mut rt, "!");
+    assert_eq!(rt.state.answer.text, "ok!", "nor one that a row had");
+    assert_eq!(rt.presented_focus_key(), Some("popup-filter"));
 }

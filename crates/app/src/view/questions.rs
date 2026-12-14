@@ -42,6 +42,10 @@ pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
 pub const ROWS: &str = "question-rows";
 pub const CONTEXT: &str = "question-context";
 const LIST_H: f32 = 230.0;
+const TOUCH_ROWS: f32 = 2.0;
+const GROUP_PT: f32 = 10.0;
+const GROUP_PB: f32 = 6.0;
+const GROUP_PIC: f32 = 16.0;
 const WITHDRAWN: &str = "#E58A7A";
 const PI_CODE: &str = "#A798D7";
 const PI_CODE_BLOCK: &str = "#68B78D";
@@ -65,14 +69,20 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         "Questions",
         Some(overlay::note(s, format!("{} open · Esc", listed.len())).key("questions-count")),
     );
-    col()
+    let body = col()
         .w_full()
         .min_h(0.0)
         .shrink()
         .child(el().w_full().px(18.0).pt(16.0).pb(6.0).child(title))
         .child(list(s, &listed, face.style(), cx))
         .child(hairline(s.chrome.border).mt(6.0))
-        .child(reader(s, &face))
+        .child(reader(s, &face));
+    match s.ios() {
+        Some(_) => body
+            .on_press(|_: &mut State| {})
+            .preserve_focus_on_press(true),
+        None => body,
+    }
 }
 
 fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> El {
@@ -82,6 +92,9 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
         .shown()
         .filter(|_| questions.held().is_none())
         .map(|a| a.key.clone());
+    let name_font = s.ui_font(12.0, 400.0);
+    let group_h = name_font.line_height.max(GROUP_PIC) + GROUP_PT + GROUP_PB;
+    let row_h = terminal.line_height.max(22.0) + 16.0;
     let mut places: Vec<El> = Vec::new();
     let mut group: Option<&str> = None;
     for asking in listed {
@@ -92,15 +105,15 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
                     .key(format!("qg-{}", asking.address.replace('/', ":")))
                     .w_full()
                     .px(14.0)
-                    .pt(10.0)
-                    .pb(6.0)
+                    .pt(GROUP_PT)
+                    .pb(GROUP_PB)
                     .gap(8.0)
                     .items_center()
-                    .children(program_pic(s, &asking.address, 16.0, cx))
+                    .children(program_pic(s, &asking.address, GROUP_PIC, cx))
                     .child(
                         text(asking.name.clone())
                             .key("name")
-                            .font(s.ui_font(12.0, 400.0))
+                            .font(name_font)
                             .color(c.dim)
                             .min_w(0.0)
                             .truncate(),
@@ -118,7 +131,7 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
         places.push(
             row()
                 .key(row_key(&asking.key))
-                .h(terminal.line_height.max(22.0) + 16.0)
+                .h(row_h)
                 .mx(6.0)
                 .px(12.0)
                 .gap(10.0)
@@ -152,7 +165,10 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
     let rows = col()
         .key(ROWS)
         .w_full()
-        .max_h(LIST_H)
+        .max_h(match s.ios() {
+            Some(_) => group_h + TOUCH_ROWS * row_h,
+            None => LIST_H,
+        })
         .scroll(ScrollSpec::default())
         .children(places);
     wheel::notches_at_once(rows, ROWS, Axis::Y, s)

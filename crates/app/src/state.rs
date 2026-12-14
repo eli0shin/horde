@@ -961,7 +961,7 @@ impl State {
         self.answer = TextEdit::new(draft);
         self.answer.set_selection(end, end);
         self.answer.focused = focused;
-        if self.answer_for.is_none() && shown.is_some() {
+        if shown.is_some() && (self.answer_for.is_none() || self.ios.is_some()) {
             self.ui.focus = Some(Focus::Popup);
         }
         if let Some(key) = &shown {
@@ -2668,7 +2668,9 @@ impl State {
     pub fn on_focus(s: &mut State, active: bool, tx: &mut Tx) {
         s.window_active = active;
         s.step(tx.clock(), Event::WindowActive(active));
-        if !active {
+        if active {
+            s.ios_refocus_answer();
+        } else {
             for viewer in s.viewers.values_mut() {
                 viewer.set_preedit(None);
             }
@@ -3141,6 +3143,9 @@ impl State {
             return false;
         }
         tx.focus(target, false);
+        if !in_field && s.ios_answering() {
+            tx.send_key(ev.clone());
+        }
         true
     }
 
@@ -3153,7 +3158,12 @@ impl State {
             return true;
         }
         if s.model.mode().holds_keyboard() {
-            return false;
+            if !s.ios_answering() {
+                return false;
+            }
+            tx.focus(crate::view::overlay::FIELD, false);
+            tx.send_key(ev.clone());
+            return true;
         }
         let Some(pane) = s.keyboard_surface() else {
             return false;
