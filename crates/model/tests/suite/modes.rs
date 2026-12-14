@@ -1032,6 +1032,17 @@ fn the_copy_mode_key_in_the_questions_popup_copies_its_text_and_leaving_returns_
     assert_eq!(copying(&m), None, "a yank leaves");
     assert!(matches!(m.mode(), Mode::Popup(_)));
 
+    press(&mut m, "ctrl-g [", false);
+    m.step(
+        m.now(),
+        model::Action::OpenQuestion(model::questions::Key {
+            machine: None,
+            store: "o1".into(),
+            id: "q1".into(),
+        }),
+    );
+    assert_eq!(copying(&m), None, "a press on a question leaves copy mode");
+
     press(&mut m, "ctrl-g", false);
     press(&mut m, "escape", false);
     assert!(

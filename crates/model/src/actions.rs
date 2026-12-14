@@ -907,6 +907,9 @@ impl Model {
     fn open_questions(&mut self, target: Target, fx: &mut Effects) {
         if self.questions_showing() {
             self.questions.select(&target);
+            if let Mode::Popup(PopupState::List(list)) = &mut self.mode {
+                list.copy = None;
+            }
             return;
         }
         let lookups = self.questions.open_on(&target);
