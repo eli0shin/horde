@@ -42,7 +42,7 @@ pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
 pub const ROWS: &str = "question-rows";
 pub const CONTEXT: &str = "question-context";
 const LIST_H: f32 = 230.0;
-const TOUCH_ROWS: f32 = 2.0;
+const TOUCH_ROWS: usize = 2;
 const GROUP_PT: f32 = 10.0;
 const GROUP_PB: f32 = 6.0;
 const GROUP_PIC: f32 = 16.0;
@@ -97,9 +97,17 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
     let row_h = terminal.line_height.max(22.0) + 16.0;
     let mut places: Vec<El> = Vec::new();
     let mut group: Option<&str> = None;
-    for asking in listed {
+    let mut touch_h = 0.0;
+    for (i, asking) in listed.iter().enumerate() {
+        let touch = i < TOUCH_ROWS;
+        if touch {
+            touch_h += row_h;
+        }
         if group != Some(asking.address.as_str()) {
             group = Some(asking.address.as_str());
+            if touch {
+                touch_h += group_h;
+            }
             places.push(
                 row()
                     .key(format!("qg-{}", asking.address.replace('/', ":")))
@@ -166,7 +174,7 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
         .key(ROWS)
         .w_full()
         .max_h(match s.ios() {
-            Some(_) => group_h + TOUCH_ROWS * row_h,
+            Some(_) => touch_h,
             None => LIST_H,
         })
         .scroll(ScrollSpec::default())

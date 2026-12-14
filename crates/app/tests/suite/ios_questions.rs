@@ -779,3 +779,44 @@ fn on_iphone_a_key_that_arrives_while_the_answer_lost_focus_lands_in_it() {
     assert_eq!(rt.state.answer.text, "ok!", "nor one that a row had");
     assert_eq!(rt.presented_focus_key(), Some("popup-filter"));
 }
+
+#[test]
+fn on_iphone_and_ipad_two_questions_from_two_sessions_show_whole_under_both_headers() {
+    for (name, size, safe) in [
+        ("two-sessions-phone", PHONE, PHONE_SAFE),
+        ("two-sessions-pad", PAD, PAD_SAFE),
+    ] {
+        let (mut rt, fake) = runtime(name, size, safe);
+        ask(&mut rt, &fake, &FIVE);
+        let asked_ms = herdr_frontend::state::wall_ms() - 30 * 60_000;
+        fake.update(fixtures::pi(
+            "t14",
+            herdr_proto::StatusState::Idle,
+            "π - font weights - dotfiles",
+            serde_json::json!({"questions": [
+                {"id": "q1", "question": "Ship 500 or 600?", "asked_ms": asked_ms, "store": "session-s14"},
+            ]}),
+        ));
+        rt.state.settle();
+        rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+        frames(&mut rt, 3);
+        let list = element(&rt, "question-rows").expect("the list").rect;
+        let rect = |rt: &Runtime<State>, key: &str| element(rt, key).expect(key).rect;
+        let inside = |r: [f32; 4]| r[1] >= list[1] - 0.5 && r[1] + r[3] <= list[1] + list[3] + 0.5;
+        for key in ["qg-t14", "qr--session-s14-q1", "qg-t12", "qr--o1-q1"] {
+            assert!(
+                inside(rect(&rt, key)),
+                "{name}: {key} shows whole in {list:?}"
+            );
+        }
+        let second = rect(&rt, "qr--o1-q1");
+        assert!(
+            (list[1] + list[3] - (second[1] + second[3])).abs() < 0.5,
+            "{name}: the list ends with the second question: {list:?}, {second:?}"
+        );
+        assert!(
+            rect(&rt, "qr--o1-q2")[1] >= list[1] + list[3] - 0.5,
+            "{name}: the third is below the fold"
+        );
+    }
+}
