@@ -930,3 +930,64 @@ fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_quest
         assert_eq!(rt.state.answer.text, "draft", "{name}: the draft stays");
     }
 }
+
+#[test]
+fn on_ipad_copy_mode_and_a_long_press_leave_the_answer_its_keys_and_draft() {
+    let (mut rt, fake) = runtime("copy-pad", PAD, PAD_SAFE);
+    rt.state.ios_hardware_keyboard(true);
+    frames(&mut rt, 2);
+    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        frames(rt, 2);
+    };
+    let typed = |rt: &mut Runtime<State>, text: &str| {
+        for c in text.chars() {
+            let shift = c.is_ascii_uppercase();
+            press(
+                rt,
+                Key::Text(c.to_string()),
+                Mods {
+                    shift,
+                    ..Mods::default()
+                },
+            );
+        }
+    };
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    press(&mut rt, Key::Text("g".into()), ctrl);
+    press(&mut rt, Key::Text("a".into()), Mods::default());
+    assert!(showing(&rt));
+    typed(&mut rt, "draft");
+
+    press(&mut rt, Key::Text("g".into()), ctrl);
+    typed(&mut rt, "[");
+    let copying = |rt: &Runtime<State>| matches!(rt.state.model.mode(), Mode::Popup(PopupState::List(l)) if l.copy.is_some());
+    assert!(copying(&rt));
+    rt.state.take_ios_requests();
+    typed(&mut rt, "Vy");
+    assert_eq!(
+        copied(&mut rt),
+        ["Merge #21?"],
+        "a yank copies the question"
+    );
+    assert!(!copying(&rt));
+    assert_eq!(
+        rt.state.answer.text, "draft",
+        "no copy-mode key reached the answer"
+    );
+    typed(&mut rt, "!");
+    assert_eq!(rt.state.answer.text, "draft!", "back on the answer");
+
+    let (cell, line) = rt.state.face(2.0).cell_pt();
+    let q = reader_text(&rt, "reader/question");
+    long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, q[1] + 8.0 + line / 2.0));
+    rt.state.take_ios_requests();
+    tap(&mut rt, "ios-edit-copy");
+    assert_eq!(copied(&mut rt), ["Merge"]);
+    typed(&mut rt, "?");
+    assert_eq!(rt.state.answer.text, "draft!?", "the answer kept the keys");
+    assert!(answers(&fake).is_empty());
+}
