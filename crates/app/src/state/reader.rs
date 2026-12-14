@@ -8,7 +8,7 @@ use rune_kit::markdown::Rendered;
 use super::State;
 use crate::ios::{Edit, Handle};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Context(usize),
     Question,
@@ -67,9 +67,65 @@ impl Page {
         }
     }
 
-    pub fn with_height(mut self, height: usize) -> Page {
-        self.view = (0, height.max(1));
+    pub fn laid_out(mut self, laid: &Laid, scrolled: f32, style: rune::TextStyle) -> Page {
+        if let Some(view) = self.view_in(laid, scrolled, style) {
+            self.view = view;
+        }
         self
+    }
+
+    fn row_spans(&self, laid: &Laid, style: rune::TextStyle) -> Option<Vec<(f32, f32)>> {
+        let mut lines = std::collections::HashMap::new();
+        let mut spans = Vec::with_capacity(self.lines.len());
+        for line in &self.lines {
+            let Part::Context(_) = line.part else {
+                break;
+            };
+            let spot = laid.spots.iter().find(|s| s.part == line.part)?;
+            let laid = lines.entry(line.part).or_insert_with(|| {
+                rune::text::measure_lines(&self.text_of(line.part), style, Some(spot.rect[2] + 0.5))
+            });
+            let height = spot.rect[3] / laid.len().max(1) as f32;
+            let at =
+                |byte: usize| laid.iter().rposition(|(r, _)| r.start <= byte).unwrap_or(0) as f32;
+            let first = spot.rect[1] + at(line.start) * height;
+            let last = spot.rect[1] + (at(line.start + line.text.len()) + 1.0) * height;
+            spans.push((first, last));
+        }
+        Some(spans)
+    }
+
+    fn view_in(
+        &self,
+        laid: &Laid,
+        scrolled: f32,
+        style: rune::TextStyle,
+    ) -> Option<(usize, usize)> {
+        let viewport = laid.viewport?;
+        let (top, bottom) = (viewport[1] + scrolled, viewport[1] + scrolled + viewport[3]);
+        let spans = self.row_spans(laid, style)?;
+        let first = spans
+            .iter()
+            .position(|&(_, end)| end > top + 0.5)
+            .unwrap_or(spans.len());
+        let shown = spans[first..]
+            .iter()
+            .take_while(|&&(_, end)| end <= bottom + 0.5)
+            .count()
+            .max(1);
+        let height = if first + shown >= spans.len() {
+            self.lines.len() - first
+        } else {
+            shown
+        };
+        Some((first, height))
+    }
+
+    pub fn scroll_for(&self, laid: &Laid, row: usize, style: rune::TextStyle) -> Option<f32> {
+        let viewport = laid.viewport?;
+        let spans = self.row_spans(laid, style)?;
+        let (start, _) = spans.get(row)?;
+        Some(start - viewport[1])
     }
 
     pub fn question_row(&self) -> usize {
@@ -280,6 +336,12 @@ impl Buffer for Page {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Laid {
+    pub viewport: Option<[f32; 4]>,
+    pub spots: Vec<Spot>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
     pub part: Part,
@@ -326,12 +388,12 @@ impl State {
         let Some((key, page)) = self.reader_page() else {
             return;
         };
-        let line = self.face(self.scale).cell_pt().1;
-        let viewport = self
+        let scrolled = self
             .wheel
-            .viewport(crate::view::questions::CONTEXT, crate::view::wheel::Axis::Y)
+            .offset(crate::view::questions::CONTEXT, crate::view::wheel::Axis::Y)
             .unwrap_or(0.0);
-        let mut page = page.with_height((viewport / line.max(1.0)) as usize);
+        let style = self.face(self.scale).style();
+        let mut page = page.laid_out(&self.reader_laid.borrow(), scrolled, style);
         let fresh = |page: &Page| Copying {
             key: key.clone(),
             session: Session::new(Pos::new(page.question_row(), 0)),
@@ -350,7 +412,12 @@ impl State {
             Some(copying) if copying.key == key => copying,
             _ => fresh(&page),
         };
+        let top = page.view().0;
         let out = copying.session.run(&command, &mut page);
+        let moved = copying.session.top != top;
+        let to = moved
+            .then(|| page.scroll_for(&self.reader_laid.borrow(), copying.session.top, style))
+            .flatten();
         copying.message = out.message;
         let text = out.yank.map(|range| page.text(range));
         let yanked = match text {
@@ -365,7 +432,10 @@ impl State {
             None => false,
         };
         self.reader_copy = Some(copying);
-        self.ui.copy_cursor = true;
+        match to {
+            Some(offset) => self.ui.context_to = Some(offset),
+            None => self.ui.copy_cursor = true,
+        }
         self.redraw = true;
         if yanked {
             self.step(self.now, Event::QuestionYanked);
@@ -392,6 +462,9 @@ impl State {
                 p.popup() == Some(model::Popup::Questions) && p.copying().is_none()
             });
         if !reading {
+            return false;
+        }
+        if self.answer.anchor != self.answer.focus {
             return false;
         }
         let Some(press) = crate::chord::press(ev, tx.key_base()) else {
@@ -633,6 +706,29 @@ mod tests {
         assert_eq!(page.cell(Pos::new(5, 0)), Some((Part::Question, 0..1)));
         assert_eq!(page.at(Part::Question, 6), Some(Pos::new(5, 6)));
         assert_eq!(page.at(Part::Context(3), 13), Some(Pos::new(4, 0)));
+    }
+
+    #[test]
+    fn the_view_starts_at_the_first_row_the_scrolled_context_shows() {
+        let page = Page::new(Some("one\n\ntwo\n\nthree\n\nfour"), "Ship?");
+        let style = rune::TextStyle::new(10.0, 400.0).lh(10.0);
+        let spot = |block: usize| Spot {
+            part: Part::Context(block),
+            rect: [0.0, 100.0 + 20.0 * block as f32, 500.0, 10.0],
+        };
+        let laid = Laid {
+            viewport: Some([0.0, 100.0, 500.0, 30.0]),
+            spots: (0..4).map(spot).collect(),
+        };
+        assert_eq!(page.view_in(&laid, 0.0, style), Some((0, 2)));
+        assert_eq!(page.view_in(&laid, 20.0, style), Some((1, 2)));
+        assert_eq!(
+            page.view_in(&laid, 50.0, style),
+            Some((3, 2)),
+            "the last block's in view, and the question under it"
+        );
+        assert_eq!(page.view_in(&Laid::default(), 0.0, style), None);
+        assert_eq!(page.scroll_for(&laid, 2, style), Some(40.0));
     }
 
     #[test]

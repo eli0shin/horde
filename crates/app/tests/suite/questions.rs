@@ -646,7 +646,7 @@ fn copying(rt: &Runtime<State>) -> bool {
 fn cmd(rt: &mut Runtime<State>, c: char) {
     key(
         rt,
-        Key::Text(c.to_string()),
+        Key::Command(c),
         Mods {
             cmd: true,
             ..Mods::default()
@@ -701,6 +701,23 @@ fn a_mouse_drag_selects_the_question_and_cmd_c_copies_it_keeping_the_answer() {
     assert_eq!(
         rt.state.answer.text, "halfway",
         "the answer keeps the keyboard"
+    );
+
+    for _ in 0..3 {
+        key(
+            &mut rt,
+            Key::Left,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+    }
+    cmd(&mut rt, 'c');
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("way"),
+        "the answer's own selection copies over the question's"
     );
 }
 
@@ -823,4 +840,40 @@ fn copy_mode_scrolls_the_context_to_its_cursor() {
     type_text(&mut rt, "gg");
     frames(&mut rt, 10);
     assert!(seen(&rt), "and back to the first");
+
+    let row = |rt: &Runtime<State>| rt.state.reader_copy.as_ref().unwrap().session.cursor.row;
+    ctrl(&mut rt, 'f');
+    frames(&mut rt, 10);
+    let paged = row(&rt);
+
+    assert!(
+        paged > 2 && paged < 20,
+        "a page of paragraphs, not of lines: {paged}"
+    );
+    for _ in 0..2 {
+        ctrl(&mut rt, 'f');
+        frames(&mut rt, 10);
+    }
+    let shifted = |rt: &mut Runtime<State>, c: char| {
+        key(
+            rt,
+            Key::Text(c.to_string()),
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        frames(rt, 10);
+    };
+    shifted(&mut rt, 'L');
+    let bottom = row(&rt);
+    assert!(seen(&rt), "L is the bottom of what's scrolled into view");
+    shifted(&mut rt, 'H');
+    let top = row(&rt);
+    assert!(
+        top > paged && top < bottom && seen(&rt),
+        "H its top, not the context's first paragraph: {top} {bottom}"
+    );
+    shifted(&mut rt, 'M');
+    assert!(row(&rt) > top && row(&rt) < bottom, "M its middle");
 }

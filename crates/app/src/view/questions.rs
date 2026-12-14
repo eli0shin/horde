@@ -13,7 +13,7 @@ use rune_kit::markdown::{Highlight, Markdown, MarkdownStyle};
 
 use crate::State;
 use crate::ios::{Edit, Handle};
-use crate::state::reader::{Part, Spot};
+use crate::state::reader::{Laid, Part, Spot};
 use crate::view::overlay::{self, Place};
 use crate::view::sidebar::{a, hex, program_pic};
 use crate::view::terminal::font::Face;
@@ -255,7 +255,7 @@ fn spot_key(part: Part) -> String {
     }
 }
 
-fn marks(s: &State, ios: bool) -> Marks {
+fn marks(s: &State) -> Marks {
     let mut marks = Marks::default();
     let copying = s
         .model
@@ -264,9 +264,6 @@ fn marks(s: &State, ios: bool) -> Marks {
         .and_then(|p| p.copying())
         .and(s.reader_copy.as_ref());
     let touch = s.reader_touch();
-    if !ios && copying.is_none() && touch.is_none() {
-        return marks;
-    }
     let Some((key, page)) = s.reader_page() else {
         return marks;
     };
@@ -300,10 +297,8 @@ fn marks(s: &State, ios: bool) -> Marks {
         }
     };
     let none = (Color::TRANSPARENT, None);
-    if ios {
-        for (part, bytes) in page.parts() {
-            mark(part, bytes, none, Some(spot_key(part)));
-        }
+    for (part, bytes) in page.parts() {
+        mark(part, bytes, none, Some(spot_key(part)));
     }
     if let Some(copying) = copying.filter(|c| c.key == key) {
         let session = &copying.session;
@@ -328,9 +323,7 @@ fn marks(s: &State, ios: bool) -> Marks {
             }
         }
     }
-    if ios {
-        marks.spots = page.parts().into_iter().map(|(part, _)| part).collect();
-    }
+    marks.spots = page.parts().into_iter().map(|(part, _)| part).collect();
     marks
 }
 
@@ -434,7 +427,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
     };
     let copying = s.model.mode().popup().and_then(|p| p.copying());
     let ios = s.ios().is_some();
-    let marks = marks(s, ios);
+    let marks = marks(s);
     let spots: Rc<Vec<Spot>> = Rc::new(
         marks
             .spots
@@ -445,6 +438,13 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
             })
             .collect(),
     );
+    let laid = Laid {
+        viewport: cx.layout(CONTEXT),
+        spots: spots.to_vec(),
+    };
+    if *s.reader_laid.borrow() != laid {
+        *s.reader_laid.borrow_mut() = laid;
+    }
     let body = match questions.context(&asking.key) {
         Context::Text(context) => Markdown::new(context)
             .selectable(true)

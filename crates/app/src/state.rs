@@ -278,6 +278,7 @@ struct Ui {
     scroll_half: Option<bool>,
     context_top: bool,
     copy_cursor: bool,
+    context_to: Option<f32>,
 }
 
 struct DividerDrag {
@@ -380,6 +381,7 @@ pub struct State {
     answer_for: Option<model::questions::Key>,
     pub reader_copy: Option<reader::Copying>,
     reader_touch: Option<reader::Touch>,
+    pub reader_laid: std::rc::Rc<std::cell::RefCell<reader::Laid>>,
     asking: Vec<model::questions::Asking>,
     list_cursor: Option<usize>,
     tab_revealed: Option<String>,
@@ -564,6 +566,7 @@ impl State {
             answer_for: None,
             reader_copy: None,
             reader_touch: None,
+            reader_laid: Default::default(),
             asking: Vec::new(),
             list_cursor: None,
             tab_revealed: None,
@@ -1711,6 +1714,11 @@ impl State {
         }
         if std::mem::take(&mut self.ui.context_top) {
             tx.scroll_to_instant(crate::view::questions::CONTEXT, 0.0, 0.0);
+        }
+        if let Some(offset) = self.ui.context_to.take() {
+            let key = crate::view::questions::CONTEXT;
+            self.wheel
+                .scroll_to(key, crate::view::wheel::Axis::Y, offset, tx);
         }
         if std::mem::take(&mut self.ui.copy_cursor) {
             tx.scroll_into_view_in(
