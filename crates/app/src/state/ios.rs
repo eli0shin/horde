@@ -245,6 +245,9 @@ impl State {
             _ => {
                 self.ios_tapped();
                 self.ios_keyboard(on);
+                if on {
+                    self.ios_refocus_answer();
+                }
             }
         }
     }
@@ -253,7 +256,26 @@ impl State {
         if let Some(ios) = self.ios.as_mut() {
             ios.hardware_keyboard = connected;
         }
+        self.ios_refocus_answer();
         self.arm_which_key();
+    }
+
+    pub(crate) fn ios_answering(&self) -> bool {
+        self.ios.is_some()
+            && self
+                .model
+                .mode()
+                .popup()
+                .and_then(model::mode::PopupState::popup)
+                == Some(model::Popup::Questions)
+            && self.model.questions().shown().is_some()
+    }
+
+    pub(crate) fn ios_refocus_answer(&mut self) {
+        if self.ios_answering() {
+            self.ios_tapped();
+            self.ui.focus = Some(model::Focus::Popup);
+        }
     }
 
     pub fn ios_finger(&mut self, finger: bool) {
