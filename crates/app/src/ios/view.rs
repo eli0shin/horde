@@ -187,18 +187,47 @@ pub fn keybar(s: &State, ios: &Ios, keyboard_shown: bool) -> El {
 }
 
 pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
-    use rune::{row, text};
-
-    use super::{Edit, Handle};
+    use super::Edit;
     let ios = s.ios()?;
     if ios.selection.as_deref() != Some(pane) {
         return None;
     }
     let ends = s.ios_selection_ends(pane);
+    let pane = pane.to_owned();
+    let drag = move |s: &mut State, which, d: &rune::Drag, tx: &mut rune::Tx| {
+        s.ios_handle_drag(&pane, which, d, tx)
+    };
+    let edit = |s: &mut State, edit, tx: &mut rune::Tx| s.ios_edit(edit, tx);
+    Some(edit_layer(
+        s,
+        ends,
+        w,
+        drag,
+        &[
+            ("ios-edit-copy", "Copy", Edit::Copy),
+            ("ios-edit-paste", "Paste", Edit::Paste),
+            ("ios-edit-all", "Select All", Edit::SelectAll),
+            ("ios-edit-more", "More…", Edit::More),
+        ],
+        edit,
+    ))
+}
+
+pub fn edit_layer(
+    s: &State,
+    ends: Option<super::Ends>,
+    w: f32,
+    drag: impl Fn(&mut State, super::Handle, &rune::Drag, &mut rune::Tx) + Clone + 'static,
+    items: &[(&str, &str, super::Edit)],
+    edit: impl Fn(&mut State, super::Edit, &mut rune::Tx) + Clone + 'static,
+) -> El {
+    use rune::{row, text};
+
+    use super::Handle;
     const KNOB: f32 = 10.0;
     const HIT: f32 = 36.0;
     let handle = |which: Handle, (x, y): (f32, f32), h: f32| {
-        let pane = pane.to_owned();
+        let drag = drag.clone();
         let name = if which == Handle::Start {
             "start"
         } else {
@@ -218,18 +247,19 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
             .size(HIT, h + KNOB)
             .center()
             .touch_drags_at_once()
-            .on_drag(move |s: &mut State, d, tx| s.ios_handle_drag(&pane, which, d, tx))
+            .on_drag(move |s: &mut State, d, tx| drag(s, which, d, tx))
             .child(column)
     };
     let menu_fill = crate::view::sidebar::hex("#3A3A3C");
     let line = crate::view::sidebar::hex("#545458");
-    let item = |key: &str, label: &str, edit: Edit| {
+    let item = |key: &str, label: &str, which: super::Edit| {
+        let edit = edit.clone();
         el().key(key.to_owned())
             .h(38.0)
             .px(14.0)
             .center()
             .label(label.to_owned())
-            .on_press_tx(move |s: &mut State, tx| s.ios_edit(edit, tx))
+            .on_press_tx(move |s: &mut State, tx| edit(s, which, tx))
             .child(
                 text(label.to_owned())
                     .font(s.ui_font(15.0, 400.0))
@@ -237,7 +267,7 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
             )
     };
     let sep = || el().size(1.0, 22.0).fill(line);
-    const MENU_W: f32 = 300.0;
+    let menu_w = 75.0 * items.len() as f32;
     let (menu_x, menu_y) = match ends {
         Some(e) => {
             let mid = (e.start.0 + e.end.0) / 2.0;
@@ -247,31 +277,30 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
             } else {
                 e.end.1 + e.height + KNOB + 8.0
             };
-            (mid - MENU_W / 2.0, y)
+            (mid - menu_w / 2.0, y)
         }
-        None => ((w - MENU_W) / 2.0, 8.0),
+        None => ((w - menu_w) / 2.0, 8.0),
     };
-    let menu = row()
+    let mut menu = row()
         .key("ios-edit-menu")
         .absolute(
-            menu_x.clamp(4.0, (w - MENU_W - 4.0).max(4.0)),
+            menu_x.clamp(4.0, (w - menu_w - 4.0).max(4.0)),
             menu_y.max(4.0),
         )
-        .w(MENU_W)
+        .w(menu_w)
         .h(38.0)
         .justify_center()
         .items_center()
         .radius(9.0)
         .fill(menu_fill)
         .shadow(4.0, 16.0, rune::Color::BLACK.alpha(0.4))
-        .on_press(|_: &mut State| {})
-        .child(item("ios-edit-copy", "Copy", Edit::Copy))
-        .child(sep())
-        .child(item("ios-edit-paste", "Paste", Edit::Paste))
-        .child(sep())
-        .child(item("ios-edit-all", "Select All", Edit::SelectAll))
-        .child(sep())
-        .child(item("ios-edit-more", "More…", Edit::More));
+        .on_press(|_: &mut State| {});
+    for (i, (key, label, which)) in items.iter().enumerate() {
+        if i > 0 {
+            menu = menu.child(sep());
+        }
+        menu = menu.child(item(key, label, *which));
+    }
     let mut layer = el()
         .key("ios-selection")
         .w_full()
@@ -282,7 +311,7 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
             .child(handle(Handle::Start, e.start, e.height))
             .child(handle(Handle::End, e.end, e.height));
     }
-    Some(layer.child(menu))
+    layer.child(menu)
 }
 
 pub fn sidebar_button(s: &State) -> El {

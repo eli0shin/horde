@@ -2,7 +2,7 @@ use herdr_proto::methods::{MachineExec, TerminalLabel};
 use herdr_shared::{Axis, Intent, Node, Size, fresh_id_on, labels, machine_of};
 
 use crate::action::{Action, CopyAction, Direction, Edge, Popup, PopupAction, Split};
-use crate::effect::{Effect, Effects, Level, Pick, Request, TerminalCommand, Toast};
+use crate::effect::{Effect, Effects, Level, Pick, QuestionCopy, Request, TerminalCommand, Toast};
 use crate::folders::{self, Lookup, NewSpace};
 use crate::geometry::{self, Geometry, Rect};
 use crate::links;
@@ -1213,6 +1213,16 @@ impl Model {
     }
 
     fn copy_mode(&mut self, fx: &mut Effects) {
+        if self.questions_showing() {
+            if self.questions.shown().is_some()
+                && let Mode::Popup(PopupState::List(list)) = &mut self.mode
+            {
+                list.keys.clear();
+                list.copy = Some(copy_mode::Vim::default());
+                fx.push(Effect::QuestionCopy(QuestionCopy::Start));
+            }
+            return;
+        }
         let Some(address) = self.keyboard_terminal().map(str::to_owned) else {
             fx.push(Effect::Toast(Toast::new(
                 Level::Warning,
@@ -1231,7 +1241,7 @@ impl Model {
 
     fn copy(&mut self, action: CopyAction, fx: &mut Effects) {
         for &key in mode::copy_keys(action) {
-            if !matches!(self.mode, Mode::Copy(_)) {
+            if self.mode.copy_vim().is_none() {
                 break;
             }
             self.copy_key(key, fx);
@@ -1239,6 +1249,19 @@ impl Model {
     }
 
     pub(crate) fn copy_key(&mut self, key: copy_mode::Key, fx: &mut Effects) -> bool {
+        if let Mode::Popup(PopupState::List(list)) = &mut self.mode {
+            let Some(vim) = list.copy.as_mut() else {
+                return false;
+            };
+            let step = vim.key(key);
+            for command in step.commands {
+                fx.push(Effect::QuestionCopy(QuestionCopy::Run(command)));
+            }
+            if step.leave {
+                list.copy = None;
+            }
+            return step.taken;
+        }
         let Mode::Copy(copy) = &mut self.mode else {
             return false;
         };

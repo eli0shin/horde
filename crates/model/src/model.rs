@@ -147,6 +147,7 @@ pub enum Event {
         order: Vec<String>,
     },
     CopyYanked(String),
+    QuestionYanked,
     PopupRows(usize),
     PopupCursor(usize),
     Questions(Vec<questions::Asking>),
@@ -452,7 +453,8 @@ impl Model {
     }
 
     fn held_contexts(&self, terminal: bool) -> &'static [Context] {
-        match self.mode {
+        match &self.mode {
+            Mode::Popup(popup) if popup.copying().is_some() => &[Context::Copy],
             Mode::Popup(_) => &[Context::Popup],
             Mode::Copy(_) => &[Context::Copy],
             Mode::Normal | Mode::Prefix { .. } => Context::normal(terminal),
@@ -1015,6 +1017,11 @@ impl Model {
             Event::CopyYanked(address) => {
                 if matches!(&self.mode, Mode::Copy(copy) if copy.address == address) {
                     self.close_mode(fx);
+                }
+            }
+            Event::QuestionYanked => {
+                if let Mode::Popup(mode::PopupState::List(list)) = &mut self.mode {
+                    list.copy = None;
                 }
             }
             Event::PopupRows(rows) => {
@@ -1769,7 +1776,22 @@ impl Model {
                     Lookup::Program | Lookup::None => {}
                 }
             }
-            Mode::Popup(state) => {
+            Mode::Popup(mut state) => {
+                if state.copying().is_some() {
+                    self.mode = Mode::Popup(state);
+                    self.copy_press(press, fx);
+                    return;
+                }
+                match self.popup_sequence(&mut state, press) {
+                    None => {}
+                    Some(action) => {
+                        self.mode = Mode::Popup(state);
+                        if let Some(action) = action {
+                            self.run(action, fx);
+                        }
+                        return;
+                    }
+                }
                 let jump = matches!(state, mode::PopupState::Jump(_));
                 let typing = matches!(
                     state,
@@ -1786,22 +1808,59 @@ impl Model {
             }
             Mode::Copy(state) => {
                 self.mode = Mode::Copy(state);
-                if let Some(action) = self
-                    .bound(Context::Copy, press)
-                    .or_else(|| press.first(mode::copy_key))
-                {
-                    self.run(action, fx);
-                    return;
-                }
-                if let Some(key) = mode::vim_key(press)
-                    && self.copy_key(key, fx)
-                {
-                    return;
-                }
-                if let Some(action) = self.global_key(press) {
-                    self.run(action, fx);
-                }
+                self.copy_press(press, fx);
             }
+        }
+    }
+
+    fn copy_press(&mut self, press: Press, fx: &mut Effects) {
+        if let Some(action) = self
+            .bound(Context::Copy, press)
+            .or_else(|| press.first(mode::copy_key))
+        {
+            self.run(action, fx);
+            return;
+        }
+        if let Some(key) = mode::vim_key(press)
+            && self.copy_key(key, fx)
+        {
+            return;
+        }
+        if let Some(action) = self.global_key(press) {
+            self.run(action, fx);
+        }
+    }
+
+    fn popup_sequence(&self, state: &mut mode::PopupState, press: Press) -> Option<Option<Action>> {
+        let pending = match state {
+            mode::PopupState::List(list) if list.popup == crate::Popup::Questions => {
+                !list.keys.is_empty()
+            }
+            _ => return None,
+        };
+        if !pending
+            && (self.bound(Context::Popup, press).is_some()
+                || press.first(|chord| mode::popup_key(state, chord)).is_some())
+        {
+            return None;
+        }
+        let mode::PopupState::List(list) = state else {
+            return None;
+        };
+        if pending && press.matches(&Chord::new(Key::Escape, Mods::default())) {
+            list.keys.clear();
+            return Some(None);
+        }
+        let mut keys = std::mem::take(&mut list.keys);
+        keys.push(press);
+        match self.keymap.lookup_in(Context::normal(false), &keys) {
+            Lookup::Pending => {
+                list.keys = keys;
+                Some(None)
+            }
+            Lookup::Action(action) if pending => Some(Some(self.global_action(action.clone()))),
+            _ if pending => Some(None),
+            _ => None,
         }
     }
 
@@ -1822,12 +1881,20 @@ impl Model {
 
     fn global_key(&self, press: Press) -> Option<Action> {
         match self.keymap.lookup_in(Context::normal(false), &[press]) {
-            Lookup::Action(Action::TabClose | Action::PaneClose) => Some(match self.mode {
-                Mode::Copy(_) => Action::Copy(crate::action::CopyAction::Quit),
-                _ => Action::Popup(crate::action::PopupAction::Close),
-            }),
-            Lookup::Action(action) => Some(action.clone()),
+            Lookup::Action(action) => Some(self.global_action(action.clone())),
             Lookup::Program | Lookup::Pending | Lookup::None => None,
+        }
+    }
+
+    fn global_action(&self, action: Action) -> Action {
+        match action {
+            Action::TabClose | Action::PaneClose if self.mode.copy_vim().is_some() => {
+                Action::Copy(crate::action::CopyAction::Quit)
+            }
+            Action::TabClose | Action::PaneClose => {
+                Action::Popup(crate::action::PopupAction::Close)
+            }
+            action => action,
         }
     }
 

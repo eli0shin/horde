@@ -1,15 +1,23 @@
+use std::ops::Range;
+use std::rc::Rc;
+
 use model::agents::duration;
+use model::copy_mode::{Buffer, Vim};
 use model::questions::{Asking, Context, Key, Leaving};
 use model::{Action, PopupAction};
+use rune::text::TextHighlight;
 use rune::{
     Color, Cx, El, ScrollSpec, TextStyle, auto_grow, col, el, hairline, row, text, text_input,
 };
-use rune_kit::markdown::{Markdown, MarkdownStyle};
+use rune_kit::markdown::{Highlight, Markdown, MarkdownStyle};
 
 use crate::State;
+use crate::ios::{Edit, Handle};
+use crate::state::reader::{Part, Spot};
 use crate::view::overlay::{self, Place};
 use crate::view::sidebar::{a, hex, program_pic};
 use crate::view::terminal::font::Face;
+use crate::view::terminal::look::color;
 use crate::view::wheel::{self, Axis};
 
 pub const PLACE: Place = Place::Top {
@@ -41,6 +49,7 @@ pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
 
 pub const ROWS: &str = "question-rows";
 pub const CONTEXT: &str = "question-context";
+pub const COPY_CURSOR: &str = "question-copy-cursor";
 const LIST_H: f32 = 230.0;
 const TOUCH_ROWS: usize = 2;
 const GROUP_PT: f32 = 10.0;
@@ -76,7 +85,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         .child(el().w_full().px(18.0).pt(16.0).pb(6.0).child(title))
         .child(list(s, &listed, face.style(), cx))
         .child(hairline(s.chrome.border).mt(6.0))
-        .child(reader(s, &face));
+        .child(reader(s, &face, cx));
     match s.ios() {
         Some(_) => body
             .on_press(|_: &mut State| {})
@@ -212,9 +221,198 @@ fn markdown_style(s: &State, face: &Face) -> MarkdownStyle {
         .code_margin(0.0, line)
         .rule(c.border)
         .quote_rule(c.border)
+        .selection(selection(s).0)
 }
 
-fn reader(s: &State, face: &Face) -> El {
+fn selection(s: &State) -> (Color, Option<Color>) {
+    match s.look.selection_background {
+        Some(bg) => (color(bg), s.look.selection_foreground.map(color)),
+        None => (s.chrome.foreground, Some(s.chrome.popover)),
+    }
+}
+
+fn cursor(s: &State) -> (Color, Color) {
+    (
+        s.look.cursor.map_or(s.chrome.foreground, color),
+        s.look.cursor_text.map_or(s.chrome.popover, color),
+    )
+}
+
+#[derive(Default)]
+struct Marks {
+    context: Vec<(Vec<Range<usize>>, Highlight)>,
+    question: Vec<TextHighlight>,
+    spots: Vec<Part>,
+}
+
+const TOUCH_START: &str = "question-touch-start";
+const TOUCH_END: &str = "question-touch-end";
+
+fn spot_key(part: Part) -> String {
+    match part {
+        Part::Context(block) => format!("question-spot-{block}"),
+        Part::Question => "question-spot-q".into(),
+    }
+}
+
+fn marks(s: &State, ios: bool) -> Marks {
+    let mut marks = Marks::default();
+    let copying = s
+        .model
+        .mode()
+        .popup()
+        .and_then(|p| p.copying())
+        .and(s.reader_copy.as_ref());
+    let touch = s.reader_touch();
+    if !ios && copying.is_none() && touch.is_none() {
+        return marks;
+    }
+    let Some((key, page)) = s.reader_page() else {
+        return marks;
+    };
+    let mut mark = |part: Part,
+                    bytes: Range<usize>,
+                    (bg, fg): (Color, Option<Color>),
+                    key: Option<String>| match part {
+        Part::Context(block) => {
+            let source = page.source(block, bytes);
+            if source.is_empty() {
+                return;
+            }
+            let mut mark = Highlight::new().bg(bg).radius(0.0).pad(0.0).vpad(0.0);
+            if let Some(fg) = fg {
+                mark = mark.fg(fg);
+            }
+            if let Some(key) = key {
+                mark = mark.key(key);
+            }
+            marks.context.push((source, mark));
+        }
+        Part::Question => {
+            let mut mark = TextHighlight::new(bytes, bg).radius(0.0).pad(0.0).vpad(0.0);
+            if let Some(fg) = fg {
+                mark = mark.color(fg);
+            }
+            if let Some(key) = key {
+                mark = mark.key(key);
+            }
+            marks.question.push(mark);
+        }
+    };
+    let none = (Color::TRANSPARENT, None);
+    if ios {
+        for (part, bytes) in page.parts() {
+            mark(part, bytes, none, Some(spot_key(part)));
+        }
+    }
+    if let Some(copying) = copying.filter(|c| c.key == key) {
+        let session = &copying.session;
+        if let Some(range) = session.selection(page.cols()) {
+            for (part, bytes) in page.spans(range) {
+                mark(part, bytes, selection(s), None);
+            }
+        }
+        if let Some((part, bytes)) = page.cell(session.cursor) {
+            let (bg, fg) = cursor(s);
+            mark(part, bytes, (bg, Some(fg)), Some(COPY_CURSOR.into()));
+        }
+    }
+    if let Some(touch) = touch {
+        let range = touch.range();
+        for (part, bytes) in page.spans(range) {
+            mark(part, bytes, selection(s), None);
+        }
+        for (at, key) in [(range.start, TOUCH_START), (range.end, TOUCH_END)] {
+            if let Some((part, bytes)) = page.cell(at) {
+                mark(part, bytes, none, Some(key.into()));
+            }
+        }
+    }
+    if ios {
+        marks.spots = page.parts().into_iter().map(|(part, _)| part).collect();
+    }
+    marks
+}
+
+fn touch_layer(s: &State, spots: &Rc<Vec<Spot>>, cx: &Cx<State>) -> Option<El> {
+    s.reader_touch()?;
+    let reader = cx.window_layout("reader")?;
+    let at = |key: &str| {
+        cx.window_layout(key)
+            .map(|r| [r[0] - reader[0], r[1] - reader[1], r[2], r[3]])
+    };
+    let ends = match (at(TOUCH_START), at(TOUCH_END)) {
+        (Some(a), Some(b)) => Some(crate::ios::Ends {
+            start: (a[0], a[1]),
+            end: (b[0] + b[2], b[1]),
+            height: b[3],
+        }),
+        _ => None,
+    };
+    let tips = ends.map(|e| {
+        let mid = e.height / 2.0;
+        (
+            (e.start.0 + reader[0] + 1.0, e.start.1 + reader[1] + mid),
+            (e.end.0 + reader[0] - 1.0, e.end.1 + reader[1] + mid),
+        )
+    });
+    let spots = spots.clone();
+    let drag = move |s: &mut State, which: Handle, d: &rune::Drag, _: &mut rune::Tx| {
+        let Some((start, end)) = tips else {
+            return;
+        };
+        let tip = if which == Handle::Start { start } else { end };
+        s.reader_handle_drag(&spots, which, tip, d);
+    };
+    let edit = |s: &mut State, edit, tx: &mut rune::Tx| s.reader_edit(edit, tx);
+    Some(crate::ios::view::edit_layer(
+        s,
+        ends,
+        reader[2],
+        drag,
+        &[
+            ("ios-edit-copy", "Copy", Edit::Copy),
+            ("ios-edit-all", "Select All", Edit::SelectAll),
+        ],
+        edit,
+    ))
+}
+
+fn copy_hints(s: &State, vim: &Vim) -> Vec<El> {
+    let c = &s.chrome;
+    let small = s.ui_font(11.5, 400.0);
+    let visual = vim.visual();
+    let message = s.reader_copy.as_ref().and_then(|r| r.message.clone());
+    let (middle, ink) = match (vim.prompt(), message) {
+        (Some(prompt), _) => {
+            let slash = if prompt.backward { '?' } else { '/' };
+            (format!("{slash}{}\u{258f}", prompt.query), c.foreground)
+        }
+        (None, Some(message)) => (message, c.blocked),
+        (None, None) => (crate::view::copy::hint(visual).to_owned(), c.dim),
+    };
+    let typed = (!vim.typed().is_empty()).then(|| {
+        text(vim.typed().to_owned())
+            .key("copy-typed")
+            .font(s.ui_font(11.5, 600.0))
+            .color(c.foreground)
+    });
+    let mut hints = vec![
+        text(crate::view::copy::mode_name(visual))
+            .key("copy-mode-name")
+            .font(s.ui_font(11.5, 600.0))
+            .color(if visual.is_some() {
+                c.working
+            } else {
+                c.accent
+            }),
+        text(middle).key("copy-hint").font(small).color(ink),
+    ];
+    hints.extend(typed);
+    hints
+}
+
+fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
     let c = &s.chrome;
     let terminal = face.style();
     let questions = s.model.questions();
@@ -234,9 +432,25 @@ fn reader(s: &State, face: &Face) -> El {
     } else {
         format!("{} · {}", asking.name, age(asking.asked_ms))
     };
+    let copying = s.model.mode().popup().and_then(|p| p.copying());
+    let ios = s.ios().is_some();
+    let marks = marks(s, ios);
+    let spots: Rc<Vec<Spot>> = Rc::new(
+        marks
+            .spots
+            .iter()
+            .filter_map(|&part| {
+                let rect = cx.layout(&spot_key(part))?;
+                Some(Spot { part, rect })
+            })
+            .collect(),
+    );
     let body = match questions.context(&asking.key) {
         Context::Text(context) => Markdown::new(context)
+            .selectable(true)
+            .highlights(marks.context)
             .render(&markdown_style(s, face))
+            .selection_group(false)
             .key("context"),
         Context::Loading => note("Loading the context…".into()).key("context-loading"),
         Context::Missing(why) => note(format!("No context: {why}")).key("context-missing"),
@@ -261,6 +475,9 @@ fn reader(s: &State, face: &Face) -> El {
     }
     .key("question")
     .font(terminal)
+    .selectable(true)
+    .selection_color(selection(s).0)
+    .text_highlights(marks.question)
     .wrap()
     .w_full()
     .px(18.0)
@@ -311,7 +528,9 @@ fn reader(s: &State, face: &Face) -> El {
             .child(text(keys.to_owned()).font(small).color(c.foreground))
             .child(text(what.to_owned()).font(small).color(c.dim))
     };
-    let hints: Vec<El> = if withdrawn.is_some() {
+    let hints: Vec<El> = if let Some(vim) = copying {
+        copy_hints(s, vim)
+    } else if withdrawn.is_some() {
         let more = !questions.listed().is_empty();
         let mut hints = vec![text("your draft wasn't sent").font(small).color(c.dim)];
         if more {
@@ -328,8 +547,26 @@ fn reader(s: &State, face: &Face) -> El {
             hint("esc", "close, keeps the draft"),
         ]
     };
-    col()
+    let touch = if ios {
+        touch_layer(s, &spots, cx)
+    } else {
+        None
+    };
+    let reader = col()
         .key("reader")
+        .selection_group(true)
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut State| s.reader_tap())
+        .on_selection_change(|s: &mut State, change, tx| s.reader_selected(change, tx));
+    let reader = if ios {
+        let spots = spots.clone();
+        reader.on_secondary_press_local(move |s: &mut State, p, tx| {
+            s.reader_long_press(&spots, p, tx)
+        })
+    } else {
+        reader
+    };
+    reader
         .w_full()
         .min_h(0.0)
         .shrink()
@@ -356,4 +593,5 @@ fn reader(s: &State, face: &Face) -> El {
                 .flex_wrap()
                 .children(hints),
         )
+        .children(touch)
 }

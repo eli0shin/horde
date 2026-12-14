@@ -31,6 +31,13 @@ impl PopupState {
         }
     }
 
+    pub fn copying(&self) -> Option<&copy_mode::Vim> {
+        match self {
+            PopupState::List(list) => list.copy.as_ref(),
+            _ => None,
+        }
+    }
+
     pub fn has_field(&self) -> bool {
         match self {
             PopupState::List(list) => !matches!(
@@ -54,6 +61,8 @@ pub struct ListPopup {
     pub cursor: usize,
     pub rows: usize,
     pub wrap: bool,
+    pub keys: Vec<Press>,
+    pub copy: Option<copy_mode::Vim>,
 }
 
 pub const PAGE: isize = 10;
@@ -66,6 +75,8 @@ impl ListPopup {
             cursor: 0,
             rows: 0,
             wrap: popup != Popup::Palette,
+            keys: Vec::new(),
+            copy: None,
         }
     }
 
@@ -259,6 +270,14 @@ impl Mode {
 
     pub fn holds_keyboard(&self) -> bool {
         matches!(self, Mode::Popup(_) | Mode::Copy(_))
+    }
+
+    pub fn copy_vim(&self) -> Option<&copy_mode::Vim> {
+        match self {
+            Mode::Copy(copy) => Some(&copy.vim),
+            Mode::Popup(popup) => popup.copying(),
+            _ => None,
+        }
     }
 }
 

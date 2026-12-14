@@ -28,6 +28,12 @@ pub enum TerminalCommand {
     CopyEnd,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuestionCopy {
+    Start,
+    Run(copy_mode::Command),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Focus {
     Pane(String),
@@ -110,6 +116,7 @@ pub enum Effect {
         address: String,
         command: TerminalCommand,
     },
+    QuestionCopy(QuestionCopy),
     App(AppCommand),
     Focus(Focus),
     Toast(Toast),

@@ -45,6 +45,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-questions-popup", shell_questions_popup),
     ("shell-questions-withdrawn", shell_questions_withdrawn),
     ("shell-questions-none", shell_questions_none),
+    ("shell-questions-copy", shell_questions_copy),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -290,6 +291,18 @@ fn shell_questions_withdrawn(s: &mut State) {
         &t12,
         &[("q2", "Drop the flaky macOS job?")],
     ));
+    s.settle();
+}
+
+fn shell_questions_copy(s: &mut State) {
+    questions_fake(s);
+    s.step(0.0, model::Action::Open(model::Popup::Questions));
+    s.settle();
+    s.step(0.0, model::Action::CopyMode);
+    for key in ["g", "g", "w", "w", "v", "j", "e"] {
+        let chord = model::Chord::parse(key).expect("a key");
+        s.step(0.0, model::Event::key(chord, false));
+    }
     s.settle();
 }
 
