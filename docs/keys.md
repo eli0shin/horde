@@ -119,7 +119,8 @@ review", and the which-key popup titles the key "Review on" while the review has
   the keys help, the add-a-machine dialog, the prompt) types the letters into it. The agent-jump
   bar takes them as labels. With Shift, Ctrl, Cmd or Alt they are other keys. The key file's
   `popup` section still comes first.
-- **Copy** (`ctrl-g [`). The file's `copy` keys come first, then Cmd+C (copy and leave), then
+- **Copy** (`ctrl-g [`, and in the questions popup on its text: that popup runs the global key
+  sequences too, `docs/popups.md`). The file's `copy` keys come first, then Cmd+C (copy and leave), then
   copy mode's Vim grammar, then one-key global
   bindings for keys the grammar doesn't read (Cmd and Alt chords, Ctrl-H/J/K/L). `tab.close` and
   `pane.close` leave copy mode instead. A key the file binds to `copy_mode.<name>` stands for the

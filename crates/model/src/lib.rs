@@ -32,7 +32,9 @@ pub use action::{
 pub use checkouts::{Checkout, Front};
 pub use control::{Call, CallId};
 pub use copy_mode;
-pub use effect::{Effect, Effects, Focus, Level, Pick, Request, TerminalCommand, Toast, Token};
+pub use effect::{
+    Effect, Effects, Focus, Level, Pick, QuestionCopy, Request, TerminalCommand, Toast, Token,
+};
 pub use geometry::{Divider, Geometry, Rect};
 pub use keys::{
     Binding, Chord, Context, ELI_KEYS, KEY_FILE, Key, KeyFileError, Keymap, Lookup, Mods, Press,

@@ -4,6 +4,7 @@ use herdr_frontend::fixtures::{self, agents_core};
 use herdr_frontend::link::Fake;
 use herdr_frontend::{SIZE, State, app};
 use model::{Mode, Popup, PopupState, Request};
+use rune::clipboard::memory;
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 const CONTEXT: &str =
@@ -629,4 +630,250 @@ fn the_popup_reads_in_the_terminal_font_size_and_weight() {
         rt.state.font.families(),
         "inline code is set in the terminal font too"
     );
+}
+
+fn reader_text(rt: &Runtime<State>, end: &str) -> ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.path.ends_with(end) && e.text.is_some() && !e.exiting)
+        .unwrap_or_else(|| panic!("no text at {end}"))
+}
+
+fn copying(rt: &Runtime<State>) -> bool {
+    matches!(rt.state.model.mode(), Mode::Popup(PopupState::List(l)) if l.copy.is_some())
+}
+
+fn cmd(rt: &mut Runtime<State>, c: char) {
+    key(
+        rt,
+        Key::Command(c),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+}
+
+#[test]
+fn a_mouse_drag_selects_the_question_and_cmd_c_copies_it_keeping_the_answer() {
+    let (mut rt, fake) = runtime();
+    let board = memory();
+    rt.use_clipboard(&board);
+    rt.state.with_settings(Settings {
+        copy_on_select: false,
+        ..Settings::fixture()
+    });
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21 before the release cut?")],
+    );
+    open(&mut rt);
+    type_text(&mut rt, "half");
+    frames(&mut rt, 10);
+    let q = reader_text(&rt, "reader/question").rect;
+    let line = rt.state.face(2.0).cell_pt().1;
+    let y = q[1] + 8.0 + line / 2.0;
+    rt.pointer_down(q[0] + 18.0 + 1.0, y);
+    frames(&mut rt, 1);
+    rt.pointer_move(q[0] + 200.0, y);
+    frames(&mut rt, 1);
+    rt.pointer_move(q[0] + q[2] - 2.0, y);
+    frames(&mut rt, 1);
+    rt.pointer_up(q[0] + q[2] - 2.0, y);
+    frames(&mut rt, 2);
+    assert_eq!(
+        rt.selected_text().as_deref(),
+        Some("Merge #21 before the release cut?")
+    );
+    assert_eq!(board.text(), None, "copy_on_select is off");
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+
+    cmd(&mut rt, 'c');
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("Merge #21 before the release cut?")
+    );
+    assert!(showing(&rt));
+    assert!(answers(&fake).is_empty(), "copying sends nothing");
+    assert_eq!(rt.state.answer.text, "half", "the draft stays");
+    type_text(&mut rt, "way");
+    assert_eq!(
+        rt.state.answer.text, "halfway",
+        "the answer keeps the keyboard"
+    );
+
+    for _ in 0..3 {
+        key(
+            &mut rt,
+            Key::Left,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+    }
+    cmd(&mut rt, 'c');
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("way"),
+        "the answer's own selection copies over the question's"
+    );
+}
+
+#[test]
+fn letting_go_of_a_selection_copies_it_and_a_drag_runs_from_the_context_into_the_question() {
+    let (mut rt, fake) = runtime();
+    let board = memory();
+    rt.use_clipboard(&board);
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21 before the release cut?")],
+    );
+    open(&mut rt);
+    frames(&mut rt, 10);
+    let line = rt.state.face(2.0).cell_pt().1;
+    let last = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            e.path.contains("/context/") && e.text.as_deref() == Some("the release is cut tomorrow")
+        })
+        .unwrap()
+        .rect;
+    let q = reader_text(&rt, "reader/question").rect;
+    rt.pointer_down(last[0] + 1.0, last[1] + line / 2.0);
+    frames(&mut rt, 1);
+    rt.pointer_move(q[0] + 100.0, q[1] + 8.0 + line / 2.0);
+    frames(&mut rt, 1);
+    rt.pointer_up(q[0] + q[2] - 2.0, q[1] + 8.0 + line / 2.0);
+    frames(&mut rt, 2);
+    let copied = board.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(
+        copied.starts_with("- the release is cut tomorrow"),
+        "{copied:?}"
+    );
+    assert!(
+        copied.ends_with("Merge #21 before the release cut?"),
+        "{copied:?}"
+    );
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+}
+
+#[test]
+fn the_copy_mode_key_yanks_the_contexts_text_with_vim_motions_and_esc_returns_to_the_answer() {
+    let (mut rt, fake) = runtime();
+    let board = memory();
+    rt.use_clipboard(&board);
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21 before the release cut?")],
+    );
+    open(&mut rt);
+    type_text(&mut rt, "draft");
+    frames(&mut rt, 10);
+
+    ctrl(&mut rt, 'g');
+    type_text(&mut rt, "[");
+    assert!(copying(&rt));
+    assert_eq!(rt.state.answer.text, "draft", "[ never reached the answer");
+    assert_eq!(text_of(&rt, "copy-mode-name"), "COPY");
+    let cursor = rt.find(herdr_frontend::view::questions::COPY_CURSOR);
+    assert!(cursor.is_some(), "the cursor sits on the question");
+
+    type_text(&mut rt, "ggwwwwv");
+    assert_eq!(text_of(&rt, "copy-mode-name"), "VISUAL");
+    type_text(&mut rt, "ey");
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("#21"),
+        "the text as drawn, without the ** around it"
+    );
+    assert!(!copying(&rt), "a yank leaves copy mode");
+    assert!(answers(&fake).is_empty());
+    assert_eq!(rt.state.answer.text, "draft");
+    type_text(&mut rt, "!");
+    assert_eq!(rt.state.answer.text, "draft!", "back on the answer");
+
+    ctrl(&mut rt, 'g');
+    type_text(&mut rt, "[");
+    type_text(&mut rt, "kyy");
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("the release is cut tomorrow")
+    );
+    ctrl(&mut rt, 'g');
+    type_text(&mut rt, "[");
+    type_text(&mut rt, "v");
+    plain(&mut rt, Key::Escape);
+    assert!(copying(&rt), "esc drops the selection first");
+    plain(&mut rt, Key::Escape);
+    assert!(!copying(&rt), "then leaves");
+    assert!(showing(&rt));
+    assert_eq!(rt.state.answer.text, "draft!");
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+}
+
+#[test]
+fn copy_mode_scrolls_the_context_to_its_cursor() {
+    let (mut rt, fake) = runtime();
+    let long: Vec<String> = (1..=80)
+        .map(|i| format!("Paragraph {i} of the context."))
+        .collect();
+    fixtures::question_contexts(&fake, &[("o1", "q1", &long.join("\n\n"))]);
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    open(&mut rt);
+    frames(&mut rt, 10);
+    let viewport = element(&rt, "question-context").unwrap().rect;
+    let seen = |rt: &Runtime<State>| {
+        let (_, y) = rt
+            .find(herdr_frontend::view::questions::COPY_CURSOR)
+            .expect("the cursor");
+        y > viewport[1] && y < viewport[1] + viewport[3]
+    };
+    ctrl(&mut rt, 'g');
+    type_text(&mut rt, "[k");
+    frames(&mut rt, 10);
+    assert!(seen(&rt), "the last paragraph scrolled into view");
+    type_text(&mut rt, "gg");
+    frames(&mut rt, 10);
+    assert!(seen(&rt), "and back to the first");
+
+    let row = |rt: &Runtime<State>| rt.state.reader_copy.as_ref().unwrap().session.cursor.row;
+    ctrl(&mut rt, 'f');
+    frames(&mut rt, 10);
+    let paged = row(&rt);
+
+    assert!(
+        paged > 2 && paged < 20,
+        "a page of paragraphs, not of lines: {paged}"
+    );
+    for _ in 0..2 {
+        ctrl(&mut rt, 'f');
+        frames(&mut rt, 10);
+    }
+    let shifted = |rt: &mut Runtime<State>, c: char| {
+        key(
+            rt,
+            Key::Text(c.to_string()),
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        frames(rt, 10);
+    };
+    shifted(&mut rt, 'L');
+    let bottom = row(&rt);
+    assert!(seen(&rt), "L is the bottom of what's scrolled into view");
+    shifted(&mut rt, 'H');
+    let top = row(&rt);
+    assert!(
+        top > paged && top < bottom && seen(&rt),
+        "H its top, not the context's first paragraph: {top} {bottom}"
+    );
+    shifted(&mut rt, 'M');
+    assert!(row(&rt) > top && row(&rt) < bottom, "M its middle");
 }

@@ -967,3 +967,94 @@ fn elis_copy_mode_escape_drops_the_selection_then_leaves() {
     press(&mut m, "escape", true);
     assert_eq!(*m.mode(), Mode::Normal);
 }
+
+#[test]
+fn the_copy_mode_key_in_the_questions_popup_copies_its_text_and_leaving_returns_to_the_answer() {
+    use model::QuestionCopy;
+    use model::copy_mode::{Command, Motion};
+    use model::questions::{Asking, Key};
+    let mut core = agents();
+    let mut m = connected(&mut core);
+    let asking = Asking {
+        key: Key {
+            machine: None,
+            store: "o1".into(),
+            id: "q1".into(),
+        },
+        address: "a2".into(),
+        name: "agent".into(),
+        question: "Ship it?".into(),
+        asked_ms: 1,
+    };
+    m.step(m.now(), Event::Questions(vec![asking]));
+    press(&mut m, "ctrl-g a", true);
+    let copying = |m: &model::Model| match m.mode() {
+        Mode::Popup(PopupState::List(l)) if l.popup == Popup::Questions => l.copy.clone(),
+        other => panic!("{other:?}"),
+    };
+    let run = |command| Effect::QuestionCopy(QuestionCopy::Run(command));
+
+    assert!(press(&mut m, "ctrl-g", false).handled, "a prefix waits");
+    assert_eq!(copying(&m), None);
+    let fx = press(&mut m, "[", false);
+    assert!(fx.list.contains(&Effect::QuestionCopy(QuestionCopy::Start)));
+    assert!(copying(&m).is_some());
+    let fx = press(&mut m, "k", false);
+    assert!(fx.list.contains(&run(Command::Move {
+        motion: Motion::Up,
+        count: None
+    })));
+    assert!(
+        press(&mut m, "x", false).handled,
+        "nothing reaches the answer"
+    );
+    let fx = press(&mut m, "v", false);
+    assert!(fx.list.contains(&run(Command::Visual(Some(Visual::Chars)))));
+    press(&mut m, "escape", false);
+    assert_eq!(copying(&m).and_then(|v| v.visual()), None);
+    assert!(copying(&m).is_some());
+    press(&mut m, "escape", false);
+    assert_eq!(copying(&m), None, "esc leaves copy mode");
+    assert!(
+        matches!(m.mode(), Mode::Popup(_)),
+        "and the popup stays, on its answer"
+    );
+    assert!(
+        !press(&mut m, "x", false).handled,
+        "x types into the answer"
+    );
+
+    press(&mut m, "ctrl-g [", false);
+    let fx = press(&mut m, "y y", false);
+    assert!(fx.list.contains(&run(Command::YankLines { count: 1 })));
+    assert!(copying(&m).is_some(), "waiting for the yank");
+    m.step(m.now(), Event::QuestionYanked);
+    assert_eq!(copying(&m), None, "a yank leaves");
+    assert!(matches!(m.mode(), Mode::Popup(_)));
+
+    press(&mut m, "ctrl-g [", false);
+    m.step(
+        m.now(),
+        model::Action::OpenQuestion(model::questions::Key {
+            machine: None,
+            store: "o1".into(),
+            id: "q1".into(),
+        }),
+    );
+    assert_eq!(copying(&m), None, "a press on a question leaves copy mode");
+
+    press(&mut m, "ctrl-g", false);
+    press(&mut m, "escape", false);
+    assert!(
+        matches!(m.mode(), Mode::Popup(_)),
+        "esc drops the prefix, not the popup"
+    );
+    assert!(!press(&mut m, "[", false).handled, "[ types again");
+    assert!(
+        press(&mut m, "ctrl-j", false)
+            .list
+            .iter()
+            .all(|e| !matches!(e, Effect::QuestionCopy(_))),
+        "the popup's own keys still win"
+    );
+}

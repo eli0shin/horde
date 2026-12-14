@@ -44,6 +44,7 @@ use crate::window::Keeper;
 use crate::{chord, keys};
 
 mod ios;
+pub mod reader;
 mod send;
 
 pub const TERMINAL_POINTS: f32 = 14.0;
@@ -276,6 +277,8 @@ struct Ui {
     reveal: Option<(&'static str, String)>,
     scroll_half: Option<bool>,
     context_top: bool,
+    copy_cursor: bool,
+    context_to: Option<f32>,
 }
 
 struct DividerDrag {
@@ -376,6 +379,9 @@ pub struct State {
     pub popup_field: TextEdit,
     pub answer: TextEdit,
     answer_for: Option<model::questions::Key>,
+    pub reader_copy: Option<reader::Copying>,
+    reader_touch: Option<reader::Touch>,
+    pub reader_laid: std::rc::Rc<std::cell::RefCell<reader::Laid>>,
     asking: Vec<model::questions::Asking>,
     list_cursor: Option<usize>,
     tab_revealed: Option<String>,
@@ -558,6 +564,9 @@ impl State {
             popup_field: TextEdit::default(),
             answer: TextEdit::default(),
             answer_for: None,
+            reader_copy: None,
+            reader_touch: None,
+            reader_laid: Default::default(),
             asking: Vec::new(),
             list_cursor: None,
             tab_revealed: None,
@@ -941,6 +950,7 @@ impl State {
         for pick in picks {
             self.carry_out(pick);
         }
+        self.settle_reader_copy();
         self.show_answer();
         self.relist(false);
         self.arm_which_key();
@@ -1365,6 +1375,7 @@ impl State {
                 self.ui.scroll_half = Some(down);
                 self.redraw = true;
             }
+            Effect::QuestionCopy(step) => self.question_copy(step),
             Effect::SaveView => {
                 if let Some(home) = &self.home {
                     home.save(VIEW, self.model.saved_view().to_json());
@@ -1703,6 +1714,17 @@ impl State {
         }
         if std::mem::take(&mut self.ui.context_top) {
             tx.scroll_to_instant(crate::view::questions::CONTEXT, 0.0, 0.0);
+        }
+        if let Some(offset) = self.ui.context_to.take() {
+            let key = crate::view::questions::CONTEXT;
+            self.wheel
+                .scroll_to(key, crate::view::wheel::Axis::Y, offset, tx);
+        }
+        if std::mem::take(&mut self.ui.copy_cursor) {
+            tx.scroll_into_view_in(
+                crate::view::questions::CONTEXT,
+                crate::view::questions::COPY_CURSOR,
+            );
         }
         if let Some(down) = self.ui.scroll_half.take() {
             let key = crate::view::questions::CONTEXT;
@@ -3129,6 +3151,9 @@ impl State {
     }
 
     pub fn preview_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if s.copy_reader_selection(ev, tx) {
+            return true;
+        }
         let Some(focused) = tx.focused() else {
             return false;
         };

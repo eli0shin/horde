@@ -821,3 +821,173 @@ fn on_iphone_and_ipad_two_questions_from_two_sessions_show_whole_under_both_head
         );
     }
 }
+
+fn long_press(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
+    rt.touch(1, TouchPhase::Started, x, y, 0.0);
+    for _ in 0..50 {
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+    }
+    rt.touch(1, TouchPhase::Ended, x, y, 0.9);
+    frames(rt, 3);
+}
+
+fn copied(rt: &mut Runtime<State>) -> Vec<String> {
+    rt.state
+        .take_ios_requests()
+        .into_iter()
+        .filter_map(|r| match r {
+            Request::Copy(text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn reader_text(rt: &Runtime<State>, end: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.path.ends_with(end) && e.text.is_some() && !e.exiting)
+        .unwrap_or_else(|| panic!("no text at {end}"))
+        .rect
+}
+
+#[test]
+fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_question() {
+    for (name, size, safe) in [
+        ("select-phone", PHONE, PHONE_SAFE),
+        ("select-pad", PAD, PAD_SAFE),
+    ] {
+        let (mut rt, fake) = runtime(name, size, safe);
+        rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+        frames(&mut rt, 2);
+        soft_type(&mut rt, "draft");
+        frames(&mut rt, 10);
+        let (cell, line) = rt.state.face(2.0).cell_pt();
+        let q = reader_text(&rt, "reader/question");
+        let y = q[1] + 8.0 + line / 2.0;
+        long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, y));
+        assert!(rt.find("ios-edit-menu").is_some(), "{name}: the edit menu");
+        assert!(
+            rt.find("ios-handle-start").is_some() && rt.find("ios-handle-end").is_some(),
+            "{name}: the handles"
+        );
+        rt.state.take_ios_requests();
+        tap(&mut rt, "ios-edit-copy");
+        assert_eq!(
+            copied(&mut rt),
+            ["Merge"],
+            "{name}: the word under the finger"
+        );
+        assert!(
+            rt.find("ios-edit-menu").is_none(),
+            "{name}: copying puts it away"
+        );
+
+        long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, y));
+        let end = rt.find("ios-handle-end").expect("the end handle");
+        let (x0, y0) = end;
+        rt.touch(2, TouchPhase::Started, x0, y0, 1.0);
+        for i in 1..=10 {
+            rt.touch(
+                2,
+                TouchPhase::Moved,
+                x0 + i as f32 * 0.6 * cell,
+                y0,
+                1.0 + f64::from(i) * 0.02,
+            );
+            frames(&mut rt, 1);
+        }
+        rt.touch(2, TouchPhase::Ended, x0 + 6.0 * cell, y0, 1.3);
+        frames(&mut rt, 2);
+        rt.state.take_ios_requests();
+        tap(&mut rt, "ios-edit-copy");
+        assert_eq!(
+            copied(&mut rt),
+            ["Merge #21?"],
+            "{name}: dragged to the question's end"
+        );
+
+        let first = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.path.contains("/context/")
+                    && e.text.as_deref().is_some_and(|t| t.starts_with("Worker"))
+            })
+            .expect("the context's first paragraph")
+            .rect;
+        long_press(&mut rt, (first[0] + 2.5 * cell, first[1] + line / 2.0));
+        tap(&mut rt, "ios-edit-all");
+        rt.state.take_ios_requests();
+        tap(&mut rt, "ios-edit-copy");
+        assert_eq!(
+            copied(&mut rt),
+            ["Worker 047 found that #21 needs a rebase.\n\nCI is green\n\nMerge #21?"],
+            "{name}: Select All takes the context and the question"
+        );
+        assert!(showing(&rt), "{name}");
+        assert!(answers(&fake).is_empty(), "{name}: nothing sent");
+        assert_eq!(rt.state.answer.text, "draft", "{name}: the draft stays");
+    }
+}
+
+#[test]
+fn on_ipad_copy_mode_and_a_long_press_leave_the_answer_its_keys_and_draft() {
+    let (mut rt, fake) = runtime("copy-pad", PAD, PAD_SAFE);
+    rt.state.ios_hardware_keyboard(true);
+    frames(&mut rt, 2);
+    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        frames(rt, 2);
+    };
+    let typed = |rt: &mut Runtime<State>, text: &str| {
+        for c in text.chars() {
+            let shift = c.is_ascii_uppercase();
+            press(
+                rt,
+                Key::Text(c.to_string()),
+                Mods {
+                    shift,
+                    ..Mods::default()
+                },
+            );
+        }
+    };
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    press(&mut rt, Key::Text("g".into()), ctrl);
+    press(&mut rt, Key::Text("a".into()), Mods::default());
+    assert!(showing(&rt));
+    typed(&mut rt, "draft");
+
+    press(&mut rt, Key::Text("g".into()), ctrl);
+    typed(&mut rt, "[");
+    let copying = |rt: &Runtime<State>| matches!(rt.state.model.mode(), Mode::Popup(PopupState::List(l)) if l.copy.is_some());
+    assert!(copying(&rt));
+    rt.state.take_ios_requests();
+    typed(&mut rt, "Vy");
+    assert_eq!(
+        copied(&mut rt),
+        ["Merge #21?"],
+        "a yank copies the question"
+    );
+    assert!(!copying(&rt));
+    assert_eq!(
+        rt.state.answer.text, "draft",
+        "no copy-mode key reached the answer"
+    );
+    typed(&mut rt, "!");
+    assert_eq!(rt.state.answer.text, "draft!", "back on the answer");
+
+    let (cell, line) = rt.state.face(2.0).cell_pt();
+    let q = reader_text(&rt, "reader/question");
+    long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, q[1] + 8.0 + line / 2.0));
+    rt.state.take_ios_requests();
+    tap(&mut rt, "ios-edit-copy");
+    assert_eq!(copied(&mut rt), ["Merge"]);
+    typed(&mut rt, "?");
+    assert_eq!(rt.state.answer.text, "draft!?", "the answer kept the keys");
+    assert!(answers(&fake).is_empty());
+}

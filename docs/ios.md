@@ -142,6 +142,9 @@ desktop. The tab shown scrolls into view in the frame it shows.
   More…, which opens the terminal's own menu (rename, split, zoom). A tap puts it away. The
   keyboard stays as it was: putting it away would move the terminal and the selection with it,
   so only the key bar's keyboard button does.
+- **A long press on the questions popup's text** (the context or the question) selects the word
+  under the finger the same way, with the handles and an edit menu of Copy and Select All; a tap
+  on the text puts it away, and the answer keeps its draft.
 - The iPad's pointer (trackpad or mouse) is a mouse, as on the desktop: a drag on a terminal
   selects, a right-click opens the terminal's menu, and the trackpad's two fingers and a mouse
   wheel scroll. A plain
