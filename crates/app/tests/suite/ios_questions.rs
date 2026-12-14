@@ -607,23 +607,24 @@ fn on_iphone_and_ipad_five_questions_list_two_rows_that_scroll_above_the_context
 
         let (x, y) = rt.find("qr--o1-q2").unwrap();
         rt.touch(5, TouchPhase::Started, x, y, 0.0);
-        for i in 1..=8 {
+        let past_the_end = 6.0 * row[3];
+        for i in 1..=12 {
             rt.touch(
                 5,
                 TouchPhase::Moved,
                 x,
-                y - 10.0 * i as f32,
+                y - past_the_end * i as f32 / 12.0,
                 0.02 * f64::from(i),
             );
             frames(&mut rt, 1);
         }
-        rt.touch(5, TouchPhase::Ended, x, y - 80.0, 0.3);
-        frames(&mut rt, 30);
+        rt.touch(5, TouchPhase::Ended, x, y - past_the_end, 0.3);
+        frames(&mut rt, 60);
         assert!(
-            element(&rt, "qr--o1-q1").unwrap().rect[1] < row[1] - 30.0,
+            element(&rt, "qr--o1-q1").unwrap().rect[1] < row[1] - row[3],
             "{name}: a finger scrolls the list"
         );
-        assert!(inside("qr--o1-q4", &rt), "{name}: and brings up the rest");
+        assert!(inside("qr--o1-q5", &rt), "{name}: to the last question");
         assert_eq!(
             shown(&rt).as_deref(),
             Some("q1"),
