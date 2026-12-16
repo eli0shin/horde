@@ -5,6 +5,7 @@ use model::agents::duration;
 use model::copy_mode::{Buffer, Vim};
 use model::questions::{Asking, Context, Key, Leaving};
 use model::{Action, PopupAction};
+use rune::text::TextHighlight;
 use rune::{
     Color, Cx, El, ScrollSpec, TextStyle, auto_grow, col, el, hairline, row, text, text_input,
 };
@@ -12,7 +13,7 @@ use rune_kit::markdown::{Highlight, Markdown, MarkdownStyle};
 
 use crate::State;
 use crate::ios::{Edit, Handle};
-use crate::state::reader::{Laid, Spot};
+use crate::state::reader::{Laid, Part, Spot};
 use crate::view::overlay::{self, Place};
 use crate::view::sidebar::{a, hex, program_pic};
 use crate::view::terminal::font::Face;
@@ -240,14 +241,18 @@ fn cursor(s: &State) -> (Color, Color) {
 #[derive(Default)]
 struct Marks {
     context: Vec<(Vec<Range<usize>>, Highlight)>,
-    spots: Vec<usize>,
+    question: Vec<TextHighlight>,
+    spots: Vec<Part>,
 }
 
 const TOUCH_START: &str = "question-touch-start";
 const TOUCH_END: &str = "question-touch-end";
 
-fn spot_key(block: usize) -> String {
-    format!("question-spot-{block}")
+fn spot_key(part: Part) -> String {
+    match part {
+        Part::Context(block) => format!("question-spot-{block}"),
+        Part::Question => "question-spot-q".into(),
+    }
 }
 
 fn marks(s: &State) -> Marks {
@@ -262,51 +267,63 @@ fn marks(s: &State) -> Marks {
     let Some((key, page)) = s.reader_page() else {
         return marks;
     };
-    let mut mark = |block: usize,
+    let mut mark = |part: Part,
                     bytes: Range<usize>,
                     (bg, fg): (Color, Option<Color>),
-                    key: Option<String>| {
-        let source = page.source(block, bytes);
-        if source.is_empty() {
-            return;
+                    key: Option<String>| match part {
+        Part::Context(block) => {
+            let source = page.source(block, bytes);
+            if source.is_empty() {
+                return;
+            }
+            let mut mark = Highlight::new().bg(bg).radius(0.0).pad(0.0).vpad(0.0);
+            if let Some(fg) = fg {
+                mark = mark.fg(fg);
+            }
+            if let Some(key) = key {
+                mark = mark.key(key);
+            }
+            marks.context.push((source, mark));
         }
-        let mut mark = Highlight::new().bg(bg).radius(0.0).pad(0.0).vpad(0.0);
-        if let Some(fg) = fg {
-            mark = mark.fg(fg);
+        Part::Question => {
+            let mut mark = TextHighlight::new(bytes, bg).radius(0.0).pad(0.0).vpad(0.0);
+            if let Some(fg) = fg {
+                mark = mark.color(fg);
+            }
+            if let Some(key) = key {
+                mark = mark.key(key);
+            }
+            marks.question.push(mark);
         }
-        if let Some(key) = key {
-            mark = mark.key(key);
-        }
-        marks.context.push((source, mark));
     };
     let none = (Color::TRANSPARENT, None);
-    for (block, bytes) in page.blocks() {
-        mark(block, bytes, none, Some(spot_key(block)));
+    for (part, bytes) in page.parts() {
+        mark(part, bytes, none, Some(spot_key(part)));
     }
     if let Some(copying) = copying.filter(|c| c.key == key) {
         let session = &copying.session;
         if let Some(range) = session.selection(page.cols()) {
-            for (block, bytes) in page.spans(range) {
-                mark(block, bytes, selection(s), None);
+            for (part, bytes) in page.spans(range) {
+                mark(part, bytes, selection(s), None);
             }
         }
-        if let Some((block, bytes)) = page.cell(session.cursor) {
+        if let Some((part, bytes)) = page.cell(session.cursor) {
             let (bg, fg) = cursor(s);
-            mark(block, bytes, (bg, Some(fg)), Some(COPY_CURSOR.into()));
+            mark(part, bytes, (bg, Some(fg)), Some(COPY_CURSOR.into()));
         }
     }
     if let Some(touch) = touch {
         let range = touch.range();
-        for (block, bytes) in page.spans(range) {
-            mark(block, bytes, selection(s), None);
+        for (part, bytes) in page.spans(range) {
+            mark(part, bytes, selection(s), None);
         }
         for (at, key) in [(range.start, TOUCH_START), (range.end, TOUCH_END)] {
-            if let Some((block, bytes)) = page.cell(at) {
-                mark(block, bytes, none, Some(key.into()));
+            if let Some((part, bytes)) = page.cell(at) {
+                mark(part, bytes, none, Some(key.into()));
             }
         }
     }
-    marks.spots = page.blocks().into_iter().map(|(block, _)| block).collect();
+    marks.spots = page.parts().into_iter().map(|(part, _)| part).collect();
     marks
 }
 
@@ -415,9 +432,9 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         marks
             .spots
             .iter()
-            .filter_map(|&block| {
-                let rect = cx.layout(&spot_key(block))?;
-                Some(Spot { block, rect })
+            .filter_map(|&part| {
+                let rect = cx.layout(&spot_key(part))?;
+                Some(Spot { part, rect })
             })
             .collect(),
     );
@@ -450,7 +467,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .opacity(if withdrawn.is_some() { 0.55 } else { 1.0 })
         .child(body);
     let context = wheel::notches_at_once(context, CONTEXT, Axis::Y, s);
-    let gone = withdrawn.as_ref().map(|_| {
+    let question = withdrawn.as_ref().map(|_| {
         let line = asking.question.clone();
         let end = line.len();
         text(line)
@@ -460,6 +477,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
             .strike(0, end, Some(c.dim))
             .selectable(true)
             .selection_color(selection(s).0)
+            .text_highlights(marks.question)
             .wrap()
             .w_full()
             .px(18.0)
@@ -563,7 +581,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
                 .pt(10.0),
         )
         .child(context)
-        .children(gone)
+        .children(question)
         .children(reason)
         .child(field)
         .child(

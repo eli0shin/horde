@@ -492,6 +492,67 @@ fn a_paste_into_a_withdrawn_questions_answer_never_reaches_the_terminal_behind()
     );
 }
 
+#[test]
+fn on_ipad_a_withdrawn_questions_line_selects_with_a_long_press_and_copy_mode() {
+    let (mut rt, fake) = runtime("withdrawn-select-pad", PAD, PAD_SAFE);
+    rt.state.ios_hardware_keyboard(true);
+    fixtures::exec_answers(
+        &fake,
+        &["pi-questions", "get", "o1", "q1"],
+        0,
+        r#"{"id":"q1","state":"withdrawn","reason":"Settled."}"#,
+    );
+    tap(&mut rt, "ag-t12/body/line2/questions");
+    ask(&mut rt, &fake, &[("q2", "Drop the job?")]);
+    assert!(element(&rt, "withdrawn").is_some(), "withdrawn on screen");
+    frames(&mut rt, 10);
+
+    let (cell, line) = rt.state.face(2.0).cell_pt();
+    let q = element(&rt, "withdrawn-question")
+        .expect("the question")
+        .rect;
+    long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, q[1] + 8.0 + line / 2.0));
+    assert!(rt.find("ios-edit-menu").is_some(), "the edit menu");
+    rt.state.take_ios_requests();
+    tap(&mut rt, "ios-edit-copy");
+    assert_eq!(copied(&mut rt), ["Merge"], "the word under the finger");
+
+    long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, q[1] + 8.0 + line / 2.0));
+    tap(&mut rt, "ios-edit-all");
+    rt.state.take_ios_requests();
+    tap(&mut rt, "ios-edit-copy");
+    assert_eq!(
+        copied(&mut rt),
+        ["Worker 047 found that #21 needs a rebase.\n\nCI is green\n\nMerge #21?"],
+        "Select All takes the context and the question"
+    );
+
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    for (key, mods) in [
+        ("g", ctrl),
+        ("[", Mods::default()),
+        (
+            "V",
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        ),
+        ("y", Mods::default()),
+    ] {
+        rt.key(KeyEvent {
+            key: Key::Text(key.into()),
+            mods,
+        });
+        frames(&mut rt, 2);
+    }
+    assert_eq!(copied(&mut rt), ["Merge #21?"], "copy mode yanks it");
+    assert!(answers(&fake).is_empty());
+}
+
 const FIVE: [(&str, &str); 5] = [
     ("q1", "Merge #21?"),
     ("q2", "Drop the job?"),

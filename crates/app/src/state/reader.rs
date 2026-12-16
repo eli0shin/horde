@@ -8,9 +8,15 @@ use rune_kit::markdown::Rendered;
 use super::State;
 use crate::ios::{Edit, Handle};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    Context(usize),
+    Question,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Line {
-    block: usize,
+    part: Part,
     start: usize,
     text: String,
     first: bool,
@@ -25,21 +31,27 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(context: Option<&str>) -> Page {
+    pub fn new(context: Option<&str>, question: Option<&str>) -> Page {
         let context = context.unwrap_or_default().to_owned();
         let rendered = Rendered::new(&context);
         let mut lines = Vec::new();
-        for (block, text) in rendered.texts().enumerate() {
+        let mut add = |part: Part, text: &str| {
             let mut start = 0;
             for (i, line) in text.split('\n').enumerate() {
                 lines.push(Line {
-                    block,
+                    part,
                     start,
                     text: line.to_owned(),
                     first: i == 0,
                 });
                 start += line.len() + 1;
             }
+        };
+        for (i, block) in rendered.texts().enumerate() {
+            add(Part::Context(i), block);
+        }
+        if let Some(question) = question {
+            add(Part::Question, question);
         }
         let cols = lines
             .iter()
@@ -68,13 +80,12 @@ impl Page {
         let mut lines = std::collections::HashMap::new();
         let mut spans = Vec::with_capacity(self.lines.len());
         for line in &self.lines {
-            let spot = laid.spots.iter().find(|s| s.block == line.block)?;
-            let laid = lines.entry(line.block).or_insert_with(|| {
-                rune::text::measure_lines(
-                    &self.text_of(line.block),
-                    style,
-                    Some(spot.rect[2] + 0.5),
-                )
+            let Part::Context(_) = line.part else {
+                break;
+            };
+            let spot = laid.spots.iter().find(|s| s.part == line.part)?;
+            let laid = lines.entry(line.part).or_insert_with(|| {
+                rune::text::measure_lines(&self.text_of(line.part), style, Some(spot.rect[2] + 0.5))
             });
             let height = spot.rect[3] / laid.len().max(1) as f32;
             let at =
@@ -132,6 +143,10 @@ impl Page {
         self.lines.get(row).map_or("", |l| l.text.as_str())
     }
 
+    pub fn part_of(&self, row: usize) -> Option<Part> {
+        self.lines.get(row).map(|l| l.part)
+    }
+
     fn cols_of(&self, y: usize, range: &Range) -> Option<(usize, usize)> {
         let len = self.lines.get(y)?.text.chars().count();
         let (from, to) = match range.kind {
@@ -180,38 +195,38 @@ impl Page {
         out
     }
 
-    pub fn spans(&self, range: Range) -> Vec<(usize, Bytes<usize>)> {
+    pub fn spans(&self, range: Range) -> Vec<(Part, Bytes<usize>)> {
         Self::rows_of(&range)
             .filter_map(|y| {
                 let cols = self.cols_of(y, &range)?;
                 let bytes = self.bytes(y, cols);
                 let line = &self.lines[y];
                 (!bytes.is_empty())
-                    .then(|| (line.block, line.start + bytes.start..line.start + bytes.end))
+                    .then(|| (line.part, line.start + bytes.start..line.start + bytes.end))
             })
             .collect()
     }
 
-    pub fn cell(&self, at: Pos) -> Option<(usize, Bytes<usize>)> {
+    pub fn cell(&self, at: Pos) -> Option<(Part, Bytes<usize>)> {
         let line = self.lines.get(at.row)?;
         let bytes = self.bytes(at.row, (at.col, at.col + 1));
-        (!bytes.is_empty()).then(|| (line.block, line.start + bytes.start..line.start + bytes.end))
+        (!bytes.is_empty()).then(|| (line.part, line.start + bytes.start..line.start + bytes.end))
     }
 
     pub fn source(&self, block: usize, bytes: Bytes<usize>) -> Vec<Bytes<usize>> {
         self.rendered.source_ranges(&self.context, block, bytes)
     }
 
-    pub fn blocks(&self) -> Vec<(usize, Bytes<usize>)> {
-        let mut blocks: Vec<(usize, Bytes<usize>)> = Vec::new();
+    pub fn parts(&self) -> Vec<(Part, Bytes<usize>)> {
+        let mut parts: Vec<(Part, Bytes<usize>)> = Vec::new();
         for line in &self.lines {
             let end = line.start + line.text.len();
-            match blocks.last_mut() {
-                Some((block, bytes)) if *block == line.block => bytes.end = end,
-                _ => blocks.push((line.block, line.start..end)),
+            match parts.last_mut() {
+                Some((part, bytes)) if *part == line.part => bytes.end = end,
+                _ => parts.push((line.part, line.start..end)),
             }
         }
-        blocks
+        parts
     }
 
     pub fn end(&self) -> Pos {
@@ -219,11 +234,11 @@ impl Page {
         Pos::new(row, self.row_text(row).chars().count().saturating_sub(1))
     }
 
-    fn text_of(&self, block: usize) -> String {
+    fn text_of(&self, part: Part) -> String {
         let lines: Vec<&str> = self
             .lines
             .iter()
-            .filter(|l| l.block == block)
+            .filter(|l| l.part == part)
             .map(|l| l.text.as_str())
             .collect();
         lines.join("\n")
@@ -252,7 +267,7 @@ impl Page {
             .iter()
             .filter(|s| s.rect[2] > 0.0 && s.rect[3] > 0.0)
             .min_by(|a, b| away(&a.rect).total_cmp(&away(&b.rect)))?;
-        let text = self.text_of(spot.block);
+        let text = self.text_of(spot.part);
         let lines = rune::text::measure_lines(&text, style, Some(spot.rect[2] + 0.5));
         let last = lines.len().checked_sub(1)?;
         let row = ((y - spot.rect[1]) * lines.len() as f32 / spot.rect[3]).floor();
@@ -268,16 +283,16 @@ impl Page {
             }
             byte = at + c.len_utf8();
         }
-        let at = self.at(spot.block, byte)?;
+        let at = self.at(spot.part, byte)?;
         let last = self.row_text(at.row).chars().count().saturating_sub(1);
         Some(Pos::new(at.row, at.col.min(last)))
     }
 
-    pub fn at(&self, block: usize, byte: usize) -> Option<Pos> {
+    pub fn at(&self, part: Part, byte: usize) -> Option<Pos> {
         let row = self
             .lines
             .iter()
-            .rposition(|l| l.block == block && l.start <= byte)?;
+            .rposition(|l| l.part == part && l.start <= byte)?;
         let line = &self.lines[row];
         let within = (byte - line.start).min(line.text.len());
         let col = line.text[..within].chars().count();
@@ -329,7 +344,7 @@ pub struct Laid {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
-    pub block: usize,
+    pub part: Part,
     pub rect: [f32; 4],
 }
 
@@ -365,7 +380,12 @@ impl State {
             Context::Text(text) => Some(text),
             Context::Loading | Context::Missing(_) => None,
         };
-        let page = Page::new(context.as_deref());
+        let withdrawn = matches!(
+            questions.held().map(|h| &h.leaving),
+            Some(model::questions::Leaving::Withdrawn(_))
+        );
+        let question = withdrawn.then_some(asking.question.as_str());
+        let page = Page::new(context.as_deref(), question);
         Some((asking.key.clone(), page))
     }
 
@@ -486,9 +506,12 @@ impl State {
             .unwrap_or(0.0);
         spots
             .iter()
-            .map(|s| Spot {
-                rect: [s.rect[0], s.rect[1] - scrolled, s.rect[2], s.rect[3]],
-                ..*s
+            .map(|s| match s.part {
+                Part::Context(_) => Spot {
+                    rect: [s.rect[0], s.rect[1] - scrolled, s.rect[2], s.rect[3]],
+                    ..*s
+                },
+                Part::Question => *s,
             })
             .collect()
     }
@@ -610,7 +633,7 @@ mod tests {
     const CONTEXT: &str = "Worker 047 found that **#21** needs a rebase.\n\n- CI is green\n- the cut is tomorrow\n\n```\nfn main() {}\nfn more() {}\n```";
 
     fn page() -> Page {
-        Page::new(Some(CONTEXT))
+        Page::new(Some(CONTEXT), Some("Merge #21 first?"))
     }
 
     fn rows(page: &Page) -> Vec<&str> {
@@ -618,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_the_contexts_drawn_lines() {
+    fn the_page_is_the_contexts_drawn_lines_then_a_withdrawn_question() {
         let page = page();
         assert_eq!(
             rows(&page),
@@ -628,9 +651,15 @@ mod tests {
                 "the cut is tomorrow",
                 "fn main() {}",
                 "fn more() {}",
+                "Merge #21 first?",
             ]
         );
-        assert_eq!(page.last_shown(), 4);
+        assert_eq!(page.last_shown(), 5);
+        assert_eq!(page.part_of(5), Some(Part::Question));
+        let open = Page::new(Some(CONTEXT), None);
+        assert_eq!(open.row_count(), 5, "an open question isn't on the page");
+        assert_eq!(open.last_shown(), 4);
+        assert_eq!(open.part_of(4), Some(Part::Context(3)));
     }
 
     #[test]
@@ -652,45 +681,48 @@ mod tests {
             "a code block's lines"
         );
         assert_eq!(
-            page.text(chars(Pos::new(2, 4), Pos::new(4, 6))),
-            "cut is tomorrow\n\nfn main() {}\nfn more"
+            page.text(chars(Pos::new(2, 4), Pos::new(5, 4))),
+            "cut is tomorrow\n\nfn main() {}\nfn more() {}\n\nMerge"
         );
         let lines = Range {
-            start: Pos::new(1, 3),
-            end: Pos::new(1, 3),
+            start: Pos::new(5, 3),
+            end: Pos::new(5, 3),
             kind: Visual::Lines,
         };
-        assert_eq!(page.text(lines), "CI is green");
+        assert_eq!(page.text(lines), "Merge #21 first?");
     }
 
     #[test]
-    fn a_selection_maps_back_to_the_markdown_source() {
+    fn a_selection_maps_back_to_the_markdown_source_and_the_question() {
         let page = page();
         let range = Range {
             start: Pos::new(0, 22),
-            end: Pos::new(4, 1),
+            end: Pos::new(5, 4),
             kind: Visual::Chars,
         };
         let spans = page.spans(range);
-        assert_eq!(spans.first(), Some(&(0, 22..41)));
-        assert_eq!(spans.last(), Some(&(3, 13..15)));
-        let (block, bytes) = spans[0].clone();
+        assert_eq!(spans.first(), Some(&(Part::Context(0), 22..41)));
+        assert_eq!(spans.last(), Some(&(Part::Question, 0..5)));
+        let (Part::Context(block), bytes) = spans[0].clone() else {
+            panic!()
+        };
         let source: Vec<&str> = page
             .source(block, bytes)
             .into_iter()
             .map(|r| &CONTEXT[r])
             .collect();
         assert_eq!(source.concat(), "#21 needs a rebase.");
-        assert_eq!(page.cell(Pos::new(4, 0)), Some((3, 13..14)));
-        assert_eq!(page.at(3, 13), Some(Pos::new(4, 0)));
+        assert_eq!(page.cell(Pos::new(5, 0)), Some((Part::Question, 0..1)));
+        assert_eq!(page.at(Part::Question, 6), Some(Pos::new(5, 6)));
+        assert_eq!(page.at(Part::Context(3), 13), Some(Pos::new(4, 0)));
     }
 
     #[test]
     fn the_view_starts_at_the_first_row_the_scrolled_context_shows() {
-        let page = Page::new(Some("one\n\ntwo\n\nthree\n\nfour"));
+        let page = Page::new(Some("one\n\ntwo\n\nthree\n\nfour"), Some("Ship?"));
         let style = rune::TextStyle::new(10.0, 400.0).lh(10.0);
         let spot = |block: usize| Spot {
-            block,
+            part: Part::Context(block),
             rect: [0.0, 100.0 + 20.0 * block as f32, 500.0, 10.0],
         };
         let laid = Laid {
@@ -701,8 +733,8 @@ mod tests {
         assert_eq!(page.view_in(&laid, 20.0, style), Some((1, 2)));
         assert_eq!(
             page.view_in(&laid, 50.0, style),
-            Some((3, 1)),
-            "the last block's in view"
+            Some((3, 2)),
+            "the last block's in view, and the question under it"
         );
         assert_eq!(page.view_in(&Laid::default(), 0.0, style), None);
         assert_eq!(page.scroll_for(&laid, 2, style), Some(40.0));
@@ -713,6 +745,12 @@ mod tests {
     #[test]
     fn search_finds_every_match_on_the_page() {
         let mut page = page();
-        assert_eq!(page.matches("#21"), [(Pos::new(0, 22), Pos::new(0, 24)),]);
+        assert_eq!(
+            page.matches("#21"),
+            [
+                (Pos::new(0, 22), Pos::new(0, 24)),
+                (Pos::new(5, 6), Pos::new(5, 8))
+            ]
+        );
     }
 }

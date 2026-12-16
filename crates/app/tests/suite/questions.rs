@@ -346,6 +346,24 @@ fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_dr
         "and selects and copies"
     );
     assert_eq!(rt.state.answer.text, "half an answ", "the draft stays");
+    ctrl(&mut rt, 'g');
+    type_text(&mut rt, "[");
+    assert!(copying(&rt));
+    key(
+        &mut rt,
+        Key::Text("V".into()),
+        Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    type_text(&mut rt, "y");
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("Merge #21?"),
+        "copy mode starts on it and reaches it"
+    );
+    assert!(!copying(&rt));
     assert_eq!(text_of(&rt, "questions-count"), "1 open · Esc");
     plain(&mut rt, Key::Enter);
     assert!(
