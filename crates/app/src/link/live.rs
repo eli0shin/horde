@@ -21,6 +21,7 @@ use herdr_shared::Round;
 use model::machines::MachineCall;
 use model::{Event, Request, TerminalUpdate, Token};
 
+use super::logout::{self, EarlierLogin};
 use super::{Attachment, Link, News, Out, PutFailed, Upload, unavailable};
 
 const TURN_BYTES: usize = 1 << 20;
@@ -38,6 +39,7 @@ pub struct Live {
     ready: Vec<News>,
     puts: (Sender<News>, Receiver<News>),
     wake: Option<rune::Waker>,
+    earlier_login: EarlierLogin,
 }
 
 enum CallAnswer {
@@ -89,7 +91,16 @@ impl Live {
             ready: Vec::new(),
             puts: mpsc::channel(),
             wake: None,
+            earlier_login: logout::earlier_login(),
         }
+    }
+
+    pub fn with_earlier_login(
+        mut self,
+        earlier: impl Fn(u32) -> bool + Send + Sync + 'static,
+    ) -> Live {
+        self.earlier_login = Arc::new(earlier);
+        self
     }
 
     fn connection(&self) -> Option<Connection> {
@@ -154,6 +165,12 @@ impl Link for Live {
                         ..Default::default()
                     });
                     news.push(News::Event(Event::Terminals(update)));
+                    if logout::applies(&self.options.transport)
+                        && let Some(connection) = self.connection()
+                    {
+                        let pids = supervisor.with_terminals(logout::stranded);
+                        logout::reopen(connection, pids, self.earlier_login.clone());
+                    }
                 }
                 Update::Changed {
                     generation,

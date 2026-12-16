@@ -1,5 +1,6 @@
 mod fake;
 mod live;
+mod logout;
 mod put;
 
 pub use fake::{Fake, FakeCore, printed};
