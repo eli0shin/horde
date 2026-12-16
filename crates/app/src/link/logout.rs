@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use herdr_client::{Connection, Transport};
-use herdr_proto::methods::ServerStatus;
 use herdr_proto::TerminalSet;
+use herdr_proto::methods::ServerStatus;
 use herdr_shared::document::machine_of;
 
 pub type EarlierLogin = Arc<dyn Fn(u32) -> bool + Send + Sync>;
