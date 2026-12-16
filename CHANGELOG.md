@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.11.8
+
+### Patch Changes
+
+- [#244](https://github.com/eli0shin/horde/pull/244) [`0dd0d7f`](https://github.com/eli0shin/horde/commit/0dd0d7fc9f9b47e82efa38b79cac3da26af1da3a) Thanks [@eli0shin](https://github.com/eli0shin)! - After logging out of macOS and back in, Horde reopens each kept terminal left over from the earlier login with a fresh shell, so agents resume as they do after a restart.
+
 ## 0.11.7
 
 ### Patch Changes
