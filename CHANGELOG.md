@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.11.7
+
+### Patch Changes
+
+- [#241](https://github.com/eli0shin/horde/pull/241) [`a461306`](https://github.com/eli0shin/horde/commit/a461306183ca0170cf74f71f7faf1e5908c1837d) Thanks [@eli0shin](https://github.com/eli0shin)! - On desktop, a long context in the questions popup runs the popup down to the window's bottom margin instead of stopping at 90% of the window. The context gets all the extra height.
+
 ## 0.11.6
 
 ### Patch Changes
