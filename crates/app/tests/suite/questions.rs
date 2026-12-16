@@ -158,6 +158,14 @@ fn row(id: &str) -> String {
     format!("qr--o1-{id}")
 }
 
+fn key_of(id: &str) -> model::questions::Key {
+    model::questions::Key {
+        machine: None,
+        store: "o1".into(),
+        id: id.into(),
+    }
+}
+
 #[test]
 fn ctrl_g_a_opens_the_oldest_question_with_its_context_and_enter_sends_the_answer() {
     let (mut rt, fake) = runtime();
@@ -174,7 +182,7 @@ fn ctrl_g_a_opens_the_oldest_question_with_its_context_and_enter_sends_the_answe
     open(&mut rt);
     assert!(showing(&rt));
     let popup = element(&rt, "questions-popup").expect("the questions popup");
-    assert_eq!(popup.rect[2], 880.0);
+    assert_eq!(popup.rect[2], 1056.0, "a fifth wider than 880");
     assert_eq!(text_of(&rt, "questions-title"), "Questions");
     assert_eq!(text_of(&rt, "questions-count"), "2 open · Esc");
     assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
@@ -200,8 +208,13 @@ fn ctrl_g_a_opens_the_oldest_question_with_its_context_and_enter_sends_the_answe
     );
     assert!(context.iter().any(|t| t == "CI is green"), "{context:?}");
     assert_eq!(
-        text_of(&rt, "question"),
-        "Merge #21 before the release cut?"
+        text_at(&rt, &format!("{}/question", row("q1"))).as_deref(),
+        Some("Merge #21 before the release cut?"),
+        "the question shows in its row"
+    );
+    assert!(
+        !texts_under(&rt, "reader/").contains(&"Merge #21 before the release cut?".to_owned()),
+        "and not again under the context"
     );
     assert!(text_of(&rt, "meta").starts_with("orchestrate · "));
 
@@ -504,6 +517,39 @@ fn ctrl_d_and_ctrl_u_scroll_the_context_half_a_page() {
 }
 
 #[test]
+fn ctrl_x_clears_the_answer_and_sends_nothing() {
+    let (mut rt, fake) = runtime();
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
+    );
+    open(&mut rt);
+    assert!(
+        texts_under(&rt, "hints").contains(&"ctrl-x".to_owned()),
+        "the keys show it"
+    );
+    type_text(&mut rt, "yes, after");
+    assert!(has(&rt, "draft"));
+
+    ctrl(&mut rt, 'x');
+    assert_eq!(rt.state.answer.text, "");
+    assert_eq!(rt.state.model.questions().draft(&key_of("q1")), "");
+    assert!(!has(&rt, "draft"), "no draft left on its row");
+    assert!(showing(&rt));
+    assert!(answers(&fake).is_empty(), "ctrl-x sends nothing");
+    assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
+
+    type_text(&mut rt, "no");
+    assert_eq!(rt.state.answer.text, "no", "the answer keeps the keyboard");
+    ctrl(&mut rt, 'j');
+    ctrl(&mut rt, 'k');
+    assert_eq!(rt.state.answer.text, "no", "and a fresh draft is kept");
+    plain(&mut rt, Key::Enter);
+    assert_eq!(answers(&fake), [("q1".into(), "no".into())]);
+}
+
+#[test]
 fn a_context_lookup_that_times_out_stays_loading_and_the_retry_fills_it() {
     let (mut rt, fake) = runtime();
     ask(
@@ -612,7 +658,6 @@ fn the_popup_reads_in_the_terminal_font_size_and_weight() {
     let want = (terminal.size, 400.0, terminal.line_height);
     assert!(want.0 > 18.0, "{want:?}");
     assert_eq!(style(&format!("{}/question", row("q1"))), want, "a row");
-    assert_eq!(style("question"), want, "the question");
     assert_eq!(style("popup-filter"), want, "the answer");
     let context = rt
         .elements()
@@ -632,11 +677,18 @@ fn the_popup_reads_in_the_terminal_font_size_and_weight() {
     );
 }
 
-fn reader_text(rt: &Runtime<State>, end: &str) -> ElementInfo {
+fn context_line(rt: &Runtime<State>, line: &str) -> [f32; 4] {
     rt.elements()
         .into_iter()
-        .find(|e| e.path.ends_with(end) && e.text.is_some() && !e.exiting)
-        .unwrap_or_else(|| panic!("no text at {end}"))
+        .find(|e| {
+            let text = e
+                .text
+                .as_deref()
+                .map(|t| t.replace(['\u{2066}', '\u{2069}'], ""));
+            e.path.contains("/context/") && text.as_deref() == Some(line) && !e.exiting
+        })
+        .unwrap_or_else(|| panic!("no {line:?} in the context"))
+        .rect
 }
 
 fn copying(rt: &Runtime<State>) -> bool {
@@ -655,7 +707,7 @@ fn cmd(rt: &mut Runtime<State>, c: char) {
 }
 
 #[test]
-fn a_mouse_drag_selects_the_question_and_cmd_c_copies_it_keeping_the_answer() {
+fn a_mouse_drag_selects_the_context_and_cmd_c_copies_it_keeping_the_answer() {
     let (mut rt, fake) = runtime();
     let board = memory();
     rt.use_clipboard(&board);
@@ -671,20 +723,20 @@ fn a_mouse_drag_selects_the_question_and_cmd_c_copies_it_keeping_the_answer() {
     open(&mut rt);
     type_text(&mut rt, "half");
     frames(&mut rt, 10);
-    let q = reader_text(&rt, "reader/question").rect;
+    let q = context_line(&rt, "the release is cut tomorrow");
     let line = rt.state.face(2.0).cell_pt().1;
-    let y = q[1] + 8.0 + line / 2.0;
-    rt.pointer_down(q[0] + 18.0 + 1.0, y);
+    let y = q[1] + line / 2.0;
+    rt.pointer_down(q[0] + 1.0, y);
     frames(&mut rt, 1);
-    rt.pointer_move(q[0] + 200.0, y);
+    rt.pointer_move(q[0] + 100.0, y);
     frames(&mut rt, 1);
-    rt.pointer_move(q[0] + q[2] - 2.0, y);
+    rt.pointer_move(q[0] + q[2] - 1.0, y);
     frames(&mut rt, 1);
-    rt.pointer_up(q[0] + q[2] - 2.0, y);
+    rt.pointer_up(q[0] + q[2] - 1.0, y);
     frames(&mut rt, 2);
     assert_eq!(
         rt.selected_text().as_deref(),
-        Some("Merge #21 before the release cut?")
+        Some("- the release is cut tomorrow")
     );
     assert_eq!(board.text(), None, "copy_on_select is off");
     assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
@@ -692,7 +744,7 @@ fn a_mouse_drag_selects_the_question_and_cmd_c_copies_it_keeping_the_answer() {
     cmd(&mut rt, 'c');
     assert_eq!(
         board.text().as_deref().map(String::as_str),
-        Some("Merge #21 before the release cut?")
+        Some("- the release is cut tomorrow")
     );
     assert!(showing(&rt));
     assert!(answers(&fake).is_empty(), "copying sends nothing");
@@ -717,12 +769,12 @@ fn a_mouse_drag_selects_the_question_and_cmd_c_copies_it_keeping_the_answer() {
     assert_eq!(
         board.text().as_deref().map(String::as_str),
         Some("way"),
-        "the answer's own selection copies over the question's"
+        "the answer's own selection copies over the context's"
     );
 }
 
 #[test]
-fn letting_go_of_a_selection_copies_it_and_a_drag_runs_from_the_context_into_the_question() {
+fn letting_go_of_a_selection_copies_it_and_a_drag_runs_across_the_contexts_blocks() {
     let (mut rt, fake) = runtime();
     let board = memory();
     rt.use_clipboard(&board);
@@ -734,28 +786,18 @@ fn letting_go_of_a_selection_copies_it_and_a_drag_runs_from_the_context_into_the
     open(&mut rt);
     frames(&mut rt, 10);
     let line = rt.state.face(2.0).cell_pt().1;
-    let last = rt
-        .elements()
-        .into_iter()
-        .find(|e| {
-            e.path.contains("/context/") && e.text.as_deref() == Some("the release is cut tomorrow")
-        })
-        .unwrap()
-        .rect;
-    let q = reader_text(&rt, "reader/question").rect;
-    rt.pointer_down(last[0] + 1.0, last[1] + line / 2.0);
+    let first = context_line(&rt, "Worker 047 found that #21 needs a rebase.");
+    let last = context_line(&rt, "the release is cut tomorrow");
+    rt.pointer_down(first[0] + 1.0, first[1] + line / 2.0);
     frames(&mut rt, 1);
-    rt.pointer_move(q[0] + 100.0, q[1] + 8.0 + line / 2.0);
+    rt.pointer_move(last[0] + 50.0, last[1] + line / 2.0);
     frames(&mut rt, 1);
-    rt.pointer_up(q[0] + q[2] - 2.0, q[1] + 8.0 + line / 2.0);
+    rt.pointer_up(last[0] + last[2] - 1.0, last[1] + line / 2.0);
     frames(&mut rt, 2);
     let copied = board.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.starts_with("Worker 047 found that"), "{copied:?}");
     assert!(
-        copied.starts_with("- the release is cut tomorrow"),
-        "{copied:?}"
-    );
-    assert!(
-        copied.ends_with("Merge #21 before the release cut?"),
+        copied.ends_with("the release is cut tomorrow"),
         "{copied:?}"
     );
     assert_eq!(focused(&rt).as_deref(), Some("popup-filter"));
@@ -781,7 +823,12 @@ fn the_copy_mode_key_yanks_the_contexts_text_with_vim_motions_and_esc_returns_to
     assert_eq!(rt.state.answer.text, "draft", "[ never reached the answer");
     assert_eq!(text_of(&rt, "copy-mode-name"), "COPY");
     let cursor = rt.find(herdr_frontend::view::questions::COPY_CURSOR);
-    assert!(cursor.is_some(), "the cursor sits on the question");
+    assert!(cursor.is_some(), "the cursor sits on the context");
+    assert_eq!(
+        rt.state.reader_copy.as_ref().unwrap().session.cursor.row,
+        2,
+        "on the last line the context shows"
+    );
 
     type_text(&mut rt, "ggwwwwv");
     assert_eq!(text_of(&rt, "copy-mode-name"), "VISUAL");
@@ -802,7 +849,7 @@ fn the_copy_mode_key_yanks_the_contexts_text_with_vim_motions_and_esc_returns_to
     type_text(&mut rt, "kyy");
     assert_eq!(
         board.text().as_deref().map(String::as_str),
-        Some("the release is cut tomorrow")
+        Some("CI is green")
     );
     ctrl(&mut rt, 'g');
     type_text(&mut rt, "[");

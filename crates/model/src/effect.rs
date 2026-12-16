@@ -140,6 +140,7 @@ pub enum Effect {
     ScrollHalf {
         down: bool,
     },
+    ClearAnswer,
     SaveView,
     Answer {
         id: CallId,

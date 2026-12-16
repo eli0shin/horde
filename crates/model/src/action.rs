@@ -174,6 +174,7 @@ pub enum PopupAction {
     PageDown,
     ScrollUp,
     ScrollDown,
+    Clear,
     Query(String),
 }
 
@@ -436,6 +437,7 @@ impl Action {
             Action::Popup(PopupAction::PageDown) => "popup.page_down".into(),
             Action::Popup(PopupAction::ScrollUp) => "popup.scroll_up".into(),
             Action::Popup(PopupAction::ScrollDown) => "popup.scroll_down".into(),
+            Action::Popup(PopupAction::Clear) => "popup.clear".into(),
             Action::Copy(copy) => format!("copy_mode.{}", copy.as_str()),
             Action::Popup(PopupAction::Query(_))
             | Action::SpaceNew(Some(_))
@@ -546,6 +548,7 @@ impl Action {
             ("popup.page_down", None) => Action::Popup(PopupAction::PageDown),
             ("popup.scroll_up", None) => Action::Popup(PopupAction::ScrollUp),
             ("popup.scroll_down", None) => Action::Popup(PopupAction::ScrollDown),
+            ("popup.clear", None) => Action::Popup(PopupAction::Clear),
             ("questions.open", None) => Action::Open(Popup::Questions),
             (popup, None) if popup.starts_with("popup.") => {
                 Action::Open(Popup::parse(&popup["popup.".len()..])?)
@@ -612,6 +615,7 @@ mod tests {
             Action::Popup(PopupAction::PageDown),
             Action::Popup(PopupAction::ScrollUp),
             Action::Popup(PopupAction::ScrollDown),
+            Action::Popup(PopupAction::Clear),
         ]);
         all.extend((1..=9).map(Action::TabSelect));
         all.extend((1..=9).map(Action::SpaceSelect));
