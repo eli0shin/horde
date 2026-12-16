@@ -11,6 +11,10 @@ const CONTEXT: &str =
     "Worker 047 found that **#21** needs a rebase.\n\n- CI is green\n- the release is cut tomorrow";
 
 fn runtime() -> (Runtime<State>, Fake) {
+    runtime_at(SIZE)
+}
+
+fn runtime_at(size: (f32, f32)) -> (Runtime<State>, Fake) {
     let fake = agents_core();
     fixtures::question_contexts(
         &fake,
@@ -20,7 +24,8 @@ fn runtime() -> (Runtime<State>, Fake) {
             ("o1", "q3", "A third one."),
         ],
     );
-    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    let mut rt = app().headless_runtime(size, Env::new(true, 2.0));
+    rt.state.window_sized(size.0, size.1);
     rt.state.with_settings(Settings::fixture());
     rt.state.connect(Box::new(fake.clone()));
     rt.state.settle();
@@ -558,6 +563,73 @@ fn ctrl_d_and_ctrl_u_scroll_the_context_half_a_page() {
     frames(&mut rt, 10);
     assert!((top(&rt) - start).abs() < 1.0);
     assert!(showing(&rt), "ctrl-d isn't the picker's close");
+}
+
+fn long_context_popup(size: (f32, f32)) -> Runtime<State> {
+    let (mut rt, fake) = runtime_at(size);
+    let long: Vec<String> = (1..=120)
+        .map(|i| format!("Paragraph {i} of the context."))
+        .collect();
+    fixtures::question_contexts(&fake, &[("o1", "q1", &long.join("\n\n"))]);
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    open(&mut rt);
+    frames(&mut rt, 10);
+    rt
+}
+
+fn height(rt: &Runtime<State>, key: &str) -> f32 {
+    element(rt, key).unwrap_or_else(|| panic!("no {key}")).rect[3]
+}
+
+#[test]
+fn on_desktop_a_long_context_runs_the_popup_down_to_the_bottom_margin_and_fills_it() {
+    let tall = (SIZE.0, 1600.0);
+    let rt = long_context_popup(tall);
+    let popup = element(&rt, "questions-popup").unwrap().rect;
+    assert_eq!(popup[1], 40.0, "{popup:?}");
+    assert!(
+        (popup[1] + popup[3] - (tall.1 - 40.0)).abs() < 1.0,
+        "the same margin at the bottom as at the top: {popup:?}"
+    );
+    let hints = element(&rt, "hints").unwrap().rect;
+    assert!(
+        (hints[1] + hints[3] - (popup[1] + popup[3])).abs() < 1.0,
+        "{hints:?} {popup:?}"
+    );
+    assert!(height(&rt, "context") > height(&rt, "question-context"));
+
+    let short = long_context_popup(SIZE);
+    let grown = popup[3] - height(&short, "questions-popup");
+    assert!(grown > 700.0, "{grown}");
+    for fixed in ["question-rows", "meta", "answer", "hints"] {
+        assert_eq!(height(&rt, fixed), height(&short, fixed), "{fixed}");
+    }
+    let context = height(&rt, "question-context") - height(&short, "question-context");
+    assert!(
+        (context - grown).abs() < 1.0,
+        "all the extra height goes to the context: {context} of {grown}"
+    );
+}
+
+#[test]
+fn on_desktop_a_short_context_keeps_the_popup_short_in_a_tall_window() {
+    let tall = (SIZE.0, 1600.0);
+    let (mut rt, fake) = runtime_at(tall);
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21 before the release cut?")],
+    );
+    open(&mut rt);
+    frames(&mut rt, 10);
+    let popup = element(&rt, "questions-popup").unwrap().rect;
+    assert!(popup[3] < 600.0, "{popup:?}");
+    let viewport = element(&rt, "question-context").unwrap().rect[3];
+    let content = element(&rt, "context").unwrap().rect[3];
+    assert!(
+        viewport >= content,
+        "the context fits without scrolling: {viewport} {content}"
+    );
 }
 
 #[test]

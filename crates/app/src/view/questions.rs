@@ -20,15 +20,18 @@ use crate::view::terminal::font::Face;
 use crate::view::terminal::look::color;
 use crate::view::wheel::{self, Axis};
 
-pub const PLACE: Place = Place::Top {
-    offset: 40.0,
-    width: 1056.0,
-    height: 0.9,
-};
+const OFFSET: f32 = 40.0;
+const WIDTH: f32 = 1056.0;
 
 pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
     if s.ios().is_none() {
-        return (PLACE, 0.0);
+        let (_, vh) = s.view_size();
+        let place = Place::Top {
+            offset: OFFSET,
+            width: WIDTH,
+            height: (vh - 2.0 * OFFSET).max(120.0),
+        };
+        return (place, 0.0);
     }
     let [top, right, _, left] = cx.safe_area();
     let below = crate::ios::view::below(s, cx);
