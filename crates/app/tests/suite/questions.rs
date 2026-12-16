@@ -324,6 +324,11 @@ fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_dr
     );
     assert_eq!(rt.state.answer.text, "half an answ");
     assert!(!has(&rt, &row("q1")));
+    assert_eq!(
+        text_of(&rt, "withdrawn-question"),
+        "Merge #21?",
+        "its question stays under the context, struck through"
+    );
     assert_eq!(text_of(&rt, "questions-count"), "1 open · Esc");
     plain(&mut rt, Key::Enter);
     assert!(
@@ -334,6 +339,10 @@ fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_dr
     ctrl(&mut rt, 'j');
     assert_eq!(shown(&rt).as_deref(), Some("q2"));
     assert!(!has(&rt, "withdrawn"));
+    assert!(
+        !has(&rt, "withdrawn-question"),
+        "an open question shows only in its row"
+    );
     assert_eq!(rt.state.answer.text, "");
 }
 

@@ -450,6 +450,19 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .opacity(if withdrawn.is_some() { 0.55 } else { 1.0 })
         .child(body);
     let context = wheel::notches_at_once(context, CONTEXT, Axis::Y, s);
+    let gone = withdrawn.as_ref().map(|_| {
+        let line = asking.question.clone();
+        let end = line.len();
+        text(line)
+            .key("withdrawn-question")
+            .font(terminal)
+            .color(c.dim)
+            .strike(0, end, Some(c.dim))
+            .wrap()
+            .w_full()
+            .px(18.0)
+            .pt(8.0)
+    });
     let reason = withdrawn.as_ref().map(|why| {
         text(format!("Withdrawn: {why}"))
             .key("withdrawn")
@@ -548,6 +561,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
                 .pt(10.0),
         )
         .child(context)
+        .children(gone)
         .children(reason)
         .child(field)
         .child(
