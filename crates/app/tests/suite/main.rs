@@ -25,6 +25,7 @@ mod ios_questions;
 mod isolated_core;
 mod keymap;
 mod latency_harness;
+mod logout;
 mod look;
 mod machines;
 mod migrate;
