@@ -938,6 +938,11 @@ impl Model {
             PopupAction::ScrollDown => fx.push(Effect::ScrollHalf { down: true }),
             PopupAction::ScrollUp => fx.push(Effect::ScrollHalf { down: false }),
             PopupAction::Query(text) => self.questions.edit(text),
+            PopupAction::Clear => {
+                if self.questions.clear() {
+                    fx.push(Effect::ClearAnswer);
+                }
+            }
             PopupAction::Choose => {
                 let Some((key, answer)) = self.questions.send() else {
                     return;

@@ -281,6 +281,7 @@ pub fn title(action: &Action) -> String {
             PopupAction::PageDown => "Page down",
             PopupAction::ScrollUp => "Scroll up half a page",
             PopupAction::ScrollDown => "Scroll down half a page",
+            PopupAction::Clear => "Clear the answer",
             PopupAction::Query(_) => "Filter",
         }
         .into(),

@@ -263,6 +263,17 @@ impl Questions {
         }
     }
 
+    pub(crate) fn clear(&mut self) -> bool {
+        if self.held.is_some() {
+            return false;
+        }
+        let Some(key) = self.shown().map(|a| a.key.clone()) else {
+            return false;
+        };
+        self.drafts.remove(&key);
+        true
+    }
+
     pub(crate) fn send(&mut self) -> Option<(Key, String)> {
         if self.held.is_some() {
             return None;
@@ -525,6 +536,8 @@ mod tests {
         let held = q.held().expect("held");
         assert_eq!(held.leaving, Leaving::Withdrawn("Settled.".into()));
         assert_eq!(q.draft(&all[1].key), "half");
+        assert!(!q.clear(), "a withdrawn draft is read-only");
+        assert_eq!(q.draft(&all[1].key), "half");
         q.step(1);
         assert_eq!(q.shown().map(|a| a.key.id.as_str()), Some("q3"), "after it");
         assert!(q.held().is_none());
@@ -539,6 +552,22 @@ mod tests {
             Some("q1"),
             "before it"
         );
+    }
+
+    #[test]
+    fn clearing_empties_only_the_shown_questions_draft() {
+        let mut q = Questions::default();
+        let all = vec![ask("t1", "q1", 1), ask("t1", "q2", 2)];
+        q.update(all.clone(), true);
+        q.open_on(&Target::Question(all[1].key.clone()));
+        q.edit("later".into());
+        q.select(&Target::Question(all[0].key.clone()));
+        q.edit("yes, after".into());
+        assert!(q.clear());
+        assert_eq!(q.draft(&all[0].key), "");
+        assert!(!q.has_draft(&all[0].key));
+        assert_eq!(q.draft(&all[1].key), "later");
+        assert_eq!(q.send(), None, "and nothing is sent");
     }
 
     #[test]

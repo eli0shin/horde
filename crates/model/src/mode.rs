@@ -327,6 +327,7 @@ pub fn popup_key(state: &PopupState, chord: Chord) -> Option<Action> {
             (Key::Char('k'), CTRL) => list(P::Up),
             (Key::Char('u'), CTRL) => list(P::ScrollUp),
             (Key::Char('d'), CTRL) => list(P::ScrollDown),
+            (Key::Char('x'), CTRL) => list(P::Clear),
             _ => None,
         };
     }
@@ -532,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn the_questions_popup_reads_enter_ctrl_j_k_u_d_and_esc_and_types_the_rest() {
+    fn the_questions_popup_reads_enter_ctrl_j_k_u_d_x_and_esc_and_types_the_rest() {
         let s = list(Popup::Questions);
         assert!(s.has_field());
         for (k, a) in [
@@ -542,6 +543,7 @@ mod tests {
             ("ctrl-k", PopupAction::Up),
             ("ctrl-u", PopupAction::ScrollUp),
             ("ctrl-d", PopupAction::ScrollDown),
+            ("ctrl-x", PopupAction::Clear),
         ] {
             assert_eq!(popup_key(&s, chord(k)), Some(Action::Popup(a)), "{k}");
         }

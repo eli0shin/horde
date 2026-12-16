@@ -22,7 +22,7 @@ use crate::view::wheel::{self, Axis};
 
 pub const PLACE: Place = Place::Top {
     offset: 40.0,
-    width: 880.0,
+    width: 1056.0,
     height: 0.9,
 };
 
@@ -467,21 +467,22 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .opacity(if withdrawn.is_some() { 0.55 } else { 1.0 })
         .child(body);
     let context = wheel::notches_at_once(context, CONTEXT, Axis::Y, s);
-    let line = asking.question.clone();
-    let end = line.len();
-    let question = match withdrawn {
-        Some(_) => text(line).color(c.dim).strike(0, end, Some(c.dim)),
-        None => text(line).color(c.blocked),
-    }
-    .key("question")
-    .font(terminal)
-    .selectable(true)
-    .selection_color(selection(s).0)
-    .text_highlights(marks.question)
-    .wrap()
-    .w_full()
-    .px(18.0)
-    .pt(8.0);
+    let question = withdrawn.as_ref().map(|_| {
+        let line = asking.question.clone();
+        let end = line.len();
+        text(line)
+            .key("withdrawn-question")
+            .font(terminal)
+            .color(c.dim)
+            .strike(0, end, Some(c.dim))
+            .selectable(true)
+            .selection_color(selection(s).0)
+            .text_highlights(marks.question)
+            .wrap()
+            .w_full()
+            .px(18.0)
+            .pt(8.0)
+    });
     let reason = withdrawn.as_ref().map(|why| {
         text(format!("Withdrawn: {why}"))
             .key("withdrawn")
@@ -544,6 +545,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
             hint("shift-enter", "new line"),
             hint("ctrl-j/ctrl-k", "question"),
             hint("ctrl-u/ctrl-d", "scroll"),
+            hint("ctrl-x", "clear"),
             hint("esc", "close, keeps the draft"),
         ]
     };
@@ -579,7 +581,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
                 .pt(10.0),
         )
         .child(context)
-        .child(question)
+        .children(question)
         .children(reason)
         .child(field)
         .child(

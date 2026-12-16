@@ -1375,6 +1375,12 @@ impl State {
                 self.ui.scroll_half = Some(down);
                 self.redraw = true;
             }
+            Effect::ClearAnswer => {
+                let focused = self.answer.focused;
+                self.answer = TextEdit::new(String::new());
+                self.answer.focused = focused;
+                self.redraw = true;
+            }
             Effect::QuestionCopy(step) => self.question_copy(step),
             Effect::SaveView => {
                 if let Some(home) = &self.home {

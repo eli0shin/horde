@@ -31,7 +31,7 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(context: Option<&str>, question: &str) -> Page {
+    pub fn new(context: Option<&str>, question: Option<&str>) -> Page {
         let context = context.unwrap_or_default().to_owned();
         let rendered = Rendered::new(&context);
         let mut lines = Vec::new();
@@ -50,7 +50,9 @@ impl Page {
         for (i, block) in rendered.texts().enumerate() {
             add(Part::Context(i), block);
         }
-        add(Part::Question, question);
+        if let Some(question) = question {
+            add(Part::Question, question);
+        }
         let cols = lines
             .iter()
             .map(|l| l.text.chars().count())
@@ -128,11 +130,9 @@ impl Page {
         Some(start - viewport[1])
     }
 
-    pub fn question_row(&self) -> usize {
-        self.lines
-            .iter()
-            .position(|l| l.part == Part::Question)
-            .unwrap_or(0)
+    pub fn last_shown(&self) -> usize {
+        let (top, height) = self.view;
+        (top + height).min(self.lines.len()).saturating_sub(1)
     }
 
     pub fn row_count(&self) -> usize {
@@ -380,7 +380,12 @@ impl State {
             Context::Text(text) => Some(text),
             Context::Loading | Context::Missing(_) => None,
         };
-        let page = Page::new(context.as_deref(), &asking.question);
+        let withdrawn = matches!(
+            questions.held().map(|h| &h.leaving),
+            Some(model::questions::Leaving::Withdrawn(_))
+        );
+        let question = withdrawn.then_some(asking.question.as_str());
+        let page = Page::new(context.as_deref(), question);
         Some((asking.key.clone(), page))
     }
 
@@ -396,7 +401,7 @@ impl State {
         let mut page = page.laid_out(&self.reader_laid.borrow(), scrolled, style);
         let fresh = |page: &Page| Copying {
             key: key.clone(),
-            session: Session::new(Pos::new(page.question_row(), 0)),
+            session: Session::new(Pos::new(page.last_shown(), 0)),
             message: None,
         };
         let command = match step {
@@ -628,7 +633,7 @@ mod tests {
     const CONTEXT: &str = "Worker 047 found that **#21** needs a rebase.\n\n- CI is green\n- the cut is tomorrow\n\n```\nfn main() {}\nfn more() {}\n```";
 
     fn page() -> Page {
-        Page::new(Some(CONTEXT), "Merge #21 first?")
+        Page::new(Some(CONTEXT), Some("Merge #21 first?"))
     }
 
     fn rows(page: &Page) -> Vec<&str> {
@@ -636,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_the_contexts_drawn_lines_then_the_question() {
+    fn the_page_is_the_contexts_drawn_lines_then_a_withdrawn_question() {
         let page = page();
         assert_eq!(
             rows(&page),
@@ -649,8 +654,12 @@ mod tests {
                 "Merge #21 first?",
             ]
         );
-        assert_eq!(page.question_row(), 5);
+        assert_eq!(page.last_shown(), 5);
         assert_eq!(page.part_of(5), Some(Part::Question));
+        let open = Page::new(Some(CONTEXT), None);
+        assert_eq!(open.row_count(), 5, "an open question isn't on the page");
+        assert_eq!(open.last_shown(), 4);
+        assert_eq!(open.part_of(4), Some(Part::Context(3)));
     }
 
     #[test]
@@ -710,7 +719,7 @@ mod tests {
 
     #[test]
     fn the_view_starts_at_the_first_row_the_scrolled_context_shows() {
-        let page = Page::new(Some("one\n\ntwo\n\nthree\n\nfour"), "Ship?");
+        let page = Page::new(Some("one\n\ntwo\n\nthree\n\nfour"), Some("Ship?"));
         let style = rune::TextStyle::new(10.0, 400.0).lh(10.0);
         let spot = |block: usize| Spot {
             part: Part::Context(block),
@@ -729,6 +738,8 @@ mod tests {
         );
         assert_eq!(page.view_in(&Laid::default(), 0.0, style), None);
         assert_eq!(page.scroll_for(&laid, 2, style), Some(40.0));
+        let page = page.laid_out(&laid, 20.0, style);
+        assert_eq!(page.last_shown(), 2, "the last row it shows");
     }
 
     #[test]

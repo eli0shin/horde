@@ -107,8 +107,9 @@ review", and the which-key popup titles the key "Review on" while the review has
   terminal menu, a machine's menu) reads ↑ and ↓ (wrapping), Enter and Esc, and holds every other
   key; prompts and confirm dialogs read Enter and Esc. The questions popup reads Enter (send),
   Ctrl+J and Ctrl+K (next and previous question, `popup.down` and `popup.up`), Ctrl+U and Ctrl+D
-  (half a page of the context, `popup.scroll_up` and `popup.scroll_down`) and Esc, and types
-  everything else into its answer, Shift+Enter a new line; it binds no arrow and no Page Up/Down.
+  (half a page of the context, `popup.scroll_up` and `popup.scroll_down`), Ctrl+X (clears the
+  answer, `popup.clear`) and Esc, and types everything else into its answer, Shift+Enter a new
+  line; it binds no arrow and no Page Up/Down.
   What each popup lists is `docs/popups.md`.
 - **H/J/K/L in a popup without a text field.** The settings dialog, the Machines dialog, the
   machine filter, "Review on", the sort menu, the context menus and the confirm dialog have no
