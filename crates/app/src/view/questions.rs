@@ -458,6 +458,8 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
             .font(terminal)
             .color(c.dim)
             .strike(0, end, Some(c.dim))
+            .selectable(true)
+            .selection_color(selection(s).0)
             .wrap()
             .w_full()
             .px(18.0)

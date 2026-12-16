@@ -296,6 +296,8 @@ fn drafts_stay_with_their_question_and_esc_keeps_them() {
 #[test]
 fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_draft() {
     let (mut rt, fake) = runtime();
+    let board = memory();
+    rt.use_clipboard(&board);
     fixtures::exec_answers(
         &fake,
         &["pi-questions", "get", "o1", "q1"],
@@ -329,6 +331,21 @@ fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_dr
         "Merge #21?",
         "its question stays under the context, struck through"
     );
+    frames(&mut rt, 10);
+    let q = element(&rt, "withdrawn-question").unwrap().rect;
+    let y = q[1] + 8.0 + rt.state.face(2.0).cell_pt().1 / 2.0;
+    rt.pointer_down(q[0] + 18.0 + 1.0, y);
+    frames(&mut rt, 1);
+    rt.pointer_move(q[0] + 100.0, y);
+    frames(&mut rt, 1);
+    rt.pointer_up(q[0] + q[2] - 2.0, y);
+    frames(&mut rt, 2);
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("Merge #21?"),
+        "and selects and copies"
+    );
+    assert_eq!(rt.state.answer.text, "half an answ", "the draft stays");
     assert_eq!(text_of(&rt, "questions-count"), "1 open · Esc");
     plain(&mut rt, Key::Enter);
     assert!(
