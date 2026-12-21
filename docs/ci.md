@@ -28,9 +28,8 @@ Free, Pro and Team plans ([Actions limits](https://docs.github.com/en/actions/re
 the `macos-26` runners once kept failing to pick jobs up at all (PR #125), which is why the macOS
 checks became a single job. Tickets 083 and 088 split them across two runners again (`ios`, then
 `e2e (macos)`), and the runs for #168 and #169 had macOS jobs cancelled, never picked up ("not
-acquired by Runner"); ticket 090 put them back in one job. A release follows the same rule: its
-.dmg and its TestFlight upload share one `macos` job, which ticket 102
-made one job after the TestFlight job went unpicked twice (`docs/release.md` "One macOS runner").
+acquired by Runner"); ticket 090 put them back in one job. A release takes one macOS runner too,
+for TestFlight alone; its .dmg is built on Linux (`docs/release.md` "One macOS runner").
 
 That job runs its parts one after another: `just test-build` builds the tests, which builds what
 `just e2e` runs too, then `just test`, `just ios-check`, and the scenarios last, with nothing
@@ -164,7 +163,7 @@ when none of its three parts runs. `just test-build` runs for the tests or the s
 and the other jobs start when it's done.
 
 The `changeset check` and the version PR's `version check` aren't in `ci.yml` and run as before.
-`package linux` keeps its own `paths` filter.
+`package linux` and `package macos` keep their own `paths` filters.
 
 ### Measured
 

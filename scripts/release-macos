@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $(uname -s) == Darwin ]] || { echo 'release-macos needs macOS.' >&2; exit 1; }
+[[ $(uname -s) == Linux ]] || { echo 'release-macos needs Linux: the macOS release is built there.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
 
 fail() {
@@ -21,8 +21,9 @@ secrets=(
     DEVELOPMENT_ID_CERTIFICATE_PASSWORD
     DEVELOPER_ID_APPLICATION_IDENTITY
     APPLE_TEAM_ID
-    NOTARY_APPLE_ID
-    NOTARY_APP_SPECIFIC_PASSWORD
+    APP_STORE_CONNECT_API_KEY_ID
+    APP_STORE_CONNECT_API_ISSUER_ID
+    APP_STORE_CONNECT_API_KEY_P8
 )
 present=() missing=()
 for secret in "${secrets[@]}"; do
@@ -34,183 +35,167 @@ elif ((${#missing[@]} == 0)); then
     signing=notarized
     [[ ${RELEASE_SKIP_NOTARIZE:-0} == 1 ]] && signing=signed-not-notarized
 else
-    fail "only some signing secrets are set; missing: ${missing[*]} (scripts/bootstrap-release-secrets sets them all)"
+    fail "only some signing secrets are set; missing: ${missing[*]} (scripts/bootstrap-release-secrets and scripts/bootstrap-testflight-secrets set them all)"
 fi
 step "signing: $signing"
 
-tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/horde-release.XXXXXX")
-keychain=$tmp/signing.keychain-db
-keychain_created=0
-search_list=()
-search_list_changed=0
-mount=$tmp/mount
-mounted=0
-cleanup() {
-    if ((mounted)); then
-        hdiutil detach "$mount" -quiet || hdiutil detach "$mount" -force -quiet || true
-    fi
-    if ((search_list_changed)); then
-        security list-keychains -d user -s "${search_list[@]}" >/dev/null 2>&1 || true
-    fi
-    if ((keychain_created)); then
-        security delete-keychain "$keychain" >/dev/null 2>&1 || true
-    fi
-    rm -rf "$tmp"
+load_env() {
+    local env key value
+    env=$("$@")
+    while IFS='=' read -r key value; do export "$key=$value"; done <<<"$env"
 }
-trap cleanup EXIT
+if [[ -z ${CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER:-} ]]; then
+    load_env scripts/darwin-sdk target/darwin-sdk
+    rustup target add aarch64-apple-darwin >&2
+fi
+[[ -n ${RCODESIGN:-} ]] || load_env scripts/macos-release-tools target/macos-release-tools
+for tool in LIPO RCODESIGN DMG_TOOL HFSPLUS MKFS_HFSPLUS; do
+    [[ -x ${!tool:-} ]] || fail "$tool isn't set to a program (scripts/macos-release-tools sets it)"
+done
+
+tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/horde-release.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-identity=-
-profile=horde-notary
+identity=
+signer=()
 if [[ $signing != ad-hoc ]]; then
     identity=$DEVELOPER_ID_APPLICATION_IDENTITY
     [[ $APPLE_TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || fail 'APPLE_TEAM_ID is not a 10-character team ID'
     [[ $identity == "Developer ID Application: "*" ($APPLE_TEAM_ID)" ]] ||
         fail "DEVELOPER_ID_APPLICATION_IDENTITY must be \"Developer ID Application: <name> ($APPLE_TEAM_ID)\""
 
-    step 'importing the Developer ID into a temporary keychain'
-    keychain_password=$(openssl rand -base64 32)
-    security create-keychain -p "$keychain_password" "$keychain"
-    keychain_created=1
-    security set-keychain-settings -lut 7200 "$keychain"
-    security unlock-keychain -p "$keychain_password" "$keychain"
-    while IFS= read -r entry; do
-        entry=${entry#"${entry%%[![:space:]]*}"}
-        [[ -n $entry ]] && search_list+=("${entry//\"/}")
-    done < <(security list-keychains -d user)
-    security list-keychains -d user -s "$keychain" "${search_list[@]}"
-    search_list_changed=1
-
-    printf '%s' "$DEVELOPMENT_ID_CERTIFICATE_BASE64" | base64 --decode >"$tmp/certificate.p12" ||
+    step 'reading the Developer ID certificate'
+    (umask 077 && printf '%s' "$DEVELOPMENT_ID_CERTIFICATE_BASE64" | base64 --decode >"$tmp/certificate.p12") ||
         fail 'DEVELOPMENT_ID_CERTIFICATE_BASE64 is not base64'
-    security import "$tmp/certificate.p12" -k "$keychain" -f pkcs12 \
-        -P "$DEVELOPMENT_ID_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null ||
-        fail 'the certificate did not import: check DEVELOPMENT_ID_CERTIFICATE_PASSWORD'
+    pkcs12() {
+        P12_PASSWORD=$DEVELOPMENT_ID_CERTIFICATE_PASSWORD openssl pkcs12 -in "$tmp/certificate.p12" -passin env:P12_PASSWORD "$@" 2>/dev/null ||
+            P12_PASSWORD=$DEVELOPMENT_ID_CERTIFICATE_PASSWORD openssl pkcs12 -legacy -in "$tmp/certificate.p12" -passin env:P12_PASSWORD "$@" 2>/dev/null
+    }
+    (umask 077 && pkcs12 -nokeys -clcerts -out "$tmp/certificate.pem" && pkcs12 -nocerts -nodes -out "$tmp/key.pem") ||
+        fail 'the certificate did not open: check DEVELOPMENT_ID_CERTIFICATE_PASSWORD'
     rm -f "$tmp/certificate.p12"
-    security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+    certificates=$(grep -c 'BEGIN CERTIFICATE' "$tmp/certificate.pem" || true)
+    keys=$(grep -c 'BEGIN .*PRIVATE KEY' "$tmp/key.pem" || true)
+    ((certificates == 1 && keys == 1)) ||
+        fail "the .p12 holds $certificates certificates with a key and $keys private keys, not one of each"
+    subject=$(openssl x509 -in "$tmp/certificate.pem" -noout -subject -nameopt multiline,utf8)
+    [[ $(sed -n 's/^ *commonName *= *//p' <<<"$subject") == "$identity" ]] ||
+        fail "the certificate is not \"$identity\""
+    [[ $(sed -n 's/^ *organizationalUnitName *= *//p' <<<"$subject") == "$APPLE_TEAM_ID" ]] ||
+        fail "the certificate is not team $APPLE_TEAM_ID's"
     if [[ $signing == notarized ]]; then
-        security find-identity -v -p codesigning "$keychain" | grep -Fq "\"$identity\"" ||
-            fail "the certificate holds no valid code-signing identity \"$identity\""
-    else
-        security find-identity -p codesigning "$keychain" | grep -Fq "\"$identity\"" ||
-            fail "the certificate holds no code-signing identity \"$identity\""
+        openssl x509 -in "$tmp/certificate.pem" -noout -checkend 0 >/dev/null || fail "the certificate \"$identity\" has expired"
     fi
+    signer=(--pem-file "$tmp/certificate.pem" --pem-file "$tmp/key.pem" --team-name "$APPLE_TEAM_ID")
 
     if [[ $signing == notarized ]]; then
-        step 'checking the notary credentials'
-        xcrun notarytool store-credentials "$profile" --keychain "$keychain" \
-            --apple-id "$NOTARY_APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-            --password "$NOTARY_APP_SPECIFIC_PASSWORD" >/dev/null ||
-            fail 'notarytool rejected NOTARY_APPLE_ID, APPLE_TEAM_ID or NOTARY_APP_SPECIFIC_PASSWORD'
+        step 'checking the App Store Connect API key'
+        (umask 077 && printf '%s\n' "$APP_STORE_CONNECT_API_KEY_P8" >"$tmp/api-key.p8")
+        "$RCODESIGN" encode-app-store-connect-api-key -o "$tmp/api-key.json" \
+            "$APP_STORE_CONNECT_API_ISSUER_ID" "$APP_STORE_CONNECT_API_KEY_ID" "$tmp/api-key.p8" >/dev/null 2>&1 ||
+            fail 'APP_STORE_CONNECT_API_KEY_P8 is not an App Store Connect API key'
+        rm -f "$tmp/api-key.p8"
+        "$RCODESIGN" notary-list --api-key-file "$tmp/api-key.json" >/dev/null ||
+            fail 'the notary service rejected APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID or APP_STORE_CONNECT_API_KEY_P8'
     fi
 fi
 
 sign() {
-    if [[ $identity == - ]]; then
-        codesign --force --sign - --timestamp=none "$@"
-    else
-        codesign --force --sign "$identity" --keychain "$keychain" --timestamp "$@"
-    fi
+    "$RCODESIGN" sign "${signer[@]}" "$@" >&2
 }
 
 notarize() {
-    local file=$1 target=$2 json status id
-    [[ -e $file ]] || fail "nothing to notarize at $file"
-    case $target in
-        *.app | *.dmg) [[ -e $target ]] || fail "nothing to staple at $target" ;;
-        *) fail "stapler staples an .app or a .dmg, not $(basename "$target")" ;;
-    esac
+    local target=$1 log=$tmp/notary.log
     if [[ $signing == signed-not-notarized ]]; then
-        step "skipping notarization: would notarize $(basename "$file") and staple $(basename "$target")"
+        step "skipping notarization: would notarize and staple $(basename "$target")"
         return 0
     fi
     for attempt in 1 2; do
-        step "notarizing $(basename "$file") (attempt $attempt)"
-        json=$(xcrun notarytool submit "$file" --keychain-profile "$profile" --keychain "$keychain" \
-            --wait --timeout 1h --output-format json) || step "notarytool exited $?"
-        status=$(plutil -extract status raw -o - - <<<"$json" 2>/dev/null || true)
-        id=$(plutil -extract id raw -o - - <<<"$json" 2>/dev/null || true)
-        step "notarytool: ${id:-no submission} ${status:-no verdict}"
-        if [[ -n $id && -n $status ]]; then
-            xcrun notarytool log "$id" --keychain-profile "$profile" --keychain "$keychain" >&2 || true
+        step "notarizing $(basename "$target") (attempt $attempt)"
+        if "$RCODESIGN" notary-submit --api-key-file "$tmp/api-key.json" --staple --max-wait-seconds 3600 "$target" 2>&1 |
+            tee "$log" >&2; then
+            return 0
         fi
-        case $status in
-            Accepted)
-                xcrun stapler staple "$target" >&2
-                xcrun stapler validate "$target" >&2
-                return 0
-                ;;
-            Invalid | Rejected) fail "the notary service rejected $(basename "$file")" ;;
-        esac
+        grep -Eq 'poll state after [0-9]+s: (Invalid|Rejected)' "$log" &&
+            fail "the notary service rejected $(basename "$target")"
     done
-    fail "notarization of $(basename "$file") got no verdict"
+    fail "notarization of $(basename "$target") got no verdict"
+}
+
+signature() {
+    "$RCODESIGN" print-signature-info "$1"
+}
+
+check_signature() {
+    local binary=$1 info
+    info=$(signature "$binary")
+    grep -Eq '^ *flags: CodeSignatureFlags\(.*RUNTIME' <<<"$info" || fail "$binary is not signed with the hardened runtime"
+    if [[ -n $identity ]]; then
+        "$RCODESIGN" verify "$binary" >/dev/null 2>&1 || fail "$binary's signature doesn't verify"
+        grep -Fq "CN=$identity," <<<"$info" || fail "$binary is not signed by $identity"
+        grep -Eq "^ *team_name: $APPLE_TEAM_ID\$" <<<"$info" || fail "$binary is not signed for team $APPLE_TEAM_ID"
+        grep -q '^ *time_stamp_token:' <<<"$info" || fail "$binary has no secure timestamp"
+    fi
 }
 
 app=$(scripts/bundle-macos)
 mkdir -p "$out"
 rm -rf "${out:?}/$name" "$out/$name.dmg" "$out/$name.dmg.sha256"
-stage=$out/$name
+stage=$tmp/stage
 mkdir -p "$stage"
-ditto "$app" "$stage/Horde.app"
+cp -R "$app" "$stage/Horde.app"
 app=$stage/Horde.app
 
-step "signing Horde.app ($identity)"
-xattr -cr "$app"
-sign --options runtime --entitlements "$entitlements" "$app"
-codesign --verify --deep --strict --verbose=2 "$app"
-details=$(codesign -d --verbose=4 "$app" 2>&1)
-grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]*\(.*runtime' <<<"$details" || fail 'the app is not signed with the hardened runtime'
-if [[ $identity != - ]]; then
-    grep -Fxq "Authority=$identity" <<<"$details" || fail "the app is not signed by $identity"
-fi
-
-if [[ $signing == notarized ]]; then
-    grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<<"$details" || fail "the app is not signed for team $APPLE_TEAM_ID"
-fi
-if [[ $identity != - ]]; then
-    ditto -c -k --keepParent "$app" "$tmp/horde.zip"
-    notarize "$tmp/horde.zip" "$app"
+step "signing Horde.app (${identity:-ad hoc})"
+flags=(--code-signature-flags runtime --entitlements-xml-file "$entitlements")
+[[ $signing == notarized ]] && flags+=(--for-notarization)
+sign "${flags[@]}" "$app"
+check_signature "$app/Contents/MacOS/horde"
+if [[ -n $identity ]]; then
+    notarize "$app"
 fi
 if [[ $signing == notarized ]]; then
-    spctl --assess --type execute --verbose=4 "$app"
+    [[ -f $app/Contents/CodeResources ]] || fail 'Horde.app has no stapled ticket'
 fi
 
 ln -s /Applications "$stage/Applications"
+chmod -R a+rX,u+w,go-w "$stage"
 dmg=$out/$name.dmg
 step "creating $dmg"
-hdiutil create -volname Horde -srcfolder "$stage" -format UDZO -ov "$dmg" >&2
-rm -rf "$stage"
-if [[ $identity != - ]]; then
+kilobytes=$(du -sk "$stage" | cut -f1)
+truncate -s "$((kilobytes + kilobytes / 10 + 4096))K" "$tmp/horde.hfs"
+"$MKFS_HFSPLUS" -v Horde "$tmp/horde.hfs" >&2
+"$HFSPLUS" "$tmp/horde.hfs" addall "$stage" --symlinks clone_link --special-modes no >/dev/null
+"$DMG_TOOL" build "$tmp/horde.hfs" "$dmg" >/dev/null
+[[ -s $dmg ]] || fail "dmg wrote no $dmg"
+rm -f "$tmp/horde.hfs"
+if [[ -n $identity ]]; then
     sign "$dmg"
-    codesign --verify --strict --verbose=2 "$dmg"
-    notarize "$dmg" "$dmg"
-fi
-if [[ $signing == notarized ]]; then
-    spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+    dmg_signature=$(signature "$dmg")
+    grep -Fq "CN=$identity," <<<"$dmg_signature" || fail "$dmg is not signed by $identity"
+    notarize "$dmg"
 fi
 
-hdiutil verify "$dmg" >&2
-mkdir -p "$mount"
-hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mount" >/dev/null
-mounted=1
-inside=$mount/Horde.app
-[[ $(readlink "$mount/Applications") == /Applications ]] || fail 'the .dmg has no Applications link'
-codesign --verify --deep --strict "$inside"
-archs=$(lipo -archs "$inside/Contents/MacOS/horde")
+step "checking $dmg"
+"$DMG_TOOL" extract "$dmg" "$tmp/check.hfs" >/dev/null
+mkdir "$tmp/check"
+(cd "$tmp/check" && "$HFSPLUS" "$tmp/check.hfs" extractall / >/dev/null)
+diff -r --no-dereference "$stage" "$tmp/check" >&2 || fail "$dmg doesn't hold the signed app"
+inside=$tmp/check/Horde.app
+[[ $(readlink "$tmp/check/Applications") == /Applications ]] || fail 'the .dmg has no Applications link'
+archs=$("$LIPO" -archs "$inside/Contents/MacOS/horde" | xargs)
 [[ $archs == arm64 ]] || fail "the app's binary is \"$archs\", not arm64 alone"
 for file in LICENSE THIRD-PARTY-NOTICES.md licenses Assets.car herdr-frontend.icns; do
     [[ -e $inside/Contents/Resources/$file ]] || fail "the app has no Resources/$file"
 done
-if [[ $signing == notarized ]]; then
-    xcrun stapler validate "$inside" >&2
-fi
-reported=$("$inside/Contents/MacOS/horde" --version)
-[[ $reported == "horde $version" ]] || fail "the app reports \"$reported\", not $version"
-hdiutil detach "$mount" -quiet
-mounted=0
+reported=$(python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["CFBundleShortVersionString"])' \
+    "$inside/Contents/Info.plist")
+[[ $reported == "$version" ]] || fail "the app's Info.plist says \"$reported\", not $version"
+check_signature "$inside/Contents/MacOS/horde"
 
-(cd "$out" && shasum -a 256 "$name.dmg" >"$name.dmg.sha256")
+(cd "$out" && sha256sum "$name.dmg" >"$name.dmg.sha256")
 step "$(cat "$out/$name.dmg.sha256")"
 
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then

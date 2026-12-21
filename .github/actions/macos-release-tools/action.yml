@@ -1,0 +1,16 @@
+name: macos-release-tools
+description: >
+  What a Linux job needs to sign, notarize and package Horde.app on top of .github/actions/darwin-sdk:
+  rcodesign, libdmg-hfsplus and mkfs.hfsplus (scripts/macos-release-tools), set in the job's
+  environment for scripts/release-macos.
+
+runs:
+  using: composite
+  steps:
+    - name: packages
+      uses: ./.github/actions/packages
+      with:
+        packages: hfsprogs cmake libbz2-dev zlib1g-dev
+    - name: rcodesign and libdmg-hfsplus
+      shell: bash
+      run: scripts/macos-release-tools "$RUNNER_TEMP/macos-release-tools" | tee -a "$GITHUB_ENV"

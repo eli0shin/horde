@@ -3,8 +3,8 @@
 Horde is versioned with [Changesets](https://changesets.dev), as Eli's other repos
 (eli0shin/repos, eli0shin/code-review-tui) are: each user-visible PR adds a changeset, a bot PR
 gathers them into a version bump and changelog, and merging that PR tags the version and creates
-its GitHub Release, and one macOS job builds, signs, notarizes and uploads the release's .dmg
-and uploads the iOS and iPadOS app to TestFlight. Everything else runs on Linux.
+its GitHub Release. A Linux job builds, signs, notarizes and uploads the release's .dmg, and one
+macOS job uploads the iOS and iPadOS app to TestFlight. Everything but TestFlight runs on Linux.
 All of it is free: standard GitHub-hosted runners, macOS included, cost nothing in a public
 repository.
 
@@ -88,68 +88,32 @@ A release's artifacts can be built again by hand (after setting the secrets, say
 release's existing files; a run from any other branch can't sign.
 
 The release notes get an **Install** section that says whether the download is notarized, and
-the job summary says the same. The macOS build runs on GitHub's `xcode-27` runner (macOS 27 on
-Apple silicon, with Xcode 27; there is no `macos-27` label).
+the job summary says the same. The .dmg is built on Linux ([Where it builds](#where-it-builds)).
 
 ### One macOS runner
 
-A release takes one macOS runner, never two: the `macos` job builds the .dmg and the TestFlight
-upload, and the `linux` job builds the tarball beside it on its own Linux runner. Until ticket 102
-the TestFlight upload was an `ios` job of its own, also on `xcode-27`, and the two asked for a
-macOS runner at once. One of them waited, and twice GitHub cancelled the `ios` job after 15
-minutes without a runner ("The job was not acquired by Runner of type hosted even after multiple
-attempts": v0.4.1's run 46913106434 and v0.5.2's run 47129391986), so the TestFlight upload had to
-be run again by hand. `docs/ci.md` "Jobs" has the same rule for PRs.
+A release takes one macOS runner, for TestFlight alone: the `testflight` job, on `xcode-27`
+(macOS 27 on Apple silicon, with Xcode 27). The `macos` job builds the .dmg and the `linux` job
+the tarball, each on its own Linux runner, and neither waits for it. GitHub's arm64 macOS pool
+sometimes never hands a queued job a runner and cancels it about 15 minutes later ("The job was
+not acquired by Runner of type hosted even after multiple attempts"); that holds back only
+TestFlight, and the job is re-run by itself, at most twice per run (`docs/ci.md` "Jobs GitHub
+never started").
 
-The two builds run side by side in the job, not one after the other. Each spends most of its
-time in one single-threaded step, the fat-LTO optimization and code generation of the final
-binary, and the runner has three cores. Neither stops the other: a failed TestFlight upload still
-uploads the .dmg and writes its notes, and a failed .dmg still uploads to TestFlight.
-
-Measured cold on one `xcode-27` runner, from the same commit, without signing, notarization or
-the upload (run 47136891702): the two builds side by side took 22 m 08 s, one after the other
-24 m 46 s. Side by side reached about 0.8 GB of swap on the runner's 7 GB, and finished. The
-same build's time varies between runners: the macOS build took 6 m 40 s in v0.5.1's release and
-13 m 11 s in that run. End to end, v0.5.1's release (run 47116309879), the clean one before this,
-took 22 m 49 s with two macOS runners at once. v0.5.2's (run 47129391986) took 34 minutes and
-lost its TestFlight upload, which a third attempt redid.
-
-One job per release halves the runners a release asks for; it doesn't remove the wait. GitHub's
-limit of 5 macOS jobs at a time per account isn't what cancelled those jobs: at most 3 ran at
-once that day. Its arm64 macOS pool sometimes doesn't hand a queued job a runner and cancels it
-about 15 minutes later with that message, while a job queued after it gets one at once. The
-remedy is re-running the job, which happens by itself, at most twice per run, the release's even
-after a newer push to `main` (`docs/ci.md` "Jobs GitHub never started").
-
-The macOS and Linux install sections of the release notes are never edited at once, and the
-Linux build doesn't hold the macOS job back: before ticket 102, in v0.5.1's run, the macOS job
-waited 13 minutes for the Linux build after its runner was free.
+The macOS and Linux install sections of the release notes are never edited at once.
 
 ### Where it builds
 
-On a macOS runner. Cross-compiling from Linux was the first choice and isn't
-allowed:
+On Linux (`ubuntu-24.04-arm`), against Apple's macOS SDK. Eli decided on 2026-12-21 that the
+SDK's license is no constraint ("Everybody does it anyway"):
 
-- Linking the app needs the macOS SDK. Rune links AppKit, Metal, QuartzCore and CoreText, and the
-  libghostty-vt xcframework is a macOS static library. Neither `cargo-zigbuild` nor osxcross
-  carries Apple's frameworks: Zig ships no framework stubs, and osxcross packages an SDK taken out
-  of Xcode. So either way the build needs Apple's SDK on a Linux machine.
-- Apple's [Xcode and Apple SDKs Agreement](https://www.apple.com/legal/sla/docs/xcode.pdf)
-  (EA2002, 2026-06-08) forbids that. Its opening note: "use of Apple software ... is authorized
-  only for execution on an Apple-branded product running macOS." §2.2.A grants installing the
-  Apple Software (which includes the macOS SDK) "on Apple-branded computers that are owned or
-  controlled by You". §2.5 expressly prohibits "separately using the Apple SDKs or attempting to run
-  any part of the Apple Software on non-Apple-branded hardware". §2.7: you agree not to "install,
-  use or run the Apple Software ... on any non-Apple-branded computer or device".
-- Signing and notarization could run on Linux (`rcodesign`), but they'd only help if the build
-  could.
-
-So the release build runs on GitHub's macOS runner, which is Apple hardware, from this workflow
-only. Standard runners, macOS included, are free and unlimited in public repositories
-([GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)),
-so a release costs nothing, and neither does CI's `macos` job, which builds and tests
-every PR on the same kind of runner (but never signs or packages). If the repository goes
-private, the macOS minutes draw on the account's included Actions usage.
+- `scripts/darwin-sdk` fetches the SDK with xmac and builds for `aarch64-apple-darwin` with clang
+  and `ld64.lld` (`docs/ci.md` "Compiling for macOS on Linux").
+- `scripts/bundle-macos` builds the bundle, `rcodesign` signs it, libdmg-hfsplus packs it into an
+  HFS+ .dmg, and `rcodesign notary-submit --staple` notarizes and staples the app and the .dmg
+  through Apple's Notary API. `scripts/macos-release-tools` pins `rcodesign` and libdmg-hfsplus.
+- Linux can't run the app, so the .dmg's checks read its contents instead of mounting it; the
+  app's own `--version` is checked by `install.sh` and every update before they install it.
 
 ### What a release contains
 
@@ -158,8 +122,9 @@ private, the macOS minutes draw on the account's included Actions usage.
 - **The icon** is the Icon Composer icon, compiled with an .icns beside it: an app with only an
   .icns shows on a gray tile on macOS 26 and later.
 - **Signed with the hardened runtime**, then with the Developer ID notarized and stapled, the app
-  and the .dmg both. Every check a download gets is run on the mounted .dmg before upload,
-  including that the app's own `--version` reports the version being released.
+  and the .dmg both. Before upload the .dmg is unpacked and checked: it holds exactly the signed
+  app and the Applications link, the binary is arm64 alone, and the Info.plist has the version
+  being released.
 - **The license files**: `LICENSE`, `THIRD-PARTY-NOTICES.md` and every local file the notices
   link to, at the same relative paths, so the notices' links resolve in the bundle.
 
@@ -185,19 +150,20 @@ Signing follows eli0shin/macparakeet's release and its secret names. As there, t
 | `DEVELOPMENT_ID_CERTIFICATE_PASSWORD` | The .p12's password |
 | `DEVELOPER_ID_APPLICATION_IDENTITY` | `Developer ID Application: <name> (<team ID>)` |
 | `APPLE_TEAM_ID` | The 10-character team ID |
-| `NOTARY_APPLE_ID` | The Apple ID notarytool signs in with |
-| `NOTARY_APP_SPECIFIC_PASSWORD` | An app-specific password for that Apple ID |
 
-The environment's deployment branch policy allows only `main`, and the `macos` job names the
+Notarization signs in with the App Store Connect API key TestFlight uses
+([TestFlight](#testflight)).
+
+The environment's deployment branch policy allows only `main`, and the release's jobs name the
 environment (`environment: signed-release`), so only a run on `main` gets the secrets: the run
 `version.yml` starts after a push to `main`, or a manual run from `main`. A workflow on any other
 branch, such as one a worker pushes, can't read them, and a run of `release-artifacts.yml` from
 another branch fails before the job starts. Repository secrets, by contrast, reach a workflow on
 any branch of the repository. A called workflow only gets the secrets its caller passes by name,
-so `version.yml` still passes all six; GitHub gives the job that names the environment the
+so `version.yml` still passes them all; GitHub gives the job that names the environment the
 environment's values, which take precedence over same-named repository secrets.
 
-- **All six set:** the app and the .dmg are signed with the Developer ID and a secure timestamp,
+- **All seven set** (these four and the API key's three): the app and the .dmg are signed with the Developer ID and a secure timestamp,
   and notarized. A notarization rejected fails the job.
 - **None set:** the app is signed ad hoc, still with the hardened runtime, so it runs exactly as
   the notarized one does, and the .dmg isn't signed. Gatekeeper stops a downloaded copy until it's allowed
@@ -215,8 +181,8 @@ this process, so nothing they do needs an entitlement here.
 
 ### Setting the secrets
 
-`scripts/bootstrap-release-secrets` sets all six in eli0shin/horde's `signed-release`
-environment:
+`scripts/bootstrap-release-secrets` sets the four in eli0shin/horde's `signed-release`
+environment (`scripts/bootstrap-testflight-secrets` the API key's three):
 
 ```sh
 scripts/bootstrap-release-secrets              # export the identity from your login keychain
@@ -227,39 +193,40 @@ Without a .p12 it exports the Developer ID Application identity you pick from yo
 with its private key (macOS asks you to allow the export). It asks for:
 
 - **Team ID**, defaulting to the one in the certificate's name: developer.apple.com/account >
-  Membership details;
-- **Apple ID**: the email you sign in to developer.apple.com with;
-- **App-specific password**: account.apple.com (formerly appleid.apple.com) > Sign-In and Security >
-  App-Specific Passwords. Revoking it there cuts off the release job.
+  Membership details.
 
 It shows what it's about to set and asks first, makes the environment deployable from `main`
 only, and lists any same-named repository secrets to delete, since those would reach any branch.
 Nothing is written to disk and no value goes on a command line. It's safe to run again (a renewed
-certificate, a new app-specific password). The Apple ID and password are checked by the next
-release run, in its first minute.
+certificate). The API key is checked by the next release run, before it builds.
 
 ### Checking it without the secrets
 
-- `just package` builds the release with no secrets: the arm64 build, the ad hoc signature with
+On Linux:
+
+- `just package-macos` builds the .dmg with no secrets: the arm64 build, the ad hoc signature with
   the hardened runtime, the .dmg and its checks, as the release job runs them.
 - `just package-dry-run` runs the Developer ID path with a throwaway self-signed
   "Developer ID Application: Horde dry run (DRYRUN0000)" certificate, up to notarization, which
-  only takes a real Developer ID.
+  only takes a real Developer ID. The `package macos` workflow runs it on every PR that changes
+  what goes into the .dmg and keeps the .dmg as an artifact, which mounts and verifies on a Mac
+  (a binary signed by the throwaway certificate doesn't launch).
 
-What only a real run shows: the Developer ID chain on the runner, `notarytool`'s credentials check,
-notarization and stapling, and `spctl`'s verdict.
+`gh workflow run package-macos.yml` (from `main`, for the secrets) builds, signs, notarizes and
+staples a .dmg of `main` with the real secrets and keeps it as the run's artifact, on no release.
+It's the check of what only a real run shows: the Developer ID chain, the API key, notarization,
+stapling, and Gatekeeper's verdict on a Mac.
 
 ### Left for Eli
 
 1. Run `scripts/bootstrap-release-secrets` once and pick the Developer ID Application identity
-   macparakeet signs with; it's in your login keychain. Make an app-specific password for
-   Horde when it asks. It creates the `signed-release` environment (main only) and puts
-   the secrets there.
+   macparakeet signs with; it's in your login keychain. It creates the `signed-release`
+   environment (main only) and puts the secrets there.
 2. Merge the version PR. The release's artifacts job builds, notarizes and uploads the .dmg; its
    summary says whether it was notarized. A release made before the secrets were set can be
    redone with `gh workflow run release-artifacts.yml -f tag=v<version>`.
 3. For TestFlight: make an App Store Connect API team key with Admin access and run
-   `scripts/bootstrap-testflight-secrets` with its `.p8` ([TestFlight](#testflight)).
+   `scripts/bootstrap-testflight-secrets` with its `.p8` ([TestFlight](#testflight)); the .dmg's notarization signs in with it too.
 
 No Actions budget is needed while the repository is public.
 
@@ -295,7 +262,7 @@ Every PR that changes what goes into the tarball builds it too, and uploads noth
 ### TestFlight
 
 Every release uploads its iOS and iPadOS app to TestFlight, for the team's internal testers
-(`docs/ios.md` "TestFlight"), from the same macOS job as the .dmg ([One macOS
+(`docs/ios.md` "TestFlight"), from the release's `testflight` job on a macOS runner ([One macOS
 runner](#one-macos-runner)), signed with the team's cloud-managed Apple Distribution certificate.
 The build is the tag's version, its build number the UTC time of the build. When it fails, the
 job keeps Xcode's log as an artifact.
