@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.12.1
+
+### Patch Changes
+
+- [#249](https://github.com/eli0shin/horde/pull/249) [`0e2a29b`](https://github.com/eli0shin/horde/commit/0e2a29bc6365962f568112be2f885bd0f9fc435f) Thanks [@eli0shin](https://github.com/eli0shin)! - The macOS release is built, signed and notarized on Linux.
+
 ## 0.12.0
 
 ### Minor Changes
