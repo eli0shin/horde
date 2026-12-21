@@ -1,0 +1,31 @@
+name: ios-sdk
+description: >
+  What a Linux job needs to build Horde's simulator app: clang, lld, llvm-ar, zstd and rsvg-convert,
+  the aarch64-apple-ios-sim Rust target, and the Xcode subset from the private eli0shin/xcode-sdk
+  with xtool (scripts/ios-sdk), with cargo's linker and cc-rs pointed at them through the job's
+  environment. It adds the target to the toolchain rust-toolchain.toml pins, so it runs after that
+  toolchain is installed. Neither the Xcode subset nor xtool is cached or uploaded.
+
+inputs:
+  deploy-key:
+    description: The private half of eli0shin/xcode-sdk's read-only deploy key (XCODE_SDK_DEPLOY_KEY).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: packages
+      uses: ./.github/actions/packages
+      with:
+        packages: clang lld llvm zstd unzip librsvg2-bin
+    - name: simulator target
+      shell: bash
+      run: rustup target add aarch64-apple-ios-sim
+    - name: Xcode SDK and xtool
+      shell: bash
+      env:
+        XCODE_SDK_DEPLOY_KEY: ${{ inputs.deploy-key }}
+      run: |
+        [[ -n $XCODE_SDK_DEPLOY_KEY ]] ||
+          { echo '::error::XCODE_SDK_DEPLOY_KEY is not set: a fork PR gets no secrets'; exit 1; }
+        scripts/ios-sdk "$RUNNER_TEMP/ios-sdk" | tee -a "$GITHUB_ENV"

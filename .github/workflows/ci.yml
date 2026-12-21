@@ -98,8 +98,6 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && (needs.changes.result != 'success' || needs.changes.outputs.macos == 'true' || needs.changes.outputs.macos-e2e == 'true' || needs.changes.outputs.ios == 'true') }}
     runs-on: xcode-27
-    outputs:
-      simulator-app: ${{ steps.ios.outcome }}
     env:
       HERDR_NO_DRAWN_FRAMES: "1"
       RUN_MACOS_TESTS: ${{ needs.changes.result != 'success' || needs.changes.outputs.macos == 'true' }}
@@ -128,21 +126,10 @@ jobs:
           name: frames-failures-macos
           path: target/tmp/frames-failures
           if-no-files-found: ignore
-      - id: ios
-        name: ios (just ios-check)
+      - name: ios (just ios-check)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && env.RUN_IOS == 'true' }}
         timeout-minutes: 30
         run: just ios-check
-      - name: simulator app
-        if: ${{ !cancelled() && steps.ios.outcome == 'success' }}
-        run: tar -czf target/ios/Horde-sim.tgz -C target/ios/sim-debug Horde.app
-      - name: upload simulator app
-        if: ${{ !cancelled() && steps.ios.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-simulator-app
-          path: target/ios/Horde-sim.tgz
-          retention-days: 3
       - name: e2e (just e2e)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.RUN_MACOS_E2E == 'true' }}
         timeout-minutes: 30
@@ -158,19 +145,22 @@ jobs:
 
   ios-simulator:
     name: ios (simulator)
-    needs: [changes, macos]
-    if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && needs.macos.outputs.simulator-app == 'success' }}
+    needs: changes
+    if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && (needs.changes.result != 'success' || needs.changes.outputs.ios == 'true') }}
     runs-on: ubuntu-24.04-arm
     continue-on-error: true
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: ./.github/actions/setup
         with:
-          name: ios-simulator-app
-          path: target/ios
-      - name: app
-        run: tar -xzf target/ios/Horde-sim.tgz -C target/ios
+          cache: ios-sim
+      - uses: ./.github/actions/ios-sdk
+        with:
+          deploy-key: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
+      - name: just ios-sim-app
+        timeout-minutes: 30
+        run: just ios-sim-app
       - name: frostline
         uses: crowd-volt/frostline@ab05b1d1733e867c6fcd86085d229babbe95edae # v0.2.0
         with:
@@ -180,12 +170,8 @@ jobs:
         uses: ./.github/actions/packages
         with:
           packages: tesseract-ocr ffmpeg openssh-server clang-19 llvm-19 llvm-19-dev
-      - uses: ./.github/actions/herdr-core
-      - uses: extractions/setup-just@v4
-        with:
-          just-version: 1.59.0
       - name: just ios-frostline
-        run: just ios-frostline target/ios/Horde.app target/ios-frostline
+        run: just ios-frostline
       - name: report
         if: always()
         uses: actions/upload-artifact@v4

@@ -7,8 +7,8 @@ usage() { echo 'usage: scripts/bundle-ios sim|device [--release] | deployment-ta
 (($# >= 1)) || usage
 [[ $1 == deployment-target ]] && { echo "$IPHONEOS_DEPLOYMENT_TARGET"; exit 0; }
 
-[[ $(uname -s) == Darwin ]] || { echo 'bundle-ios needs macOS with Xcode.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
+os=$(uname -s)
 
 kind=$1
 shift
@@ -24,6 +24,15 @@ case $kind in
     device) target=aarch64-apple-ios platform=iphoneos ;;
     *) usage ;;
 esac
+if [[ $os == Linux ]]; then
+    [[ $kind == sim ]] || { echo 'bundle-ios builds only the simulator app on Linux.' >&2; exit 1; }
+    [[ -n ${XTL_XCODE_APP:-} && -n ${XTOOL:-} && -n ${SDKROOT:-} ]] ||
+        { echo 'bundle-ios needs the environment scripts/ios-sdk prints on Linux.' >&2; exit 1; }
+    command -v rsvg-convert >/dev/null || { echo 'bundle-ios needs rsvg-convert (librsvg2-bin) on Linux.' >&2; exit 1; }
+elif [[ $os != Darwin ]]; then
+    echo 'bundle-ios needs macOS with Xcode, or Linux with scripts/ios-sdk.' >&2
+    exit 1
+fi
 
 cargo_args=(build --locked -p herdr-frontend-ios --target "$target")
 [[ $profile == release ]] && cargo_args+=(--release)
@@ -33,9 +42,16 @@ bin=target/$target/$profile/herdr-frontend-ios
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [[ -n $version ]] || { echo 'bundle-ios: no version in Cargo.toml' >&2; exit 1; }
 build=$(date -u +%Y%m%d.%H%M%S)
-sdk_version=$(xcrun --sdk "$platform" --show-sdk-version)
-sdk_build=$(xcrun --sdk "$platform" --show-sdk-build-version)
-xcode_build=$(xcodebuild -version | awk '/Build version/ { print $3 }')
+if [[ $os == Darwin ]]; then
+    sdk_version=$(xcrun --sdk "$platform" --show-sdk-version)
+    sdk_build=$(xcrun --sdk "$platform" --show-sdk-build-version)
+    xcode_build=$(xcodebuild -version | awk '/Build version/ { print $3 }')
+else
+    plist_value() { python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))[sys.argv[2]])' "$@"; }
+    sdk_version=$(plist_value "$SDKROOT/SDKSettings.plist" Version)
+    sdk_build=$(plist_value "$SDKROOT/System/Library/CoreServices/SystemVersion.plist" ProductBuildVersion)
+    xcode_build=$(plist_value "$XTL_XCODE_APP/Contents/version.plist" ProductBuildVersion)
+fi
 
 app=target/ios/$kind-$profile/Horde.app
 rm -rf "$app"
@@ -108,16 +124,55 @@ PLIST
 icon=target/ios/icon-$kind
 rm -rf "$icon"
 mkdir -p "$icon/out"
-xcrun actool "$PWD/assets/icon/herdr-frontend.icon" --compile "$PWD/$icon/out" \
+if [[ $os == Darwin ]]; then
+    actool=(xcrun actool)
+    catalog=$PWD/assets/icon/herdr-frontend.icon
+else
+    # xtool's actool compiles asset catalogs, not Icon Composer's .icon: the icon goes in flattened,
+    # its layers drawn over its fill, as a catalog's one 1024 px app icon.
+    actool=("$XTOOL" _emulate actool)
+    catalog=$PWD/$icon/Icon.xcassets
+    flat=$icon/flat
+    mkdir -p "$flat" "$catalog/herdr-frontend.appiconset"
+    cp assets/icon/herdr-frontend.icon/Assets/*.svg "$flat/"
+    python3 -I - assets/icon/herdr-frontend.icon/icon.json "$flat/icon.svg" <<'PY'
+import json, sys
+icon = json.load(open(sys.argv[1]))
+red, green, blue, alpha = (float(c) for c in icon["fill"]["solid"].removeprefix("srgb:").split(","))
+layers = [layer["image-name"] for group in reversed(icon["groups"]) for layer in reversed(group["layers"])]
+fill = f'<rect width="1024" height="1024" fill="rgb({red * 255:.0f},{green * 255:.0f},{blue * 255:.0f})" fill-opacity="{alpha}"/>'
+images = "".join(f'<image href="{name}" width="1024" height="1024"/>' for name in layers)
+open(sys.argv[2], "w").write(f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">{fill}{images}</svg>\n')
+PY
+    rsvg-convert --width 1024 --height 1024 "$flat/icon.svg" -o "$catalog/herdr-frontend.appiconset/icon.png"
+    echo '{"info":{"author":"xcode","version":1}}' >"$catalog/Contents.json"
+    cat >"$catalog/herdr-frontend.appiconset/Contents.json" <<'JSON'
+{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}
+JSON
+fi
+"${actool[@]}" "$catalog" --compile "$PWD/$icon/out" \
     --platform "$platform" --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" \
     --target-device iphone --target-device ipad --app-icon herdr-frontend \
     --output-partial-info-plist "$PWD/$icon/partial.plist" >"$icon/actool.log" 2>&1 ||
     { cat "$icon/actool.log" >&2; echo 'bundle-ios: actool could not compile the icon' >&2; exit 1; }
 cp -R "$icon/out/." "$app/"
-/usr/libexec/PlistBuddy -c "Merge $icon/partial.plist" "$app/Info.plist" >/dev/null
-plutil -lint "$app/Info.plist" >&2
+if [[ $os == Darwin ]]; then
+    /usr/libexec/PlistBuddy -c "Merge $icon/partial.plist" "$app/Info.plist" >/dev/null
+    plutil -lint "$app/Info.plist" >&2
+else
+    python3 -I - "$app/Info.plist" "$icon/partial.plist" <<'PY'
+import plistlib, sys
+info_path, partial_path = sys.argv[1:]
+info = plistlib.load(open(info_path, "rb"))
+for key, value in plistlib.load(open(partial_path, "rb")).items():
+    info.setdefault(key, value)
+plistlib.dump(info, open(info_path, "wb"))
+print(f"{info_path}: OK", file=sys.stderr)
+PY
+fi
 
 if [[ $kind == sim ]]; then
-    codesign --force --sign - --timestamp=none "$app" >&2
+    if [[ $os == Darwin ]]; then codesign=(codesign); else codesign=("$XTOOL" _emulate codesign); fi
+    "${codesign[@]}" --force --sign - --timestamp=none "$app" >&2
 fi
 echo "$app"
