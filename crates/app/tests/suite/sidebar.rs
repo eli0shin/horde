@@ -342,6 +342,38 @@ fn an_orchestrator_without_workers_shows_an_orchestrator_chip() {
 }
 
 #[test]
+fn a_chief_of_staff_tops_the_list_with_a_chief_of_staff_chip() {
+    let (mut rt, fake) = runtime();
+    let mut chief = fixtures::agent("t11", "pi", StatusState::Blocked, "π - chief - dotfiles");
+    chief
+        .labels
+        .insert(model::agents::CHIEF_LABEL.into(), "1".into());
+    fake.update(chief.clone());
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(
+        rt.state.list.rows_order.first().map(String::as_str),
+        Some("t11")
+    );
+    assert!(matches!(&rt.state.list.rows[0], Row::Agent(a) if a.address == "t11"));
+    assert_eq!(headers(&rt).first().map(String::as_str), Some("Pinned"));
+    assert_eq!(
+        texts_under(&rt, "ag-t11/body/line2/workers/"),
+        ["chief of staff"]
+    );
+
+    chief.labels.remove(model::agents::CHIEF_LABEL);
+    fake.update(chief);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(
+        rt.state.list.rows_order.first().map(String::as_str),
+        Some("t15")
+    );
+    assert!(!at(&rt, "ag-t11/body/line2/workers"));
+}
+
+#[test]
 fn an_orchestrator_asking_ranks_under_needs_you_with_a_yellow_chip_and_toasts_each_new_question() {
     let (mut rt, fake) = runtime();
     assert!(!at(&rt, "ag-t12/body/line2/questions"));
