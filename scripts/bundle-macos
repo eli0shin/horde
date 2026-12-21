@@ -28,7 +28,7 @@ esac
 archs=$("$lipo" -archs "$out/horde" | xargs)
 [[ $archs == arm64 ]] ||
     { echo "bundle-macos: Horde is Apple silicon only, but the binary is \"$archs\", not arm64" >&2; exit 1; }
-minos=$(minos "$out/horde" | awk '$1 == "minos" { print $2; exit }')
+minos=$(minos "$out/horde" | awk '$1 == "minos" && !found { print $2; found = 1 }')
 [[ $minos =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo 'bundle-macos: no minimum macOS in the binary' >&2; exit 1; }
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
