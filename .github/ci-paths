@@ -1,4 +1,4 @@
-app = linux linux-e2e macos macos-e2e ios
+app = linux linux-e2e macos macos-e2e ios darwin
 
 .github/workflows/ci.yml                            all
 .github/actions/**                                  all
@@ -26,6 +26,7 @@ scripts/sync-version                                linux macos
 scripts/check-tagged-build                          tagged-build
 scripts/headless-wayland                            linux-e2e
 scripts/bundle-ios                                  ios
+scripts/darwin-sdk                                  darwin
 scripts/rerun-unacquired                            linux
 scripts/rerun_unacquired_test.py                    linux
 scripts/fixtures/rerun-unacquired/**                linux
@@ -41,28 +42,28 @@ assets/icon/**                                      none
 assets/macos/**                                     none
 assets/**                                           app
 
-crates/ghostty-vt-sys/tests/**                      linux macos
+crates/ghostty-vt-sys/tests/**                      linux macos darwin
 crates/ghostty-vt-sys/**                            all
 
 crates/app/src/spinners/wayland.rs                  linux linux-e2e
 crates/app/src/config/fonts/fontconfig.rs           linux linux-e2e
 crates/app/src/view/terminal/glyph/coverage.rs      linux linux-e2e
 crates/app/src/view/terminal/glyph/freetype.rs      linux linux-e2e
-crates/app/src/over/mac.rs                          macos macos-e2e
-crates/app/src/view/terminal/glyph/coretext.rs      macos macos-e2e ios
-crates/app/src/view/terminal/glyph/discovery.rs     macos macos-e2e ios
+crates/app/src/over/mac.rs                          macos macos-e2e darwin
+crates/app/src/view/terminal/glyph/coretext.rs      macos macos-e2e ios darwin
+crates/app/src/view/terminal/glyph/discovery.rs     macos macos-e2e ios darwin
 crates/ios/src/app.rs                               ios linux
 crates/ios/src/host/**                              ios linux
-crates/app/tests/suite/install_script.rs            macos
-crates/terminal/tests/suite/coretext.rs             macos
+crates/app/tests/suite/install_script.rs            macos darwin
+crates/terminal/tests/suite/coretext.rs             macos darwin
 
-crates/app/tests/e2e/**                             linux linux-e2e macos macos-e2e
+crates/app/tests/e2e/**                             linux linux-e2e macos macos-e2e darwin
 
-crates/*/tests/**                                   linux macos
-crates/app/examples/**                              linux macos
-crates/*/src/**/tests.rs                            linux macos
+crates/*/tests/**                                   linux macos darwin
+crates/app/examples/**                              linux macos darwin
+crates/*/src/**/tests.rs                            linux macos darwin
 
-crates/ios/**                                       linux macos ios
+crates/ios/**                                       linux macos ios darwin
 
 crates/app/**                                       app
 crates/copy-mode/**                                 app

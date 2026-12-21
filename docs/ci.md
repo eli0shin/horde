@@ -2,7 +2,9 @@
 
 CI runs on every PR and on every push to `main`. Each of its jobs, and each
 part of the `macos` job, runs only when the change can affect it ([Work avoidance](#work-avoidance)),
-and every job that runs must pass on a PR; nothing is run locally as a gate (AGENTS.md). The version
+and every Linux job that runs must pass on a PR; the `macos` job is advisory
+([The macos job is advisory](#the-macos-job-is-advisory)), and nothing is run locally as a gate
+(AGENTS.md). The version
 PR is the exception: it runs none of these jobs, only `version check`
 ([The version PR](#the-version-pr)). This page records how the jobs are laid out and why, which changes run
 which of them, what they cache, what each option measured on GitHub's runners, and the timings
@@ -16,7 +18,8 @@ before and after ticket 083.
 | `check` | `ubuntu-latest` | `just test`: pins, fmt, clippy, the tests, the bindings check | `linux`, saved |
 | `e2e (linux)` | `ubuntu-latest` | `just e2e --app frontend` on a headless sway (`docs/e2e.md`) | `linux`, restored only |
 | `tagged-build` | `ubuntu-latest` | `just tagged-build`: libghostty-vt's Zig build at a release tag | `tagged-build` |
-| `macos` | `xcode-27` | `just test-build`, `just test`, `just ios-check` (clippy for an iPhone and the simulator, the simulator bundle), then `just e2e --app frontend` in the runner's desktop, alone | `macos-ios`, saved |
+| `darwin` | `ubuntu-24.04-arm` | `just darwin-check`: clippy for `aarch64-apple-darwin` and a release build of the app, linked against Apple's macOS SDK ([Compiling for macOS on Linux](#compiling-for-macos-on-linux)) | `darwin`, saved |
+| `macos` (advisory) | `xcode-27` | `just test-build`, `just test`, `just ios-check` (clippy for an iPhone and the simulator, the simulator bundle), then `just e2e --app frontend` in the runner's desktop, alone | `macos-ios`, saved |
 | `changeset` | `ubuntu-latest` | `changeset status` | none |
 | `versions agree` | `ubuntu-latest` | That the version files agree, on the version PR only | none |
 
@@ -37,6 +40,36 @@ and `just ios-check`, which saved about four minutes a run
 window's capture took seconds and now and then failed
 ([After ticket 103](#after-ticket-103)). Each part fails its own step: `build`,
 `macos (just test)`, `ios (just ios-check)`, `e2e (just e2e)`.
+
+## The macos job is advisory
+
+GitHub's macOS arm64 runners often never start a job ([Jobs GitHub never started](#jobs-github-never-started)),
+so a merge waits on the Linux jobs alone: `check`, `e2e (linux)`, `tagged-build` and `darwin`. The
+repository has no branch protection, so "advisory" means whoever merges doesn't wait for `macos`, and
+no job and no release needs it. It still runs on every PR and on `main` when a runner picks it up,
+it's still re-run when GitHub never started it, and a failure in it is a failure to fix: it's the
+only job that runs the macOS code, which no Linux runner can.
+
+## Compiling for macOS on Linux
+
+`darwin` catches on a Linux runner what only `macos` caught before: code that doesn't compile or
+link for macOS. It runs clippy with warnings as errors for every crate and target, as `just test`
+does on a Mac, then builds the release `horde` binary, so the link against the SDK's framework stubs
+is checked too. It runs nothing it builds.
+
+- **The SDK** is Apple's, from the Command Line Tools package on Apple's software-update CDN,
+  fetched by [xmac](https://github.com/jarred-sumner/xmac) on every run and never cached or
+  uploaded. `scripts/darwin-sdk` pins the xmac build and the SDK version and prints the environment
+  that points cargo at them.
+- **The linker** is clang with `ld64.lld`, through xmac's wrapper, which passes the SDK as the
+  sysroot. cc-rs compiles the crates' C (ring's, for one) with the same wrapper, and
+  `llvm-lipo` takes the place of `lipo` (`LIPO`) for libghostty-vt's build script.
+- **libghostty-vt** comes as the prebuilt xcframework, as on a Mac: its build script picks it by
+  the target, not the host.
+- **`.github/actions/darwin-sdk`** installs clang, lld, llvm and unzip, adds the target and sets that
+  environment, so any Linux job, a release's too, can build for `aarch64-apple-darwin`.
+  `just darwin-check` fetches the SDK into `target/darwin-sdk` itself when it runs on Linux without
+  that environment, and on a Mac needs none.
 
 ## Jobs GitHub never started
 
@@ -90,6 +123,7 @@ until someone maps it. The parts:
 | `macos-e2e` | the `macos` job's scenarios, after its `just test-build` |
 | `ios` | the `macos` job's `just ios-check` |
 | `tagged-build` | the `tagged-build` job |
+| `darwin` | the `darwin` job |
 
 The rules of thumb:
 
@@ -228,7 +262,8 @@ Its three steps each paid for a full compile (25+ minutes on PR #159's run 46794
 - **Only `main` saves the Cargo caches.** A PR restores main's and saves nothing, so PRs can't evict
   main's caches and the total stays around 3 GB: `macos-ios` 1.2 GB (the macOS build and both iOS
   targets'), `linux` 0.86 GB,
-  `tagged-build` 0.34 GB, plus the libghostty-vt and apt caches. A PR that changes `Cargo.lock`
+  `tagged-build` 0.34 GB, plus `darwin` (the `darwin` job's clippy and release build), the
+  libghostty-vt and apt caches. The macOS SDK is never cached. A PR that changes `Cargo.lock`
   restores main's cache by its prefix and builds only the dependencies that changed.
 - **Jobs that build the same thing share one cache.** `check` and `e2e (linux)` both use `linux`,
   and `macos` holds both macOS builds and the iOS targets' in `macos-ios`: `just e2e`'s build is a
