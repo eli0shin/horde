@@ -433,6 +433,7 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
             )
     });
     let workers = match r.workers {
+        _ if r.chief => Some("chief of staff".to_owned()),
         0 if r.orchestrator => Some("orchestrator".to_owned()),
         0 => None,
         1 => Some("1 worker".to_owned()),

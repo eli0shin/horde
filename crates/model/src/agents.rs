@@ -9,6 +9,7 @@ use crate::model::Model;
 use crate::world::World;
 
 pub const WATCH_LABEL: &str = "dotfiles.pi_pr_watch";
+pub const CHIEF_LABEL: &str = "dotfiles.pi_chief_of_staff";
 pub const SORT_KEY: &str = "agents.sort";
 pub const ORDER_KEY: &str = "dotfiles.agents.order";
 pub const HIDDEN_MACHINES_KEY: &str = "dotfiles.agents.hidden-machines";
@@ -118,6 +119,7 @@ pub struct AgentRow {
     pub ticket: Option<String>,
     pub workers: usize,
     pub orchestrator: bool,
+    pub chief: bool,
     pub questions: usize,
     pub prs: Option<Prs>,
     pub machine: Option<String>,
@@ -489,6 +491,7 @@ struct Agent<'a> {
     since: u64,
     seq: u64,
     pinned: bool,
+    chief: bool,
     focused: bool,
 }
 
@@ -643,6 +646,7 @@ impl Tracker {
                     };
                     let word = record.and_then(|t| t.status.as_ref()).map(|s| &s.state);
                     let seq = self.seq(address, word);
+                    let chief = record.is_some_and(|t| chief_of_staff(t, &prog));
                     everyone.push(Agent {
                         address,
                         pane: &pane.id,
@@ -655,6 +659,7 @@ impl Tracker {
                         since: record.and_then(labels::since).unwrap_or(0),
                         seq,
                         pinned: record.is_some_and(|t| labels::pinned(&t.labels)),
+                        chief,
                         focused,
                     });
                 }
@@ -747,7 +752,7 @@ impl Tracker {
             else {
                 continue;
             };
-            if *parent == a.address {
+            if *parent == a.address || a.chief {
                 continue;
             }
             workers.entry(parent).or_default().push(a.clone());
@@ -788,8 +793,10 @@ impl Tracker {
                     .then(y.seq.cmp(&x.seq))
             });
         }
+        let (mut chiefs, list): (Vec<Agent>, Vec<Agent>) = list.into_iter().partition(|a| a.chief);
+        chiefs.sort_by_key(|a| machine_of(a.address).map(|m| world.listed_place(m)));
         let (pinned, rest): (Vec<Agent>, Vec<Agent>) = list.into_iter().partition(|a| a.pinned);
-        let list: Vec<Agent> = pinned.iter().chain(&rest).cloned().collect();
+        let list: Vec<Agent> = chiefs.iter().chain(&pinned).chain(&rest).cloned().collect();
 
         let open = |a: &Agent| {
             let ws = workers_of(a.address);
@@ -965,7 +972,7 @@ impl Tracker {
                     ),
                 });
                 let title = title_of(a);
-                let full = by_priority || a.pinned;
+                let full = by_priority || a.pinned || a.chief;
                 let watch = watches.get(a.address);
                 let space = (line.is_none() && full).then(|| a.space_name.clone());
                 let questions = questions_of(a.address).len();
@@ -984,7 +991,7 @@ impl Tracker {
                     edge,
                     focused: a.focused,
                     pinned: a.pinned,
-                    compact: by_priority && !a.pinned,
+                    compact: by_priority && !a.pinned && !a.chief,
                     label: label_of.get(a.address).copied().unwrap_or("").to_owned(),
                     space_color: space.as_ref().and_then(|_| space_color(a.space)),
                     space,
@@ -995,6 +1002,7 @@ impl Tracker {
                     },
                     workers: ws,
                     orchestrator: watch.is_some_and(|w| w.role.as_deref() == Some("orchestrator")),
+                    chief: a.chief,
                     questions,
                     prs: watch.and_then(Watch::chip),
                     machine: machine_of(a.address).map(str::to_owned),
@@ -1033,10 +1041,10 @@ impl Tracker {
                     count: None,
                     first: false,
                 },
-                list.iter().filter(|a| a.pinned).collect(),
+                pinned.iter().collect(),
             ));
         }
-        for a in list.iter().filter(|a| !a.pinned) {
+        for a in &rest {
             let r = match rank_of(a) {
                 0 => 1,
                 r => r,
@@ -1069,9 +1077,9 @@ impl Tracker {
                 vec![a],
             ));
         }
-        let mut rows = Vec::new();
+        let mut rows: Vec<Row> = chiefs.iter().flat_map(&with_kids).collect();
         for (i, (mut header, members)) in groups.into_iter().enumerate() {
-            header.first = i == 0;
+            header.first = i == 0 && chiefs.is_empty();
             header.count = by_priority.then_some(members.len());
             rows.push(Row::Header(header));
             for a in members {
@@ -1107,6 +1115,10 @@ impl Tracker {
             machines,
         }
     }
+}
+
+fn chief_of_staff(terminal: &Terminal, program: &Program) -> bool {
+    program.key == "pi" && terminal.label(CHIEF_LABEL) == Some("1")
 }
 
 fn reported(status: Displayed) -> Displayed {

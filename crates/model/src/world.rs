@@ -83,6 +83,13 @@ impl World {
         self.machines.iter_mut()
     }
 
+    pub fn listed_place(&self, name: &str) -> usize {
+        self.every_machine
+            .iter()
+            .position(|m| m.machine.name == name)
+            .unwrap_or(usize::MAX)
+    }
+
     pub(crate) fn set_machines(&mut self, list: &[MachineView]) -> bool {
         self.every_machine = list.to_vec();
         let wanted: BTreeMap<MachineKey, &MachineView> = list

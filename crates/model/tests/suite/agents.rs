@@ -296,6 +296,130 @@ fn pinned_agents_come_first_under_their_own_header() {
     assert_eq!(row.space.as_deref(), Some("notes"));
 }
 
+fn chief(app: &str, address: &str, state: StatusState) -> Terminal {
+    let mut t = agent_of(app, address, state);
+    t.labels.insert(agents::CHIEF_LABEL.into(), "1".into());
+    t
+}
+
+#[test]
+fn a_chief_of_staff_sits_above_pinned_and_needs_you_in_every_sort() {
+    let mut core = two_spaces();
+    let mut m = connected(&mut core);
+    let mut pinned = agent_of("claude", "t4", Idle);
+    pinned.labels.insert("herdr.pinned".into(), "1".into());
+    let mut pinned_chief = chief("pi", "t1", Working);
+    pinned_chief
+        .labels
+        .insert("herdr.pinned".into(), "1".into());
+    update(&mut m, &mut core, vec![pinned, pinned_chief]);
+    let mut tracker = Tracker::default();
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(
+        lines(&list),
+        [
+            "api [working] 1",
+            "# Pinned 1",
+            "claude [idle] 2",
+            "# Needs you 1",
+            "codex [blocked] 3",
+        ]
+    );
+    assert!(matches!(&list.rows[1], Row::Header(h) if !h.first));
+    let t1 = row(&list, "t1");
+    assert!(t1.chief && !t1.compact);
+    assert_eq!(t1.space.as_deref(), Some("work"));
+    assert!(!row(&list, "t4").chief);
+
+    let list = build(
+        &mut tracker,
+        &m,
+        &Opts {
+            sort: Sort::Grouped,
+            ..Opts::default()
+        },
+    );
+    assert_eq!(
+        lines(&list),
+        [
+            "api [working] 1",
+            "# Pinned",
+            "claude [idle] 2",
+            "# work",
+            "codex [blocked] 3",
+        ]
+    );
+    assert_eq!(row(&list, "t1").space.as_deref(), Some("work"));
+}
+
+#[test]
+fn a_chief_of_staff_goes_back_to_its_place_once_its_label_is_gone() {
+    let mut core = two_spaces();
+    let mut m = connected(&mut core);
+    let mut tracker = Tracker::default();
+    update(&mut m, &mut core, vec![chief("pi", "t4", Idle)]);
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(list.rows_order, ["t4", "t2", "t1"]);
+
+    update(&mut m, &mut core, vec![agent_of("pi", "t4", Idle)]);
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(list.rows_order, ["t2", "t1", "t4"]);
+    assert!(!row(&list, "t4").chief);
+
+    update(&mut m, &mut core, vec![chief("claude", "t4", Idle)]);
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(list.rows_order, ["t2", "t1", "t4"], "only Pi is a Chief");
+}
+
+#[test]
+fn chiefs_of_staff_go_local_first_then_remote_in_the_cores_machine_order() {
+    let mut core = two_spaces();
+    for (machine, id) in [("devbox", "t9"), ("work-mac", "t8")] {
+        let address = format!("{machine}/{id}");
+        core.terminals
+            .insert(address.clone(), chief("pi", &address, Blocked));
+        core.docs.insert(
+            Some(machine.into()),
+            (
+                doc(vec![named_space(
+                    &format!("sp-{id}"),
+                    machine,
+                    vec![tab(&format!("tb-{id}"), vec![pane(&format!("p-{id}"), id)])],
+                )]),
+                1,
+            ),
+        );
+    }
+    let mut m = connected(&mut core);
+    let views = ["work-mac", "devbox"].map(|name| {
+        let mut view = MachineView {
+            state: MachineState::Connected,
+            ..Default::default()
+        };
+        view.machine.name = name.into();
+        view
+    });
+    drive(&mut m, &mut core, Event::Machines(views.to_vec()));
+    update(&mut m, &mut core, vec![chief("pi", "t4", Idle)]);
+    let mut tracker = Tracker::default();
+    let list = build(&mut tracker, &m, &Opts::default());
+    assert_eq!(
+        list.rows_order,
+        ["t4", "work-mac/t8", "devbox/t9", "t2", "t1"]
+    );
+
+    let hidden: BTreeSet<String> = ["work-mac".to_owned()].into();
+    let list = build(
+        &mut tracker,
+        &m,
+        &Opts {
+            hidden,
+            ..Opts::default()
+        },
+    );
+    assert_eq!(list.rows_order, ["t4", "devbox/t9", "t2", "t1"]);
+}
+
 #[test]
 fn hidden_machines_leave_the_list_and_say_so_when_nothing_is_left() {
     let mut core = two_spaces();
