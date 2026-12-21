@@ -1,0 +1,82 @@
+name: package macos
+
+on:
+  pull_request:
+    paths:
+      - scripts/release-macos
+      - scripts/bundle-macos
+      - scripts/macos-release-tools
+      - scripts/release-signing-dry-run
+      - scripts/darwin-sdk
+      - justfile
+      - .github/actions/darwin-sdk/**
+      - .github/actions/macos-release-tools/**
+      - .github/workflows/package-macos.yml
+      - .github/workflows/release-artifacts.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/*/Cargo.toml
+      - crates/*/build.rs
+      - assets/**
+      - THIRD-PARTY-NOTICES.md
+      - licenses/**
+      - LICENSE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+      - uses: ./.github/actions/darwin-sdk
+      - uses: ./.github/actions/macos-release-tools
+      - name: package, signed with a throwaway identity
+        run: scripts/release-signing-dry-run target/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg-dry-run
+          path: target/dist/*.dmg*
+          retention-days: 7
+
+  notarized:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    environment: signed-release
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+      - uses: ./.github/actions/darwin-sdk
+      - uses: ./.github/actions/macos-release-tools
+      - name: build, sign, notarize
+        env:
+          DEVELOPMENT_ID_CERTIFICATE_BASE64: ${{ secrets.DEVELOPMENT_ID_CERTIFICATE_BASE64 }}
+          DEVELOPMENT_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPMENT_ID_CERTIFICATE_PASSWORD }}
+          DEVELOPER_ID_APPLICATION_IDENTITY: ${{ secrets.DEVELOPER_ID_APPLICATION_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: scripts/release-macos target/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg-notarized
+          path: target/dist/*.dmg*
+          retention-days: 7

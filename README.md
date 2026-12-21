@@ -142,7 +142,7 @@ just run          # open the window on your herdr-core
 just test         # pin check, fmt, clippy, tests and bindings check, as CI runs them
 just snap [scene] # render a scene headless to target/snap/<scene>.png
 just bundle       # build target/release/Horde.app (`just install` installs it)
-just package      # build the release download in target/dist/: the .dmg on a Mac, the tarball on Linux (docs/release.md)
+just package      # build the Linux tarball in target/dist/; `just package-macos` the .dmg, also on Linux (docs/release.md)
 just icon         # regenerate the app icon from assets/icon/herdr-frontend.icon (needs Xcode)
 just e2e          # the full app through every scenario, checked and screenshot (beside Herdr app if installed)
 just ghostty-diff # compare the terminal renderer with Ghostty (macOS: Ghostty windows; Linux: a headless Hyprland output)

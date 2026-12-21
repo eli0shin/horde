@@ -7,6 +7,7 @@ scripts/ci-affected                                 all
 
 .github/workflows/changeset-check.yml               none
 .github/workflows/package-linux.yml                 none
+.github/workflows/package-macos.yml                 none
 .github/workflows/release-artifacts.yml             none
 .github/workflows/rerun-unacquired.yml              none
 .github/workflows/version-check.yml                 none

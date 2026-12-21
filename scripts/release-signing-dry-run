@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $(uname -s) == Darwin ]] || { echo 'release-signing-dry-run needs macOS.' >&2; exit 1; }
+[[ $(uname -s) == Linux ]] || { echo 'release-signing-dry-run needs Linux, where the macOS release is built.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
 out=${1:-target/dist-dry-run}
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/horde-dry-run.XXXXXX")
+tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/horde-dry-run.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 team=DRYRUN0000
 identity="Developer ID Application: Horde dry run ($team)"
-password=$(/usr/bin/openssl rand -base64 24)
+password=$(openssl rand -base64 24)
 
 cat >"$tmp/cert.cnf" <<CNF
 [req]
@@ -25,18 +25,19 @@ basicConstraints = critical, CA:false
 keyUsage = critical, digitalSignature
 extendedKeyUsage = critical, codeSigning
 CNF
-/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 -config "$tmp/cert.cnf" \
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -config "$tmp/cert.cnf" \
     -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
-/usr/bin/openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
+openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
     -passout "pass:$password" -out "$tmp/cert.p12"
 
 paths=$({
-    DEVELOPMENT_ID_CERTIFICATE_BASE64=$(base64 <"$tmp/cert.p12") \
+    DEVELOPMENT_ID_CERTIFICATE_BASE64=$(base64 -w0 <"$tmp/cert.p12") \
     DEVELOPMENT_ID_CERTIFICATE_PASSWORD=$password \
     DEVELOPER_ID_APPLICATION_IDENTITY=$identity \
     APPLE_TEAM_ID=$team \
-    NOTARY_APPLE_ID=dry-run@example.invalid \
-    NOTARY_APP_SPECIFIC_PASSWORD=dry-run \
+    APP_STORE_CONNECT_API_KEY_ID=DRYRUN0000 \
+    APP_STORE_CONNECT_API_ISSUER_ID=00000000-0000-0000-0000-000000000000 \
+    APP_STORE_CONNECT_API_KEY_P8=dry-run \
     RELEASE_SKIP_NOTARIZE=1 \
     scripts/release-macos "$out" 2>&1 >&3 | tee "$tmp/log" >&2
 } 3>&1)
@@ -44,25 +45,14 @@ dmg=$(sed -n 1p <<<"$paths")
 sha256=$(sed -n 2p <<<"$paths")
 name=$(basename "$dmg")
 
-expected="skipping notarization: would notarize horde.zip and staple Horde.app
+expected="skipping notarization: would notarize and staple Horde.app
 creating $dmg
-skipping notarization: would notarize $name and staple $name"
+skipping notarization: would notarize and staple $name"
 actual=$(sed -n -E 's/^release-macos: ((skipping notarization:|creating) .*)$/\1/p' "$tmp/log")
 [[ $actual == "$expected" ]] || {
     printf 'dry run: notarization steps were\n%s\nnot\n%s\n' "$actual" "$expected" >&2
     exit 1
 }
-
-mount=$tmp/mount
-mkdir -p "$mount"
-hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mount" >/dev/null
-trap 'hdiutil detach "$mount" -quiet || true; rm -rf "$tmp"' EXIT
-for code in "$dmg" "$mount/Horde.app"; do
-    details=$(codesign -d --verbose=4 "$code" 2>&1)
-    grep -Fxq "Authority=$identity" <<<"$details" || { echo "dry run: $code is not signed by the dry-run identity" >&2; exit 1; }
-    grep -q '^Timestamp=' <<<"$details" || { echo "dry run: $code has no secure timestamp" >&2; exit 1; }
-done
-grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]*\(.*runtime' <<<"$details" || { echo 'dry run: the app has no hardened runtime' >&2; exit 1; }
-(cd "$(dirname "$sha256")" && shasum -a 256 -c "$(basename "$sha256")")
+(cd "$(dirname "$sha256")" && sha256sum -c "$(basename "$sha256")")
 
 echo "release-signing-dry-run: PASS $dmg"

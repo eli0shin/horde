@@ -70,11 +70,15 @@ ghostty-diff *screens:
 bundle:
     scripts/bundle-macos
 
-# Build the release download and its .sha256 into target/dist.
+# Build the Linux download and its .sha256 into target/dist (on Linux).
 package:
-    {{ if os() == "linux" { "scripts/release-linux" } else { "scripts/release-macos" } }}
+    scripts/release-linux
 
-# Dry-run `just package`'s signing with a throwaway identity, into target/dist-dry-run/.
+# Build the macOS .dmg and its .sha256 into target/dist (on Linux, against Apple's macOS SDK).
+package-macos:
+    scripts/release-macos
+
+# Dry-run `just package-macos`'s signing with a throwaway identity, into target/dist-dry-run/.
 package-dry-run:
     scripts/release-signing-dry-run
 

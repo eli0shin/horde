@@ -31,6 +31,8 @@ ar=$(newest_llvm_tool llvm-ar)
 [[ -n $ar ]] || fail 'needs llvm-ar (the llvm package)'
 lipo=$(newest_llvm_tool llvm-lipo)
 [[ -n $lipo ]] || fail 'needs llvm-lipo (the llvm package)'
+otool=$(newest_llvm_tool llvm-otool)
+[[ -n $otool ]] || fail 'needs llvm-otool (the llvm package)'
 
 xmac=$dir/xmac-$XMAC_BUILD
 if [[ ! -x $xmac ]]; then
@@ -55,3 +57,4 @@ echo "CC_aarch64_apple_darwin=$sdk/bin/arm64-apple-darwin-cc"
 echo "CXX_aarch64_apple_darwin=$sdk/bin/arm64-apple-darwin-c++"
 echo "AR_aarch64_apple_darwin=$ar"
 echo "LIPO=$lipo"
+echo "OTOOL=$otool"
