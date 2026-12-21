@@ -113,7 +113,9 @@ fn link_xcframework(cache: &Path, out: &Path, lib: &Path) -> PathBuf {
         .arg("-d")
         .arg(&dest));
     let slice = dest.join(SLICE);
-    run(Command::new("lipo")
+    println!("cargo:rerun-if-env-changed=LIPO");
+    let lipo = env::var_os("LIPO").unwrap_or_else(|| "lipo".into());
+    run(Command::new(lipo)
         .arg(slice.join("libghostty-vt.a"))
         .args(["-thin", arch, "-output"])
         .arg(lib.join("libghostty-vt.a")));

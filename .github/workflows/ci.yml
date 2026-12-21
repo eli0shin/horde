@@ -27,6 +27,7 @@ jobs:
       macos-e2e: ${{ steps.affected.outputs.macos-e2e }}
       ios: ${{ steps.affected.outputs.ios }}
       tagged-build: ${{ steps.affected.outputs.tagged-build }}
+      darwin: ${{ steps.affected.outputs.darwin }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,6 +79,20 @@ jobs:
           cache: tagged-build
       - name: just tagged-build
         run: just tagged-build
+
+  darwin:
+    needs: changes
+    if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && (needs.changes.result != 'success' || needs.changes.outputs.darwin == 'true') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: darwin
+      - uses: ./.github/actions/darwin-sdk
+      - name: just darwin-check
+        run: just darwin-check
 
   macos:
     needs: changes

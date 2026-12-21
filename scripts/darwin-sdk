@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $(uname -s) == Linux ]] || { echo 'darwin-sdk needs Linux; a Mac builds for aarch64-apple-darwin as is.' >&2; exit 1; }
+(($# == 1)) || { echo 'usage: scripts/darwin-sdk <dir>' >&2; exit 2; }
+
+fail() {
+    echo "darwin-sdk: $*" >&2
+    exit 1
+}
+
+XMAC_BUILD=15a873d4b961
+SDK=26.5
+
+dir=$(mkdir -p "$1" && cd "$1" && pwd)
+case $(uname -m) in
+    x86_64) xmac_name=xmac-linux-x64 xmac_sha=5b0af73a7d1d79d5944f15fafcae79d61c502f9e9912c877d88841845ea1c1a7 ;;
+    aarch64) xmac_name=xmac-linux-arm64 xmac_sha=87451d1068b256034f4d5a5cab263180364bdd0041ac3958780a0d3c01e24492 ;;
+    *) fail "no xmac build for $(uname -m)" ;;
+esac
+for tool in curl sha256sum xz bzip2 unzip clang; do
+    command -v "$tool" >/dev/null 2>&1 || fail "needs $tool, which isn't on PATH"
+done
+
+newest_llvm_tool() {
+    command -v "$1" 2>/dev/null || find /usr/lib -maxdepth 3 -path "/usr/lib/llvm-*/bin/$1" 2>/dev/null | sort -V | tail -1
+}
+lld=$(newest_llvm_tool ld64.lld)
+[[ -n $lld ]] || fail 'needs ld64.lld (the lld package)'
+ar=$(newest_llvm_tool llvm-ar)
+[[ -n $ar ]] || fail 'needs llvm-ar (the llvm package)'
+lipo=$(newest_llvm_tool llvm-lipo)
+[[ -n $lipo ]] || fail 'needs llvm-lipo (the llvm package)'
+
+xmac=$dir/xmac-$XMAC_BUILD
+if [[ ! -x $xmac ]]; then
+    curl -fsSL --retry 3 "https://github.com/jarred-sumner/xmac/releases/download/$XMAC_BUILD/$xmac_name" -o "$xmac.part"
+    echo "$xmac_sha  $xmac.part" | sha256sum -c - >&2
+    chmod +x "$xmac.part"
+    mv "$xmac.part" "$xmac"
+fi
+
+sdk=$dir/sdk-$SDK
+if [[ ! -x $sdk/bin/arm64-apple-darwin-cc ]]; then
+    rm -rf "$sdk"
+    "$xmac" --cache-dir "$dir/cache" splat --accept-license --sdk "$SDK" --output "$sdk" >&2
+    rm -rf "$dir/cache"
+fi
+sdkroot=$(cd "$sdk/SDKs/MacOSX$SDK.sdk" && pwd)
+
+echo "SDKROOT=$sdkroot"
+echo "XMAC_LLD=$lld"
+echo "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$sdk/bin/arm64-apple-darwin-cc"
+echo "CC_aarch64_apple_darwin=$sdk/bin/arm64-apple-darwin-cc"
+echo "CXX_aarch64_apple_darwin=$sdk/bin/arm64-apple-darwin-c++"
+echo "AR_aarch64_apple_darwin=$ar"
+echo "LIPO=$lipo"

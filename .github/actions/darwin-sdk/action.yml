@@ -1,0 +1,20 @@
+name: darwin-sdk
+description: >
+  What a Linux job needs to build Horde for aarch64-apple-darwin: clang, lld and llvm-ar, the darwin
+  Rust target, and Apple's macOS SDK fetched by xmac (scripts/darwin-sdk), with cargo's linker and
+  cc-rs pointed at them through the job's environment. It adds the target to the toolchain
+  rust-toolchain.toml pins, so it runs after that toolchain is installed.
+
+runs:
+  using: composite
+  steps:
+    - name: packages
+      uses: ./.github/actions/packages
+      with:
+        packages: clang lld llvm unzip
+    - name: darwin target
+      shell: bash
+      run: rustup target add aarch64-apple-darwin
+    - name: macOS SDK
+      shell: bash
+      run: scripts/darwin-sdk "$RUNNER_TEMP/darwin-sdk" | tee -a "$GITHUB_ENV"
