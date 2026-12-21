@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.12.0
+
+### Minor Changes
+
+- [#246](https://github.com/eli0shin/horde/pull/246) [`86d8207`](https://github.com/eli0shin/horde/commit/86d8207c7e7eb9765560dc2413f2a00fd29f3b38) Thanks [@eli0shin](https://github.com/eli0shin)! - The Chief of Staff sits at the very top of the agents list, above Pinned and every section, with a "chief of staff" chip. With several, this computer's Chief comes first, then other machines' Chiefs in the order herdr-core lists the machines. A Chief whose role ends goes back to its usual place.
+
 ## 0.11.8
 
 ### Patch Changes
