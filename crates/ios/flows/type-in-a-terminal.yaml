@@ -1,0 +1,17 @@
+appId: com.eli0shin.horde
+name: Type in a terminal
+---
+- takeScreenshot: launched
+# On iPhone the Agents drawer opens over the terminal; a tap beside it closes it.
+- tapOn:
+    point: "96%,50%"
+- waitForAnimationToEnd
+- takeScreenshot: attached
+- tapOn:
+    point: "50%,35%"
+- waitForAnimationToEnd
+- takeScreenshot: keyboard
+- inputText: "echo horde-$((6*7))"
+- pressKey: Enter
+- waitForAnimationToEnd
+- takeScreenshot: typed

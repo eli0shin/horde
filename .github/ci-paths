@@ -16,6 +16,7 @@ scripts/ci-affected                                 all
 Cargo.toml                                          all
 Cargo.lock                                          all
 rust-toolchain.toml                                 all
+.cargo/config.toml                                  ios
 justfile                                            all
 crates/*/Cargo.toml                                 all
 crates/*/build.rs                                   all
@@ -27,6 +28,8 @@ scripts/sync-version                                linux macos
 scripts/check-tagged-build                          tagged-build
 scripts/headless-wayland                            linux-e2e
 scripts/bundle-ios                                  ios
+scripts/ios-frostline                               ios
+scripts/ios_seed_core.py                            ios
 scripts/darwin-sdk                                  darwin
 scripts/rerun-unacquired                            linux
 scripts/rerun_unacquired_test.py                    linux
@@ -64,6 +67,7 @@ crates/*/tests/**                                   linux macos darwin
 crates/app/examples/**                              linux macos darwin
 crates/*/src/**/tests.rs                            linux macos darwin
 
+crates/ios/flows/**                                 ios
 crates/ios/**                                       linux macos ios darwin
 
 crates/app/**                                       app

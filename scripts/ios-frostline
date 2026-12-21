@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+usage() { echo 'usage: scripts/ios-frostline APP OUT  (HERDR_TEST_HC names herdr-core)' >&2; exit 2; }
+(($# == 2)) || usage
+[[ $(uname -s)-$(uname -m) == Linux-aarch64 ]] || { echo 'ios-frostline needs arm64 Linux with Frostline.' >&2; exit 1; }
+command -v frostline >/dev/null || { echo 'ios-frostline needs Frostline (frostline.sh).' >&2; exit 1; }
+cd "$(dirname "$0")/.." || exit 1
+app=$(cd "$1" && pwd) || usage
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+hc=${HERDR_TEST_HC:?HERDR_TEST_HC names herdr-core}
+flow=$PWD/crates/ios/flows/type-in-a-terminal.yaml
+port=2222
+want='horde-42'
+
+for var in $(compgen -e); do [[ $var == HC_* ]] && unset "$var"; done
+scratch=$(mktemp -d /tmp/horde-ios.XXXXXX)
+core_env=(
+    HC_SESSION="test-ios-$$" SHELL=/bin/bash
+    XDG_STATE_HOME="$scratch/core/state" XDG_CONFIG_HOME="$scratch/core/config"
+    XDG_RUNTIME_DIR="$scratch/core/run" XDG_DATA_HOME="$scratch/core/data" XDG_CACHE_HOME="$scratch/core/cache"
+)
+mkdir -p "$scratch"/core/{state,config,run,data,cache} "$scratch/home" "$scratch/ssh"
+chmod 700 "$scratch/core/run"
+hcx() { env "${core_env[@]}" "$hc" "$@"; }
+
+start=$SECONDS
+: >"$out/times.tsv"
+mark() { printf '%s\t%s\n' "$1" "$((SECONDS - start))" >>"$out/times.tsv"; echo "== $1 at $((SECONDS - start)) s"; }
+failures=()
+fail() { failures+=("$1"); echo "FAIL: $1" >&2; }
+shot() {
+    frostline look --out "$out/$1.png" --scale native >/dev/null 2>&1 || echo "no screenshot $1" >&2
+    tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
+}
+cleanup() {
+    frostline logs --run last --native --tail 400 >"$out/app-stderr.json" 2>&1
+    frostline autopsy >"$out/autopsy.json" 2>&1
+    frostline down --all --wait >/dev/null 2>&1
+    [[ -f $scratch/ssh/sshd.pid ]] && kill "$(cat "$scratch/ssh/sshd.pid")" 2>/dev/null
+    hcx server stop >/dev/null 2>&1
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+
+terminal=$(env "${core_env[@]}" python3 -I scripts/ios_seed_core.py "$hc" "$scratch/home") ||
+    { echo 'ios-frostline: seeding the core failed' >&2; exit 1; }
+mark seeded
+
+ssh-keygen -q -t ed25519 -N '' -f "$scratch/ssh/host_key"
+ssh-keygen -q -t ed25519 -N '' -C 'Horde on Frostline' -f "$scratch/ssh/app_key"
+cp "$scratch/ssh/app_key.pub" "$scratch/ssh/authorized_keys"
+cat >"$scratch/ssh/sshd_config" <<EOF
+Port $port
+ListenAddress 127.0.0.1
+HostKey $scratch/ssh/host_key
+AuthorizedKeysFile $scratch/ssh/authorized_keys
+PidFile $scratch/ssh/sshd.pid
+UsePAM no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+StrictModes no
+AllowUsers $(id -un)
+EOF
+/usr/sbin/sshd -f "$scratch/ssh/sshd_config" -E "$out/sshd.log" || { echo 'ios-frostline: sshd did not start' >&2; exit 1; }
+ssh -i "$scratch/ssh/app_key" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes \
+    127.0.0.1 "$(printf '%q ' env "${core_env[@]}" "$hc" ls --json)" >/dev/null ||
+    { echo 'ios-frostline: ssh to the private sshd failed' >&2; exit 1; }
+mark sshd
+
+horde=$scratch/app/horde
+mkdir -p "$horde/state/ssh" "$horde/config"
+cp "$scratch/ssh/app_key" "$horde/state/ssh/id_ed25519"
+python3 -I - "$horde/state/machines.json" "$(id -un)" "$port" "$(printf '%q ' env "${core_env[@]}" "$hc" connect)" <<'EOF'
+import json, sys
+path, user, port, command = sys.argv[1:]
+machine = {"name": "runner", "host": "127.0.0.1", "port": int(port), "user": user, "command": command}
+open(path, "w").write(json.dumps({"list": [machine], "last": "runner"}, indent=2))
+EOF
+
+frostline app add "$app" --no-warm --json >"$out/app-add.json" 2>&1 || { cat "$out/app-add.json" >&2; exit 1; }
+frostline state push Horde "$horde" "Library/Application Support/" --to home --json >"$out/state-push.json" 2>&1 ||
+    { cat "$out/state-push.json" >&2; exit 1; }
+frostline up Horde --json >"$out/up.json" 2>&1 || { tail -c 2000 "$out/up.json" >&2; shot up-failed; exit 1; }
+mark up
+shot 01-launched
+
+# A shader compile that outlasts the app's wait leaves it unable to draw; the compiler caches the
+# shader anyway, so a relaunch once it's done draws.
+wait_attached() {
+    for _ in $(seq "$1"); do
+        hcx get "$terminal" --json >"$out/terminal.json" 2>/dev/null
+        python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("cols") == 200)' "$out/terminal.json" && return 0
+        frostline logs --native --cursor "$logged" --grep "herdr-frontend-ios: can't draw" --json 2>/dev/null |
+            python3 -I -c 'import json,sys; sys.exit(not json.load(sys.stdin).get("lines"))' && return 1
+        sleep 1
+    done
+    return 1
+}
+attached=0
+logged=0
+for try in 1 2 3; do
+    if wait_attached 120; then attached=1; break; fi
+    ((try < 3)) || break
+    echo "== no pane attached on try $try; relaunching once the shader compiler is done"
+    sleep 90
+    logged=$(frostline logs --native --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("size", 0))') || logged=0
+    frostline relaunch --json >"$out/relaunch-$try.json" 2>&1 || break
+    mark "relaunched-$try"
+done
+((attached)) || { fail 'the app never attached the pane'; exit 1; }
+mark attached
+sleep 3
+shot 02-attached
+
+frostline record "$out/take" --background --video --fps 15 --seconds 90 --quiet >/dev/null 2>&1 || echo 'no recording' >&2
+frostline test flow "$flow" --output "$out/flow" >"$out/flow.json" 2>&1 || fail 'the flow failed'
+mark flow
+
+printed=0
+for _ in $(seq 30); do
+    hcx read "$terminal" >"$out/terminal.txt" 2>/dev/null
+    grep -qx "$want" "$out/terminal.txt" && { printed=1; break; }
+    sleep 1
+done
+((printed)) || fail "the core's terminal never printed $want"
+sleep 2
+shot 03-typed
+grep -q "$want" "$out/03-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show $want"
+grep -q 'bash-' "$out/03-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the shell's prompt"
+frostline record --stop "$out/take" >/dev/null 2>&1 || true
+mark finished
+
+((${#failures[@]} == 0))

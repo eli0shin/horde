@@ -306,6 +306,9 @@ The one-time setup in App Store Connect, done once by the account holder:
 
 - CI's `macos` job (macOS 27, Xcode 27) checks that the app builds for an iPhone and the
   simulator.
+- CI's `ios (simulator)` job runs that simulator build in Frostline on a Linux runner, types
+  in a terminal on an isolated core over SSH, and checks the screen (`docs/ci.md` "The iOS
+  simulator on Linux"). `just ios-frostline` runs it on any arm64 Linux machine with Frostline.
 - `HORDE_IOS_TRACE=1` in the app's environment (`xcrun devicectl device process launch
   --console --environment-variables '{"HORDE_IOS_TRACE":"1"}' com.eli0shin.horde`)
   prints, on stderr, the times from a return to the app or a network change to the core
