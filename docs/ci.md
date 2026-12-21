@@ -20,7 +20,7 @@ before and after ticket 083.
 | `tagged-build` | `ubuntu-latest` | `just tagged-build`: libghostty-vt's Zig build at a release tag | `tagged-build` |
 | `darwin` | `ubuntu-24.04-arm` | `just darwin-check`: clippy for `aarch64-apple-darwin` and a release build of the app, linked against Apple's macOS SDK ([Compiling for macOS on Linux](#compiling-for-macos-on-linux)) | `darwin`, saved |
 | `macos` (advisory) | `xcode-27` | `just test-build`, `just test`, `just ios-check` (clippy for an iPhone and the simulator, the simulator bundle), then `just e2e --app frontend` in the runner's desktop, alone | `macos-ios`, saved |
-| `ios (simulator)` (advisory) | `ubuntu-24.04-arm` | `just ios-frostline`: the `macos` job's simulator bundle in [Frostline](https://github.com/Crowd-Volt/frostline), driven against an isolated core ([The iOS simulator on Linux](#the-ios-simulator-on-linux)) | none |
+| `ios (simulator)` (advisory) | `ubuntu-24.04-arm` | `just ios-sim-app`, the simulator bundle built on Linux, then `just ios-frostline`: that bundle in [Frostline](https://github.com/Crowd-Volt/frostline), driven against an isolated core ([The iOS simulator on Linux](#the-ios-simulator-on-linux)) | `ios-sim`, saved |
 | `changeset` | `ubuntu-latest` | `changeset status` | none |
 | `versions agree` | `ubuntu-latest` | That the version files agree, on the version PR only | none |
 
@@ -52,10 +52,9 @@ only job that runs the macOS code, which no Linux runner can.
 
 ## The iOS simulator on Linux
 
-`ios (simulator)` runs the simulator bundle `just ios-check` built in `macos` (the
-`ios-simulator-app` artifact) in Frostline, Apple's iOS 26.5 simulator runtime on Darling, on an
-iPhone 17. It waits for `macos`, so it runs only when a Mac runner did, and it's advisory too
-(`continue-on-error`): Frostline is alpha. `scripts/ios-frostline` starts an isolated core with
+`ios (simulator)` builds the simulator bundle on its own Linux runner (`just ios-sim-app`) and runs
+it in Frostline, Apple's iOS 26.5 simulator runtime on Darling, on an iPhone 17. No Mac job is in
+its path. It's advisory (`continue-on-error`): Frostline is alpha. `scripts/ios-frostline` starts an isolated core with
 one bash pane, a private sshd on 127.0.0.1 with the app's key, and the app with that machine in
 its `machines.json`; it then runs `crates/ios/flows/type-in-a-terminal.yaml` (Maestro, so a Mac
 runs it too) and checks the core's terminal and the screen's text (tesseract) for the echo.
@@ -66,6 +65,13 @@ runs it too) and checks the core's terminal and the screen's text (tesseract) fo
 - **Metal is drawn on the CPU.** Rune's glyph-outline shader doesn't translate, so text draws from
   the atlas. A shader compile can outlast the app's 20 s wait and leave it unable to draw; the
   script relaunches it once the compiler's cache has the shader.
+- **The build** uses Xcode 27.3's SDKs from the private `eli0shin/xcode-sdk`, which AeroSpace
+  uses too, cloned with the read-only deploy key in the `XCODE_SDK_DEPLOY_KEY` repository secret
+  (a fork's PR gets no secrets, so the job fails there), and xtool's published release.
+  `scripts/ios-sdk` fetches both on every run, never caching or uploading them, and points cargo at
+  clang with `ld64.lld`. `scripts/bundle-ios` uses xtool's `actool` and `codesign` in place of
+  Xcode's. xtool's `actool` compiles asset catalogs, not Icon Composer's `.icon`, so the icon is
+  flattened to one 1024 px PNG: the home screen shows it without the layered glass rendering.
 - **Timings** (ticket 141, 5 runs): about 4 min 30 s to 7 min a job. Apple's 8.5 GB runtime
   downloads and unpacks in 1.5 to 2.3 minutes, the install in 2.7 to 4.2, the launch in 1 to 1.8,
   and the flow in 10 s. Frostline takes about 23 GB of the runner's 106 GB free.
@@ -282,8 +288,9 @@ Its three steps each paid for a full compile (25+ minutes on PR #159's run 46794
 - **Only `main` saves the Cargo caches.** A PR restores main's and saves nothing, so PRs can't evict
   main's caches and the total stays around 3 GB: `macos-ios` 1.2 GB (the macOS build and both iOS
   targets'), `linux` 0.86 GB,
-  `tagged-build` 0.34 GB, plus `darwin` (the `darwin` job's clippy and release build), the
-  libghostty-vt and apt caches. The macOS SDK is never cached. A PR that changes `Cargo.lock`
+  `tagged-build` 0.34 GB, plus `darwin` (the `darwin` job's clippy and release build), `ios-sim`
+  (the simulator build on Linux), the libghostty-vt and apt caches. The macOS SDK, the Xcode subset
+  and xtool are never cached. A PR that changes `Cargo.lock`
   restores main's cache by its prefix and builds only the dependencies that changed.
 - **Jobs that build the same thing share one cache.** `check` and `e2e (linux)` both use `linux`,
   and `macos` holds both macOS builds and the iOS targets' in `macos-ios`: `just e2e`'s build is a

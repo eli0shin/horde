@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $(uname -s) == Linux ]] || { echo 'ios-sdk needs Linux; a Mac builds for the simulator with Xcode.' >&2; exit 1; }
+(($# == 1)) || { echo 'usage: scripts/ios-sdk <dir>  (XCODE_SDK_DEPLOY_KEY: a key that reads eli0shin/xcode-sdk)' >&2; exit 2; }
+
+fail() {
+    echo "ios-sdk: $*" >&2
+    exit 1
+}
+
+XCODE=27.3-27C47
+XCODE_SDK_REPO=git@github.com:eli0shin/xcode-sdk.git
+XTOOL=2.0.0-beta.5
+
+dir=$(mkdir -p "$1" && cd "$1" && pwd)
+case $(uname -m) in
+    x86_64) xtool_name=xtool-x86_64.AppImage xtool_sha=40f3e09574912254486c3f27456618409e7cb305b1997e59ddbe09b4f42f14b9 ;;
+    aarch64) xtool_name=xtool-aarch64.AppImage xtool_sha=7078c51d8e55fc42df406609608a69cd7f6099c485adfd1d6292122d331bca11 ;;
+    *) fail "no xtool build for $(uname -m)" ;;
+esac
+for tool in git ssh curl sha256sum zstd tar clang; do
+    command -v "$tool" >/dev/null 2>&1 || fail "needs $tool, which isn't on PATH"
+done
+
+newest_llvm_tool() {
+    command -v "$1" 2>/dev/null || find /usr/lib -maxdepth 3 -path "/usr/lib/llvm-*/bin/$1" 2>/dev/null | sort -V | tail -1
+}
+lld=$(newest_llvm_tool ld64.lld)
+[[ -n $lld ]] || fail 'needs ld64.lld (the lld package)'
+ar=$(newest_llvm_tool llvm-ar)
+[[ -n $ar ]] || fail 'needs llvm-ar (the llvm package)'
+
+xcode=$dir/xcode-$XCODE/Xcode.app
+if [[ ! -f $xcode/Contents/version.plist ]]; then
+    start=$SECONDS
+    rm -rf "$dir/xcode-$XCODE" "$dir/xcode-sdk"
+    key=
+    if [[ -n ${XCODE_SDK_DEPLOY_KEY:-} ]]; then
+        key=$(mktemp "${RUNNER_TEMP:-/tmp}/xcode-sdk-key.XXXXXX")
+        printf '%s\n' "$XCODE_SDK_DEPLOY_KEY" >"$key"
+        export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+    fi
+    git clone -q --depth 1 --filter=blob:none --sparse "$XCODE_SDK_REPO" "$dir/xcode-sdk" >&2 ||
+        { [[ -n $key ]] && rm -f "$key"; fail "couldn't clone $XCODE_SDK_REPO (XCODE_SDK_DEPLOY_KEY names a key that reads it)"; }
+    git -C "$dir/xcode-sdk" sparse-checkout set "$XCODE" >&2
+    [[ -n $key ]] && rm -f "$key"
+    (cd "$dir/xcode-sdk/$XCODE" && sha256sum -c --quiet SHA256SUMS) >&2
+    mkdir -p "$dir/xcode-$XCODE.part"
+    cat "$dir/xcode-sdk/$XCODE"/Xcode.tar.zst.part-* | zstd -d -q | tar -xf - -C "$dir/xcode-$XCODE.part"
+    rm -rf "$dir/xcode-sdk"
+    mv "$dir/xcode-$XCODE.part" "$dir/xcode-$XCODE"
+    echo "ios-sdk: Xcode $XCODE fetched and unpacked in $((SECONDS - start)) s" >&2
+fi
+sdkroot=$xcode/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk
+[[ -f $sdkroot/SDKSettings.json ]] || fail "$xcode has no iPhoneSimulator SDK"
+
+xtool=$dir/xtool-$XTOOL/AppRun
+if [[ ! -x $xtool ]]; then
+    start=$SECONDS
+    rm -rf "$dir/xtool-$XTOOL" "$dir/squashfs-root"
+    curl -fsSL --retry 3 "https://github.com/xtool-org/xtool/releases/download/$XTOOL/$xtool_name" -o "$dir/$xtool_name"
+    echo "$xtool_sha  $dir/$xtool_name" | sha256sum -c - >&2
+    chmod +x "$dir/$xtool_name"
+    (cd "$dir" && "./$xtool_name" --appimage-extract >/dev/null)
+    rm "$dir/$xtool_name"
+    mv "$dir/squashfs-root" "$dir/xtool-$XTOOL"
+    echo "ios-sdk: xtool $XTOOL set up in $((SECONDS - start)) s" >&2
+fi
+
+mkdir -p "$dir/bin"
+cc=$dir/bin/arm64-apple-ios-simulator-cc
+cat >"$cc" <<EOF
+#!/usr/bin/env bash
+exec clang --target=arm64-apple-ios-simulator -isysroot "$sdkroot" -fuse-ld=lld -B"$(dirname "$lld")" "\$@"
+EOF
+chmod +x "$cc"
+
+echo "XTL_XCODE_APP=$xcode"
+echo "XTOOL=$xtool"
+echo "SDKROOT=$sdkroot"
+echo "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_LINKER=$cc"
+echo "CC_aarch64_apple_ios_sim=$cc"
+echo "AR_aarch64_apple_ios_sim=$ar"

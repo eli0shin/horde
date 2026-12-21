@@ -30,6 +30,7 @@ scripts/headless-wayland                            linux-e2e
 scripts/bundle-ios                                  ios
 scripts/ios-frostline                               ios
 scripts/ios_seed_core.py                            ios
+scripts/ios-sdk                                     ios
 scripts/darwin-sdk                                  darwin
 scripts/rerun-unacquired                            linux
 scripts/rerun_unacquired_test.py                    linux
