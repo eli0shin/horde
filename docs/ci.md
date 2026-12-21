@@ -72,9 +72,12 @@ runs it too) and checks the core's terminal and the screen's text (tesseract) fo
   clang with `ld64.lld`. `scripts/bundle-ios` uses xtool's `actool` and `codesign` in place of
   Xcode's. xtool's `actool` compiles asset catalogs, not Icon Composer's `.icon`, so the icon is
   flattened to one 1024 px PNG: the home screen shows it without the layered glass rendering.
-- **Timings** (ticket 141, 5 runs): about 4 min 30 s to 7 min a job. Apple's 8.5 GB runtime
-  downloads and unpacks in 1.5 to 2.3 minutes, the install in 2.7 to 4.2, the launch in 1 to 1.8,
-  and the flow in 10 s. Frostline takes about 23 GB of the runner's 106 GB free.
+- **Timings** (ticket 142, PR #252, no `ios-sim` cache yet): about 10.5 min a job. The Xcode
+  subset is fetched and unpacked in 9 s, xtool set up in 1 s, the whole `ios-sdk` step in 37 s;
+  the simulator build and bundle in 3 min 54 s, Frostline's setup in 3 min 32 s and the drive in
+  1 min 47 s. In Frostline (ticket 141, 5 runs), Apple's 8.5 GB runtime downloads and unpacks in
+  1.5 to 2.3 minutes, the install in 2.7 to 4.2, the launch in 1 to 1.8, and the flow in 10 s.
+  Frostline takes about 23 GB of the runner's 106 GB free.
 
 ## Compiling for macOS on Linux
 
