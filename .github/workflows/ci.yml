@@ -98,6 +98,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && (needs.changes.result != 'success' || needs.changes.outputs.macos == 'true' || needs.changes.outputs.macos-e2e == 'true' || needs.changes.outputs.ios == 'true') }}
     runs-on: xcode-27
+    outputs:
+      simulator-app: ${{ steps.ios.outcome }}
     env:
       HERDR_NO_DRAWN_FRAMES: "1"
       RUN_MACOS_TESTS: ${{ needs.changes.result != 'success' || needs.changes.outputs.macos == 'true' }}
@@ -157,7 +159,7 @@ jobs:
   ios-simulator:
     name: ios (simulator)
     needs: [changes, macos]
-    if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && needs.macos.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.ios == 'true') }}
+    if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && needs.macos.outputs.simulator-app == 'success' }}
     runs-on: ubuntu-24.04-arm
     continue-on-error: true
     timeout-minutes: 40

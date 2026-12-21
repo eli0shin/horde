@@ -92,18 +92,20 @@ wait_attached() {
     for _ in $(seq "$1"); do
         hcx get "$terminal" --json >"$out/terminal.json" 2>/dev/null
         python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("cols") == 200)' "$out/terminal.json" && return 0
-        frostline logs --native --grep "herdr-frontend-ios: can't draw" --json 2>/dev/null |
+        frostline logs --native --cursor "$logged" --grep "herdr-frontend-ios: can't draw" --json 2>/dev/null |
             python3 -I -c 'import json,sys; sys.exit(not json.load(sys.stdin).get("lines"))' && return 1
         sleep 1
     done
     return 1
 }
 attached=0
+logged=0
 for try in 1 2 3; do
     if wait_attached 120; then attached=1; break; fi
     ((try < 3)) || break
     echo "== no pane attached on try $try; relaunching once the shader compiler is done"
     sleep 90
+    logged=$(frostline logs --native --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("size", 0))') || logged=0
     frostline relaunch --json >"$out/relaunch-$try.json" 2>&1 || break
     mark "relaunched-$try"
 done
