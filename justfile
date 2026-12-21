@@ -117,6 +117,10 @@ ios-check:
     IPHONEOS_DEPLOYMENT_TARGET=$(scripts/bundle-ios deployment-target) cargo clippy --locked -p herdr-frontend-ios --target aarch64-apple-ios-sim -- -D warnings
     scripts/bundle-ios sim >/dev/null
 
+# Drive a simulator build in Frostline on arm64 Linux, against an isolated core over a local sshd, as CI's `ios (simulator)` does.
+ios-frostline app="target/ios/sim-debug/Horde.app" out="target/ios-frostline":
+    scripts/ios-frostline {{quote(app)}} {{quote(out)}}
+
 # Build the iOS app for the simulator and open it there.
 ios-sim simulator="":
     scripts/ios-sim {{quote(simulator)}}

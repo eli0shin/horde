@@ -20,6 +20,7 @@ before and after ticket 083.
 | `tagged-build` | `ubuntu-latest` | `just tagged-build`: libghostty-vt's Zig build at a release tag | `tagged-build` |
 | `darwin` | `ubuntu-24.04-arm` | `just darwin-check`: clippy for `aarch64-apple-darwin` and a release build of the app, linked against Apple's macOS SDK ([Compiling for macOS on Linux](#compiling-for-macos-on-linux)) | `darwin`, saved |
 | `macos` (advisory) | `xcode-27` | `just test-build`, `just test`, `just ios-check` (clippy for an iPhone and the simulator, the simulator bundle), then `just e2e --app frontend` in the runner's desktop, alone | `macos-ios`, saved |
+| `ios (simulator)` (advisory) | `ubuntu-24.04-arm` | `just ios-frostline`: the `macos` job's simulator bundle in [Frostline](https://github.com/Crowd-Volt/frostline), driven against an isolated core ([The iOS simulator on Linux](#the-ios-simulator-on-linux)) | none |
 | `changeset` | `ubuntu-latest` | `changeset status` | none |
 | `versions agree` | `ubuntu-latest` | That the version files agree, on the version PR only | none |
 
@@ -48,6 +49,26 @@ repository has no branch protection, so "advisory" means whoever merges doesn't 
 no job and no release needs it. It still runs on every PR and on `main` when a runner picks it up,
 it's still re-run when GitHub never started it, and a failure in it is a failure to fix: it's the
 only job that runs the macOS code, which no Linux runner can.
+
+## The iOS simulator on Linux
+
+`ios (simulator)` runs the simulator bundle `just ios-check` built in `macos` (the
+`ios-simulator-app` artifact) in Frostline, Apple's iOS 26.5 simulator runtime on Darling, on an
+iPhone 17. It waits for `macos`, so it runs only when a Mac runner did, and it's advisory too
+(`continue-on-error`): Frostline is alpha. `scripts/ios-frostline` starts an isolated core with
+one bash pane, a private sshd on 127.0.0.1 with the app's key, and the app with that machine in
+its `machines.json`; it then runs `crates/ios/flows/type-in-a-terminal.yaml` (Maestro, so a Mac
+runs it too) and checks the core's terminal and the screen's text (tesseract) for the echo.
+
+- **SHA3.** Darling answers no `hw.optional` sysctls and cpufeatures panics without them, so
+  `.cargo/config.toml` builds the simulator target with `+sha3`. Never a device build: iOS 18
+  runs on A12, which has none.
+- **Metal is drawn on the CPU.** Rune's glyph-outline shader doesn't translate, so text draws from
+  the atlas. A shader compile can outlast the app's 20 s wait and leave it unable to draw; the
+  script relaunches it once the compiler's cache has the shader.
+- **Timings** (ticket 141, 5 runs): about 4 min 30 s to 7 min a job. Apple's 8.5 GB runtime
+  downloads and unpacks in 1.5 to 2.3 minutes, the install in 2.7 to 4.2, the launch in 1 to 1.8,
+  and the flow in 10 s. Frostline takes about 23 GB of the runner's 106 GB free.
 
 ## Compiling for macOS on Linux
 

@@ -41,24 +41,7 @@ runs:
     - name: libghostty-vt cache folder
       shell: bash
       run: echo "GHOSTTY_VT_CACHE_DIR=$RUNNER_TEMP/ghostty-vt-sys" >> "$GITHUB_ENV"
-    - name: herdr-core
-      shell: bash
-      env:
-        HC_VERSION: 0.1.23
-      run: |
-        case "$(uname -s)-$(uname -m)" in
-          Linux-x86_64) target=linux-x86_64 sha=c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d ;;
-          Linux-aarch64) target=linux-aarch64 sha=7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d ;;
-          Darwin-arm64) target=macos-aarch64 sha=42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09 ;;
-          *) echo "no hc build for $(uname -s) $(uname -m)" >&2; exit 1 ;;
-        esac
-        dir="$RUNNER_TEMP/herdr-core"
-        mkdir -p "$dir"
-        curl -fsSL "https://releases.herdr.dev/core/$HC_VERSION/herdr-core-$target.tar.gz" -o "$dir/hc.tar.gz"
-        echo "$sha  $dir/hc.tar.gz" | shasum -a 256 -c -
-        tar -xzf "$dir/hc.tar.gz" -C "$dir"
-        "$dir/herdr-core" --version
-        echo "HERDR_TEST_HC=$dir/herdr-core" >> "$GITHUB_ENV"
+    - uses: ./.github/actions/herdr-core
     - uses: extractions/setup-just@v4
       with:
         just-version: 1.59.0
