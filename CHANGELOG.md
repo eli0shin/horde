@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.14.0
+
+### Minor Changes
+
+- [#255](https://github.com/eli0shin/horde/pull/255) [`fae48fa`](https://github.com/eli0shin/horde/commit/fae48fa034494e01678b4dc0b18ddb40690dfd7a) Thanks [@eli0shin](https://github.com/eli0shin)! - Clicking a relative file link, such as `notes/plan.md:42`, opens the file in Neovim at that line. Horde looks for it in the folder the pane's program runs in, on the pane's machine. When there's no such file, a toast shows the path and folder it tried, and the program gets the click.
+
 ## 0.13.0
 
 ### Minor Changes
