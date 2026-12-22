@@ -3,6 +3,8 @@ pub const NEOVIM_EXTENSIONS: &[&str] = &[
     "conf", "config", "ini", "env", "c", "h", "cc", "cpp", "hpp", "m", "mm", "swift", "go", "rs",
     "py", "rb", "php", "java", "kt", "kts", "scala", "js", "jsx", "ts", "tsx", "vue", "svelte",
     "sh", "bash", "zsh", "fish", "lua", "vim", "sql", "html", "htm", "css", "scss", "sass", "less",
+    "mjs", "cjs", "mts", "cts", "mdx", "jsonl", "lock", "diff", "patch", "tf", "proto", "graphql",
+    "nix",
 ];
 
 pub const LOOKUP_TIMEOUT: f64 = 10.0;

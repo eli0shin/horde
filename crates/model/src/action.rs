@@ -351,7 +351,7 @@ pub enum Action {
     },
     EditFile(String),
     OpenLink {
-        pane: String,
+        address: String,
         link: String,
     },
     Machine(crate::machines::MachineAction),

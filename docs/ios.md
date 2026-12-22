@@ -126,10 +126,13 @@ desktop. The tab shown scrolls into view in the frame it shows.
   on the Mac.
   On a URL in the text, the same, but only when the program leaves the mouse: in Pi or Neovim a
   tap on plain text stays the program's click. The keyboard stays as it was, and the second tap
-  of a double tap opens nothing more. Paths and `file:` links name files on the machine, and the
-  device opens no other scheme (`ssh:`, `tel:`), so a tap there is a tap as anywhere else: the
-  keyboard comes up as for any tap. A long press on a link selects, as anywhere, which is how to reach the
+  of a double tap opens nothing more. The device opens no other scheme (`ssh:`, `tel:`), so a tap
+  there, or on a path in the text, is a tap as anywhere else: the keyboard comes up as for any
+  tap. A long press on a link selects, as anywhere, which is how to reach the
   text under it.
+- **A tap on an OSC 8 `file:` link opens the file in Neovim**, on the machine the terminal runs
+  on: in a new tab after the terminal's own on iPhone, in a split to its right on iPad. The
+  program never hears the tap.
 - **Cmd-click** from an iPad's keyboard and pointer opens links too. The core is always another
   machine's here: a path found there never goes to the device's opener.
 - **Scrolling is the desktop's**: a finger dragging on a terminal scrolls it as the trackpad does,

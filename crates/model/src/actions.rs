@@ -255,7 +255,7 @@ impl Model {
             Action::ClosePeek => self.peek = None,
             Action::KeepPeek => self.keep_peeked(fx),
             Action::FoldSubagents(_) => fx.push(Effect::NotYet(action)),
-            Action::OpenLink { pane, link } => self.open_link(&pane, &link, fx),
+            Action::OpenLink { address, link } => self.open_link(&address, &link, fx),
         }
     }
 
@@ -433,26 +433,20 @@ impl Model {
         self.launch(machine, &folder, launch, Vec::new(), None, fx);
     }
 
-    fn open_link(&mut self, pane: &str, link: &str, fx: &mut Effects) {
-        let Some(address) = self.world.address_of(pane).map(str::to_owned) else {
-            return;
-        };
-        let machine = machine_of(&address).map(str::to_owned);
+    fn open_link(&mut self, address: &str, link: &str, fx: &mut Effects) {
         if links::is_url(link) {
             fx.push(Effect::Open(link.to_owned()));
             return;
         }
         let Some(lookup) = links::Lookup::of(link) else {
+            let machine = machine_of(address).unwrap_or(self.local_name());
+            link_refused(format!("{link} isn't a path on {machine}"), fx);
             return;
         };
-        let cwd = self
-            .world
-            .folder_of(&address)
-            .unwrap_or_default()
-            .to_owned();
+        let cwd = self.world.folder_of(address).unwrap_or_default().to_owned();
         let exec = herdr_proto::methods::MachineExec {
             argv: lookup.argv(&cwd),
-            on: machine.clone(),
+            on: machine_of(address).map(str::to_owned),
             timeout: Some(links::LOOKUP_TIMEOUT),
             ..Default::default()
         };
@@ -460,8 +454,8 @@ impl Model {
             fx,
             Request::Exec(exec),
             Some(Pending::Link {
-                pane: pane.to_owned(),
-                local: self.runs_here(&address),
+                address: address.to_owned(),
+                local: self.runs_here(address),
                 lookup,
             }),
         );
@@ -469,55 +463,89 @@ impl Model {
 
     pub(crate) fn link_found(
         &mut self,
-        pane: &str,
+        address: &str,
         local: bool,
         lookup: &links::Lookup,
         result: Result<herdr_proto::methods::ExecResult, herdr_proto::RpcError>,
         fx: &mut Effects,
     ) {
-        let output = match result {
-            Ok(output) => output,
-            Err(error) => {
-                fx.push(Effect::Toast(Toast::new(
-                    Level::Error,
-                    "Couldn't open the link",
-                    error.message,
-                )));
-                return;
+        let found = match result {
+            Ok(output) if output.succeeded() => links::found(lookup, &output.stdout_text()),
+            Ok(output) if output.timed_out => {
+                let why = format!(
+                    "Looking for it took longer than {} s",
+                    links::LOOKUP_TIMEOUT
+                );
+                return link_refused(why, fx);
             }
+            Ok(_) => None,
+            Err(error) => return link_refused(error.message, fx),
         };
-        if !output.succeeded() {
-            return;
-        }
-        let Some(found) = links::found(lookup, &output.stdout_text()) else {
-            return;
-        };
-        if found.file && links::is_neovim_file(&found.path) {
-            let argv = links::neovim(&found.path, found.place);
-            self.split_running(pane, argv, fx);
-        } else if local {
-            fx.push(Effect::Open(found.path));
+        let machine = machine_of(address).unwrap_or(self.local_name());
+        match found {
+            None => {
+                let path = lookup.spellings.last().map_or("", String::as_str);
+                link_refused(format!("There's no {path} on {machine}"), fx);
+            }
+            Some(found) if found.file && links::is_neovim_file(&found.path) => {
+                let argv = links::neovim(&found.path, found.place);
+                self.run_beside(address, argv, fx);
+            }
+            Some(found) if local => fx.push(Effect::Open(found.path)),
+            Some(found) => link_refused(
+                format!(
+                    "{} is on {machine}, and isn't a kind of file Horde opens in Neovim",
+                    found.path
+                ),
+                fx,
+            ),
         }
     }
 
-    fn split_running(&mut self, pane: &str, argv: Vec<String>, fx: &mut Effects) {
-        if self.world.tab_of(pane).is_none() {
-            return;
-        }
-        let machine = machine_of(pane).map(str::to_owned);
+    fn run_beside(&mut self, address: &str, argv: Vec<String>, fx: &mut Effects) {
+        let machine = machine_of(address).map(str::to_owned);
         let m = machine.as_deref();
         let folder = self
             .world
-            .address_of(pane)
-            .and_then(|a| self.world.folder_of(a))
+            .folder_of(address)
             .map(str::to_owned)
             .unwrap_or_else(|| self.new_folder());
-        let launch = Launch::Split {
-            target: pane.to_owned(),
-            axis: Axis::Row,
-            pane: fresh_id_on("p", m),
-            container: fresh_id_on("s", m),
+        let pane = self.world.pane_of(address);
+        let launch = match &pane {
+            Some(pane) if !self.links_open_tabs => Launch::Split {
+                target: pane.clone(),
+                axis: Axis::Row,
+                pane: fresh_id_on("p", m),
+                container: fresh_id_on("s", m),
+            },
+            _ => {
+                let space = match &pane {
+                    Some(pane) => self.world.space_of(pane).map(|s| s.id.clone()),
+                    None => self.keep_space(address),
+                };
+                let Some(space) = space.and_then(|id| self.world.space(&id)) else {
+                    let machine = m.unwrap_or(self.local_name());
+                    return link_refused(format!("{machine} has no space to open it in"), fx);
+                };
+                let after = match &pane {
+                    Some(pane) => self.world.tab_of(pane),
+                    None => self.view.selected_tab(&self.world, space),
+                };
+                Launch::Tab {
+                    space: space.id.clone(),
+                    tab: fresh_id_on("tb", m),
+                    name: String::new(),
+                    pane: fresh_id_on("p", m),
+                    after: after.map(|t| t.id.clone()),
+                }
+            }
         };
+        if self.peek.as_deref() == Some(address) {
+            if let Some(pane) = &pane {
+                self.view.focus_pane(&self.world, pane);
+            }
+            self.peek = None;
+        }
         self.launch(machine, &folder, launch, argv, None, fx);
     }
 
@@ -1289,6 +1317,14 @@ impl Model {
 
 fn same_size(now: Option<Size>, size: Size) -> bool {
     now == Some(size) || (now.is_none() && size == Size::Weight(1.0))
+}
+
+fn link_refused(why: String, fx: &mut Effects) {
+    fx.push(Effect::Toast(Toast::new(
+        Level::Error,
+        "Couldn't open the link",
+        why,
+    )));
 }
 
 pub(crate) fn editor_argv(path: &str) -> Vec<String> {

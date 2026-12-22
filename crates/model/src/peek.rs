@@ -63,7 +63,7 @@ impl Model {
         })
     }
 
-    fn keep_space(&self, address: &str) -> Option<String> {
+    pub(crate) fn keep_space(&self, address: &str) -> Option<String> {
         let world = &self.world;
         let machine = machine_of(address);
         let shown = self.active_space().or_else(|| world.spaces().next());

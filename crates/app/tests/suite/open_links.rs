@@ -1,4 +1,4 @@
-use herdr_frontend::fixtures::machines_core;
+use herdr_frontend::fixtures::{exec_answers, machines_core};
 use herdr_frontend::link::{Fake, Out};
 use herdr_frontend::{SIZE, State, app};
 use rune::{Env, Mods, PhysicalInput, Runtime};
@@ -99,12 +99,6 @@ fn a_plain_click_on_a_link_on_another_machine_opens_it_here_and_the_program_hear
     assert_eq!(typed(&fake, THERE, from), "");
 
     let from = fake.sent_to(THERE).len();
-    let at = cell(&rt, THERE, 21, 0);
-    click(&mut rt, at);
-    assert!(rt.take_url_requests().is_empty());
-    assert_eq!(typed(&fake, THERE, from), "\x1b[<0;22;1M\x1b[<0;22;1m");
-
-    let from = fake.sent_to(THERE).len();
     let at = cell(&rt, THERE, 1, 0);
     rt.pointer_down(at.0, at.1);
     frames(&mut rt, 2);
@@ -148,23 +142,54 @@ fn a_double_click_on_a_link_on_another_machine_opens_it_once() {
     rt.state.settle();
     assert_eq!(rt.take_url_requests(), ["https://example.com/pr"]);
     assert_eq!(typed(&fake, THERE, from), "");
+}
 
-    let (x, y) = cell(&rt, THERE, 21, 0);
-    let from = fake.sent_to(THERE).len();
-    rt.frame(1.0);
-    for _ in 0..2 {
-        rt.pointer_down(x, y);
-        rt.frame(1.0 / 60.0);
-        rt.pointer_up(x, y);
-        rt.frame(1.0 / 60.0);
+#[test]
+fn a_plain_click_on_a_file_link_opens_neovim_beside_the_pane_on_its_machine() {
+    for (address, on) in [(HERE, None), (THERE, Some("devbox"))] {
+        let (mut rt, fake) = runtime(address);
+        let lookup = model::links::Lookup::of("file:///srv/notes.md").unwrap();
+        let cwd = rt.state.model.world().folder_of(address).unwrap_or("");
+        let argv = lookup.argv(cwd);
+        exec_answers(
+            &fake,
+            &argv.iter().map(String::as_str).collect::<Vec<_>>(),
+            0,
+            "0\tf\t/srv/notes.md\n",
+        );
+        focus(&mut rt, address);
+        let pane = rt.state.model.world().pane_of(address).unwrap();
+        let panes = |rt: &Runtime<State>| -> Vec<String> {
+            let tab = rt.state.model.world().tab_of(&pane).unwrap();
+            tab.root.panes().iter().map(|n| n.id.clone()).collect()
+        };
+        let before = panes(&rt);
+        let from = fake.sent_to(address).len();
+        let (x, y) = cell(&rt, address, 16, 0);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.frame(1.0 / 60.0);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        }
+        frames(&mut rt, 3);
+        rt.state.settle();
+        frames(&mut rt, 2);
+        assert!(rt.take_url_requests().is_empty(), "{address}");
+        assert_eq!(typed(&fake, address, from), "", "{address}");
+        let runs = fake.core().runs();
+        let run = runs.last().expect("Neovim runs");
+        assert_eq!(run.argv, ["nvim", "--", "/srv/notes.md"], "{address}");
+        assert_eq!(run.on.as_deref(), on, "{address}");
+        let after = panes(&rt);
+        assert_eq!(
+            after.len(),
+            before.len() + 1,
+            "{address}: a double-click opens one split"
+        );
+        let at = after.iter().position(|p| *p == pane).unwrap();
+        assert!(!before.contains(&after[at + 1]), "{address}: on its right");
     }
-    frames(&mut rt, 3);
-    rt.state.settle();
-    assert!(rt.take_url_requests().is_empty());
-    assert_eq!(
-        typed(&fake, THERE, from),
-        "\x1b[<0;22;1M\x1b[<0;22;1m".repeat(2)
-    );
 }
 
 #[test]

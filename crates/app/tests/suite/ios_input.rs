@@ -2105,12 +2105,6 @@ fn a_tap_on_a_hyperlink_opens_it_on_the_device_whatever_the_program_does_with_th
     assert_eq!(sent, "");
     assert!(!rt.state.ios().unwrap().keyboard);
 
-    let sent = tap_at(&mut rt, &fake, (21, 0), 1.0);
-    assert!(rt.take_url_requests().is_empty());
-    assert_eq!(sent, "\x1b[<0;22;1M\x1b[<0;22;1m");
-    assert!(rt.state.ios().unwrap().keyboard);
-    rt.state.ios_keyboard(false);
-
     let sent = tap_at(&mut rt, &fake, (1, 0), 2.0);
     assert!(rt.take_url_requests().is_empty());
     assert_eq!(sent, "\x1b[<0;2;1M\x1b[<0;2;1m");
@@ -2130,6 +2124,58 @@ fn a_tap_on_a_hyperlink_opens_it_on_the_device_whatever_the_program_does_with_th
 }
 
 #[test]
+fn a_tap_on_a_file_link_opens_neovim_in_a_new_tab_on_iphone_and_in_a_split_on_ipad() {
+    let phone = (402.0, 874.0);
+    for (name, size, tracks) in [
+        ("tap-file-phone", phone, "\x1b[?1000h\x1b[?1006h"),
+        ("tap-file-phone-shell", phone, ""),
+        ("tap-file-pad", PAD, "\x1b[?1000h\x1b[?1006h"),
+    ] {
+        let (mut rt, fake, _) = runtime_at(name, size);
+        let link = "file:///srv/notes.md";
+        let cwd = rt.state.model.world().folder_of("t1").unwrap_or("");
+        let argv = model::links::Lookup::of(link).unwrap().argv(cwd);
+        fixtures::exec_answers(
+            &fake,
+            &argv.iter().map(String::as_str).collect::<Vec<_>>(),
+            0,
+            "0\tf\t/srv/notes.md\n",
+        );
+        fake.output(
+            "t1",
+            format!("\x1bc{tracks}\x1b]8;;{link}\x1b\\notes\x1b]8;;\x1b\\").as_bytes(),
+        );
+        frames(&mut rt, 3);
+        rt.state.settle();
+        frames(&mut rt, 2);
+        rt.take_url_requests();
+        let shape = |rt: &Runtime<State>| {
+            let world = rt.state.model.world();
+            let pane = world.pane_of("t1").unwrap();
+            (
+                world.space_of(&pane).unwrap().tabs.len(),
+                world.tab_of(&pane).unwrap().root.panes().len(),
+            )
+        };
+        let (tabs, panes) = shape(&rt);
+
+        let sent = tap_at(&mut rt, &fake, (2, 0), 0.0);
+        assert_eq!(sent, "", "{name}: the program never hears the tap");
+        assert!(rt.take_url_requests().is_empty(), "{name}");
+        assert!(!rt.state.ios().unwrap().keyboard, "{name}");
+        let runs = fake.core().runs();
+        let run = runs.last().expect("Neovim runs");
+        assert_eq!(run.argv, ["nvim", "--", "/srv/notes.md"], "{name}");
+        let want = if size == phone {
+            (tabs + 1, panes)
+        } else {
+            (tabs, panes + 1)
+        };
+        assert_eq!(shape(&rt), want, "{name}");
+    }
+}
+
+#[test]
 fn a_tap_on_a_url_in_the_text_opens_it_when_the_program_leaves_the_mouse() {
     let (mut rt, fake, _) = runtime_with_core("tap-url");
     fake.output("t1", b"\x1bcsee https://example.com/x or src/main.rs\r\n$ ");
@@ -2145,19 +2191,6 @@ fn a_tap_on_a_url_in_the_text_opens_it_when_the_program_leaves_the_mouse() {
 
     tap_at(&mut rt, &fake, (30, 0), 1.0);
     assert!(rt.take_url_requests().is_empty());
-    assert!(rt.state.ios().unwrap().keyboard);
-
-    rt.state.ios_keyboard(false);
-    fake.output(
-        "t1",
-        b"\r\n\x1b]8;;file:///srv/notes.md\x1b\\notes.md\x1b]8;;\x1b\\\r\n$ ",
-    );
-    frames(&mut rt, 3);
-    rt.state.settle();
-    frames(&mut rt, 2);
-    let sent = tap_at(&mut rt, &fake, (2, 2), 1.5);
-    assert!(rt.take_url_requests().is_empty());
-    assert_eq!(sent, "");
     assert!(rt.state.ios().unwrap().keyboard);
 
     fake.output("t1", b"\x1b[?1000h\x1b[?1006h");

@@ -237,12 +237,16 @@ impl Viewer {
     }
 }
 
-pub(crate) fn hyperlinked_url(link: &terminal::Link) -> bool {
-    link.hyperlink && model::links::device_opens(&link.target)
+pub(crate) fn hyperlinked_file(link: &terminal::Link) -> bool {
+    link.hyperlink && model::links::file_uri_path(&link.target).is_some()
 }
 
-pub(crate) fn any_url(link: &terminal::Link) -> bool {
-    model::links::device_opens(&link.target)
+pub(crate) fn hyperlinked_url_or_file(link: &terminal::Link) -> bool {
+    link.hyperlink && any_url_or_hyperlinked_file(link)
+}
+
+pub(crate) fn any_url_or_hyperlinked_file(link: &terminal::Link) -> bool {
+    model::links::device_opens(&link.target) || hyperlinked_file(link)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2556,10 +2560,8 @@ impl State {
             self.ios_tap_answered(&address, took);
         }
         for (address, link) in links {
-            if let Some(pane) = self.model.world().pane_of(&address) {
-                self.step(self.now, Action::OpenLink { pane, link });
-                changed = true;
-            }
+            self.step(self.now, Action::OpenLink { address, link });
+            changed = true;
         }
         changed
     }
@@ -3293,8 +3295,7 @@ impl State {
             && in_use
             && plain
             && button == MouseButton::Left
-            && viewer.tracks_mouse()
-            && !self.model.runs_here(&address))
+            && viewer.tracks_mouse())
         .then(|| viewer.hyperlink_at(shown.0, shown.1))
         .flatten();
         match d.phase {
@@ -3377,10 +3378,15 @@ impl State {
                     gesture: Gesture::Link { press, repeat, .. },
                 }) if a == address => {
                     let release = report(MouseAction::Release, Some(MouseButton::Left), false);
+                    let takes = if self.model.runs_here(&address) {
+                        hyperlinked_file
+                    } else {
+                        hyperlinked_url_or_file
+                    };
                     viewer.terminal.click_link(
                         press.x,
                         press.y,
-                        hyperlinked_url,
+                        takes,
                         repeat,
                         vec![press, release],
                     );

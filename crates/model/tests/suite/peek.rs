@@ -412,6 +412,39 @@ fn keep_uses_the_terminals_machine_its_nearest_ancestors_space_there_else_the_fi
 }
 
 #[test]
+fn a_file_link_in_the_peek_opens_in_the_terminals_tab_or_in_a_new_one_where_keep_would_put_it() {
+    for (address, tabs, panes) in [("s5", 3, 1), ("a2", 2, 2)] {
+        let mut core = world();
+        let mut m = connected(&mut core);
+        core.exec = printed("0\tf\t/srv/notes.md\n");
+        drive(&mut m, &mut core, Action::Peek(address.into()));
+        assert_eq!(m.peeked(), Some(address));
+        drive(
+            &mut m,
+            &mut core,
+            Action::OpenLink {
+                address: address.into(),
+                link: "file:///srv/notes.md".into(),
+            },
+        );
+        assert_eq!(m.peeked(), None, "{address}: Neovim isn't behind the peek");
+        let run = core.runs().pop().expect("Neovim runs");
+        assert_eq!(run.argv, ["nvim", "--", "/srv/notes.md"], "{address}");
+        assert_eq!(tab_ids(&core.doc(None), "sp1").len(), tabs, "{address}");
+        let shown = m.shown_tab().unwrap();
+        assert_eq!(shown.root.panes().len(), panes, "{address}");
+        let opened = m.focused_terminal().expect("a focused terminal");
+        assert!(
+            opened != address && shown.root.addresses().iter().any(|a| a == opened),
+            "{address}: Neovim is shown and focused, not {opened}"
+        );
+        if panes == 2 {
+            assert!(shown.root.addresses().iter().any(|a| a == address));
+        }
+    }
+}
+
+#[test]
 fn keep_is_hidden_when_the_terminals_machine_has_no_space() {
     let mut core = world();
     core.docs.insert(Some("devbox".into()), (doc(vec![]), 1));
