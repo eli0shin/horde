@@ -376,3 +376,29 @@ fn clicks_that_overlap_a_lookup_each_reach_the_program_when_the_file_is_missing(
     rt.state.settle();
     assert_eq!(typed(&fake, THERE, from), CLICKED, "a double-click");
 }
+
+#[test]
+fn a_held_click_never_lands_inside_a_later_drag() {
+    let (mut rt, fake, _) = relative_link(THERE, "pi", 1);
+    let link = cell(&rt, THERE, 2, 0);
+    let from = fake.sent_to(THERE).len();
+    fake.core().quiet = true;
+    click(&mut rt, link);
+    let start = cell(&rt, THERE, 1, 5);
+    let end = cell(&rt, THERE, 9, 5);
+    rt.pointer_down(start.0, start.1);
+    frames(&mut rt, 2);
+    fake.core().quiet = false;
+    frames(&mut rt, 2);
+    rt.state.settle();
+    assert!(!rt.state.toasts.shown.is_empty(), "the lookup answered");
+    rt.pointer_move(end.0, end.1);
+    frames(&mut rt, 2);
+    rt.pointer_up(end.0, end.1);
+    frames(&mut rt, 3);
+    rt.state.settle();
+    assert_eq!(
+        typed(&fake, THERE, from),
+        "\x1b[<0;2;6M\x1b[<32;10;6M\x1b[<0;10;6m"
+    );
+}

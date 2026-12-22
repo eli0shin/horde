@@ -1428,7 +1428,14 @@ impl State {
                 self.redraw = true;
             }
             Effect::HeldClick { click, send } => {
-                if let Some(held) = self.held_clicks.remove(&click).filter(|_| send)
+                let dragging = |held: &HeldClick| {
+                    self.press.as_ref().is_some_and(|p| {
+                        p.address == held.address && matches!(p.gesture, Gesture::Report(_))
+                    })
+                };
+                if let Some(held) = self.held_clicks.remove(&click)
+                    && send
+                    && !dragging(&held)
                     && let Some(viewer) = self.viewers.get(&held.address)
                 {
                     viewer.terminal.click_on(held.target, held.events);
