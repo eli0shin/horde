@@ -237,16 +237,25 @@ impl Viewer {
     }
 }
 
-pub(crate) fn hyperlinked_file(link: &terminal::Link) -> bool {
-    link.hyperlink && model::links::file_uri_path(&link.target).is_some()
+#[derive(Clone, Copy)]
+pub(crate) struct Takes {
+    pub urls: bool,
+    pub paths: bool,
 }
 
-pub(crate) fn hyperlinked_url_or_file(link: &terminal::Link) -> bool {
-    link.hyperlink && any_url_or_hyperlinked_file(link)
+impl Takes {
+    pub(crate) fn link(self, link: &terminal::Link) -> bool {
+        self.urls && model::links::device_opens(&link.target)
+            || link.hyperlink
+                && (model::links::file_uri_path(&link.target).is_some()
+                    || self.paths && model::links::is_path(&link.target))
+    }
 }
 
-pub(crate) fn any_url_or_hyperlinked_file(link: &terminal::Link) -> bool {
-    model::links::device_opens(&link.target) || hyperlinked_file(link)
+struct HeldClick {
+    address: String,
+    target: String,
+    events: Vec<MouseEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -398,6 +407,8 @@ pub struct State {
     pub option_as_alt: OptionAsAlt,
     keys_down: Vec<(String, terminal::Key)>,
     press: Option<Press>,
+    held_clicks: BTreeMap<u64, HeldClick>,
+    last_click: u64,
     pub grip_hover: Option<String>,
     pub grip_drag: Option<GripDrag>,
     divider_drag: Option<DividerDrag>,
@@ -585,6 +596,8 @@ impl State {
             option_as_alt: OptionAsAlt::Both,
             keys_down: Vec::new(),
             press: None,
+            held_clicks: BTreeMap::new(),
+            last_click: 0,
             grip_hover: None,
             grip_drag: None,
             divider_drag: None,
@@ -1413,6 +1426,13 @@ impl State {
             Effect::Open(target) => {
                 self.ui.open.push(target);
                 self.redraw = true;
+            }
+            Effect::HeldClick { click, send } => {
+                if let Some(held) = self.held_clicks.remove(&click).filter(|_| send)
+                    && let Some(viewer) = self.viewers.get(&held.address)
+                {
+                    viewer.terminal.click_on(held.target, held.events);
+                }
             }
             Effect::OpenFor {
                 url,
@@ -2472,9 +2492,9 @@ impl State {
                             self.ui.copy = Some(text);
                             yanked.push(viewer.address.clone());
                         }
-                        Output::Link(link) => {
+                        Output::Link(link, held) => {
                             tapped.push((viewer.address.clone(), true));
-                            links.push((viewer.address.clone(), link.target));
+                            links.push((viewer.address.clone(), link.target, held));
                         }
                         Output::NoLink => tapped.push((viewer.address.clone(), false)),
                         Output::Event(terminal::Event::SizeReportsOn) => {
@@ -2559,8 +2579,23 @@ impl State {
         for (address, took) in tapped {
             self.ios_tap_answered(&address, took);
         }
-        for (address, link) in links {
-            self.step(self.now, Action::OpenLink { address, link });
+        for (address, link, events) in links {
+            let click = (!events.is_empty() && model::links::is_path(&link)).then(|| {
+                self.last_click += 1;
+                let held = HeldClick {
+                    address: address.clone(),
+                    target: link.clone(),
+                    events,
+                };
+                self.held_clicks.insert(self.last_click, held);
+                self.last_click
+            });
+            let open = Action::OpenLink {
+                address,
+                link,
+                click,
+            };
+            self.step(self.now, open);
             changed = true;
         }
         changed
@@ -3378,15 +3413,14 @@ impl State {
                     gesture: Gesture::Link { press, repeat, .. },
                 }) if a == address => {
                     let release = report(MouseAction::Release, Some(MouseButton::Left), false);
-                    let takes = if self.model.runs_here(&address) {
-                        hyperlinked_file
-                    } else {
-                        hyperlinked_url_or_file
+                    let takes = Takes {
+                        urls: !self.model.runs_here(&address),
+                        paths: self.takes_paths(&address),
                     };
                     viewer.terminal.click_link(
                         press.x,
                         press.y,
-                        takes,
+                        move |link| takes.link(link),
                         repeat,
                         vec![press, release],
                     );
@@ -3405,6 +3439,13 @@ impl State {
             },
         }
         self.after_input(tx);
+    }
+
+    fn takes_paths(&self, address: &str) -> bool {
+        self.model
+            .world()
+            .terminal(address)
+            .is_none_or(|t| self.config.programs.of_terminal(t).key != "nvim")
     }
 
     fn address_at(&self, source: &str, x: f32, y: f32) -> Option<(String, String)> {

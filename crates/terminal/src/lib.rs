@@ -36,12 +36,12 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 pub const ANSWER_WITHIN: Duration = Duration::from_millis(100);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     Reply(Vec<u8>),
     Input(Vec<u8>),
     Selection(String),
-    Link(Link),
+    Link(Link, Vec<MouseEvent>),
     NoLink,
     Yanked(String),
     Event(Event),
@@ -91,9 +91,13 @@ enum Request {
     ClickLink {
         x: f32,
         y: f32,
-        takes: fn(&Link) -> bool,
+        takes: Box<dyn Fn(&Link) -> bool + Send>,
         repeat: bool,
         otherwise: Vec<MouseEvent>,
+    },
+    ClickOn {
+        target: String,
+        events: Vec<MouseEvent>,
     },
     CopyStart,
     CopyRun(copy_mode::Command),
@@ -294,17 +298,21 @@ impl Terminal {
         &self,
         x: f32,
         y: f32,
-        takes: fn(&Link) -> bool,
+        takes: impl Fn(&Link) -> bool + Send + 'static,
         repeat: bool,
         otherwise: Vec<MouseEvent>,
     ) {
         self.send(Request::ClickLink {
             x,
             y,
-            takes,
+            takes: Box::new(takes),
             repeat,
             otherwise,
         });
+    }
+
+    pub fn click_on(&self, target: String, events: Vec<MouseEvent>) {
+        self.send(Request::ClickOn { target, events });
     }
 
     pub fn copy(&self, or_key: Option<KeyEvent>) {
@@ -617,7 +625,7 @@ impl Worker {
             Request::Hover(at, address) => self.vt.hover(at, address),
             Request::OpenLink { x, y } => {
                 if let Some(link) = self.vt.link_at(x, y) {
-                    self.out(Output::Link(link));
+                    self.out(Output::Link(link, Vec::new()));
                 }
                 false
             }
@@ -630,21 +638,22 @@ impl Worker {
             } => match self.vt.link_at(x, y).filter(takes) {
                 Some(_) if repeat => false,
                 Some(link) => {
-                    self.out(Output::Link(link));
+                    self.out(Output::Link(link, otherwise));
                     false
                 }
                 None => {
                     self.out(Output::NoLink);
-                    let had = !otherwise.is_empty() && self.vt.has_selection();
-                    if had {
-                        self.vt.clear_selection();
-                    }
-                    for event in &otherwise {
-                        self.mouse(event);
-                    }
-                    had
+                    self.click(&otherwise)
                 }
             },
+            Request::ClickOn { target, events } => {
+                let there = events.first().is_some_and(|e| {
+                    self.vt
+                        .link_at(e.x, e.y)
+                        .is_some_and(|link| link.target == target)
+                });
+                there && self.click(&events)
+            }
             Request::Copy(or_key) => {
                 self.flush();
                 match (self.vt.selection_text(), or_key) {
@@ -703,6 +712,17 @@ impl Worker {
         for event in events {
             self.out(Output::Event(event));
         }
+    }
+
+    fn click(&mut self, events: &[MouseEvent]) -> bool {
+        let had = !events.is_empty() && self.vt.has_selection();
+        if had {
+            self.vt.clear_selection();
+        }
+        for event in events {
+            self.mouse(event);
+        }
+        had
     }
 
     fn mouse(&mut self, event: &MouseEvent) {

@@ -626,8 +626,8 @@ Ghostty does. Install the selection with `OPT_SELECTION` so the render state rep
   leaving the pane takes it away. Cmd-click on the underlined link never reaches the program or
   the selection (anywhere else it is a click, as in Ghostty's `mouseButtonCallback`), and opens it
   as Eli's `nvim-links` does. A URL goes to the system's opener, which opens `http:`, `https:` and
-  `mailto:`, and refuses other schemes with a toast. A `file:` URI is the path it names, with no
-  place, as Herdr hands it to link handlers: Pi prints every path it reads or edits that way. A
+  `mailto:`, and refuses other schemes with a toast. A `file:` URI is the path it names, with
+  the line of a `#L42`: Pi prints every path it reads or edits that way. A
   path is looked up on the pane's machine with `machine.exec`, by a script that never evaluates
   the clicked text, as written and then without its period and `:42:7`. A file Neovim edits opens
   in `nvim +42 -- path` (or `"+call cursor(42, 7)"`) in a split to the right of the clicked pane,
@@ -640,13 +640,16 @@ Ghostty does. Install the selection with `OPT_SELECTION` so the render state rep
   **A plain click on a terminal on another machine** on an OSC 8 link, in a program tracking the
   mouse, opens it on this computer: the program would open it on its own machine (Pi runs `open`
   on a click). Let go on the same cell, an `http:`, `https:` or `mailto:` URL opens here, and
-  anything else but a `file:` URI (an `ssh:` link has no opener here) goes to the program as the
+  anything else but a `file:` URI or a path (an `ssh:` link has no opener here) goes to the program as the
   click it held, which clears the selection, as any click the program takes does.
   The second click of a double-click on a link opens nothing more. Moved off the cell, the program
   hears the held press and the drag. A terminal on this computer keeps Ghostty's way for URLs: the
   program hears the click.
-  **A plain click on an OSC 8 `file:` URI**, in a program tracking the mouse, opens the file as
+  **A plain click on an OSC 8 `file:` URI or path** (a target with no scheme, looked up from the
+  folder of the pane's foreground program), in a program tracking the mouse, opens the file as
   Cmd-click does, on this computer too: Pi would run `open` on its own machine, away from Horde.
+  When a path names no file, a toast says where Horde looked and the program gets the held click.
+  In Neovim, which marks a Markdown file's relative links, a click on a path is always Neovim's.
   A tap in the iOS app works the same way, for URLs in the text too while the
   program leaves the mouse (`docs/ios.md` "Touch").
 - **Select all** (`terminal.select_all`, palette only in Eli's keys) selects the scrollback and

@@ -220,11 +220,7 @@ pub(crate) enum Pending {
     Seen(SeenWrite),
     Since(SinceWrite),
     Owner(String),
-    Link {
-        address: String,
-        local: bool,
-        lookup: crate::links::Lookup,
-    },
+    Link(crate::links::Clicked),
     LaunchFailed {
         code: i32,
     },
@@ -1326,7 +1322,7 @@ impl Model {
             Pending::Owner(address) => self.claimed(token, &address, result.is_ok()),
             Pending::Navigate { .. }
             | Pending::Folders { .. }
-            | Pending::Link { .. }
+            | Pending::Link(_)
             | Pending::LaunchFailed { .. }
             | Pending::Checkout { .. }
             | Pending::DeadSpaces { .. }
@@ -1354,11 +1350,7 @@ impl Model {
                     ns.answered(lookup, output);
                 }
             }
-            Pending::Link {
-                address,
-                local,
-                lookup,
-            } => self.link_found(&address, local, &lookup, result, fx),
+            Pending::Link(clicked) => self.link_looked_up(clicked, result, fx),
             Pending::Checkout { cwd, terminals } => {
                 let (checkout, repo) = checkouts::read(&result);
                 self.checked(&cwd, &terminals, checkout, repo);

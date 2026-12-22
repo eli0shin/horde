@@ -16,7 +16,15 @@ fn frames(rt: &mut Runtime<State>, n: usize) {
 }
 
 fn runtime(address: &str) -> (Runtime<State>, Fake) {
+    runtime_in(address, "pi")
+}
+
+fn runtime_in(address: &str, program: &str) -> (Runtime<State>, Fake) {
     let fake = machines_core();
+    if let Some(t) = fake.core().terminals.get_mut(address) {
+        t.argv = vec![program.into()];
+        t.foreground = None;
+    }
     let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
     rt.state.connect(Box::new(fake.clone()));
     rt.state.settle();
@@ -247,4 +255,124 @@ fn a_plain_click_on_a_link_on_this_computer_reaches_the_program() {
     click(&mut rt, at);
     assert!(rt.take_url_requests().is_empty());
     assert_eq!(typed(&fake, HERE, from), "\x1b[<0;7;1M\x1b[<0;7;1m");
+}
+
+fn relative_link(address: &str, program: &str, code: i32) -> (Runtime<State>, Fake, String) {
+    let (mut rt, fake) = runtime_in(address, program);
+    let cwd = rt.state.model.world().folder_of(address).unwrap_or("");
+    let cwd = cwd.to_owned();
+    let argv = model::links::Lookup::of("notes/a.md:42")
+        .unwrap()
+        .argv(&cwd);
+    exec_answers(
+        &fake,
+        &argv.iter().map(String::as_str).collect::<Vec<_>>(),
+        code,
+        "1\tf\t/srv/notes/a.md\n",
+    );
+    fake.output(
+        address,
+        b"\x1bc\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b]8;;notes/a.md:42\x1b\\three open questions\x1b]8;;\x1b\\",
+    );
+    frames(&mut rt, 3);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    focus(&mut rt, address);
+    (rt, fake, cwd)
+}
+
+const CLICKED: &str = "\x1b[<0;3;1M\x1b[<0;3;1m";
+
+#[test]
+fn a_plain_click_on_a_relative_link_opens_neovim_at_its_line() {
+    for address in [HERE, THERE] {
+        let (mut rt, fake, _) = relative_link(address, "pi", 0);
+        let from = fake.sent_to(address).len();
+        let at = cell(&rt, address, 2, 0);
+        click(&mut rt, at);
+        assert_eq!(typed(&fake, address, from), "", "{address}");
+        let runs = fake.core().runs();
+        let run = runs.last().expect("Neovim runs");
+        assert_eq!(
+            run.argv,
+            ["nvim", "+42", "--", "/srv/notes/a.md"],
+            "{address}"
+        );
+    }
+}
+
+#[test]
+fn a_relative_link_to_no_file_gives_the_program_its_click_and_says_so() {
+    for address in [HERE, THERE] {
+        let (mut rt, fake, cwd) = relative_link(address, "pi", 1);
+        let from = fake.sent_to(address).len();
+        let at = cell(&rt, address, 2, 0);
+        click(&mut rt, at);
+        rt.state.settle();
+        frames(&mut rt, 2);
+        assert_eq!(typed(&fake, address, from), CLICKED, "{address}");
+        assert!(fake.core().runs().is_empty(), "{address}");
+        let toast = &rt.state.toasts.shown.last().expect("a toast").toast;
+        assert!(
+            toast.body.starts_with("There's no notes/a.md") && toast.body.contains(&cwd),
+            "{address}: {}",
+            toast.body
+        );
+    }
+}
+
+#[test]
+fn a_relative_link_in_neovim_is_neovims_to_click() {
+    let (mut rt, fake, _) = relative_link(HERE, "nvim", 0);
+    let from = fake.sent_to(HERE).len();
+    let at = cell(&rt, HERE, 2, 0);
+    click(&mut rt, at);
+    assert_eq!(typed(&fake, HERE, from), CLICKED);
+    assert!(fake.core().runs().is_empty());
+}
+
+#[test]
+fn clicks_that_overlap_a_lookup_each_reach_the_program_when_the_file_is_missing() {
+    let (mut rt, fake, _) = relative_link(THERE, "pi", 1);
+    fake.core().exec = Some(Ok(herdr_proto::methods::ExecResult {
+        code: Some(1),
+        ..Default::default()
+    }));
+    fake.output(THERE, b" \x1b]8;;b.md\x1b\\other\x1b]8;;\x1b\\");
+    frames(&mut rt, 3);
+    rt.state.settle();
+    frames(&mut rt, 2);
+
+    let first = cell(&rt, THERE, 2, 0);
+    let other = cell(&rt, THERE, 23, 0);
+    let from = fake.sent_to(THERE).len();
+    fake.core().quiet = true;
+    click(&mut rt, first);
+    click(&mut rt, other);
+    fake.core().quiet = false;
+    frames(&mut rt, 3);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(
+        typed(&fake, THERE, from),
+        format!("{CLICKED}\x1b[<0;24;1M\x1b[<0;24;1m"),
+        "two links"
+    );
+
+    rt.frame(1.0);
+    let from = fake.sent_to(THERE).len();
+    fake.core().quiet = true;
+    rt.pointer_down(first.0, first.1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(first.0, first.1);
+    rt.frame(1.0 / 60.0);
+    rt.state.settle();
+    rt.pointer_down(first.0, first.1);
+    fake.core().quiet = false;
+    frames(&mut rt, 2);
+    rt.state.settle();
+    rt.pointer_up(first.0, first.1);
+    frames(&mut rt, 3);
+    rt.state.settle();
+    assert_eq!(typed(&fake, THERE, from), CLICKED, "a double-click");
 }

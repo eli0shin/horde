@@ -24,13 +24,26 @@ pub fn is_neovim_file(path: &str) -> bool {
     }
 }
 
+fn number(s: &str) -> Option<u32> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
+fn fragment_place(fragment: &str) -> Option<Place> {
+    let start = fragment.strip_prefix('L')?.split('-').next()?;
+    let (line, col) = match start.split_once('C') {
+        Some((line, col)) => (line, Some(number(col)?)),
+        None => (start, None),
+    };
+    Some(Place {
+        line: number(line)?,
+        col,
+    })
+}
+
 pub fn split_place(raw: &str) -> (&str, Option<Place>) {
     let text = raw.strip_suffix('.').unwrap_or(raw);
-    let number = |s: &str| {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse::<u32>().ok())
-            .flatten()
-    };
     if let Some((head, last)) = text.rsplit_once(':')
         && let Some(n) = number(last)
     {
@@ -68,7 +81,15 @@ pub fn has_scheme(link: &str) -> bool {
 }
 
 pub fn is_url(link: &str) -> bool {
-    has_scheme(link) && !is_file_uri(link)
+    let named_place = matches!(
+        split_place(link),
+        (name, Some(_)) if !name.contains(':') && !["tel", "sms"].contains(&name)
+    );
+    has_scheme(link) && !is_file_uri(link) && !named_place
+}
+
+pub fn is_path(link: &str) -> bool {
+    !link.is_empty() && !link.starts_with(['#', '?']) && !is_url(link) && !is_file_uri(link)
 }
 
 pub fn device_opens(link: &str) -> bool {
@@ -152,21 +173,35 @@ impl Lookup {
             .get(..5)
             .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
         {
+            let fragment = raw.split_once('#').map_or("", |(_, fragment)| fragment);
             return Some(Lookup {
                 spellings: vec![file_uri_path(raw)?],
-                places: vec![None],
+                places: vec![fragment_place(fragment)],
             });
         }
-        let (bare, place) = split_place(raw);
         let mut lookup = Lookup {
-            spellings: vec![raw.to_owned()],
-            places: vec![None],
+            spellings: Vec::new(),
+            places: Vec::new(),
         };
-        if bare != raw {
-            lookup.spellings.push(bare.to_owned());
-            lookup.places.push(place);
+        lookup.add(raw, None);
+        let (bare, place) = split_place(raw);
+        lookup.add(bare, place);
+        if let Some((path, fragment)) = raw.split_once('#').filter(|(path, _)| !path.is_empty()) {
+            lookup.add(path, fragment_place(fragment));
         }
         Some(lookup)
+    }
+
+    fn add(&mut self, spelling: &str, place: Option<Place>) {
+        for spelling in [Some(spelling.to_owned()), percent_decode(spelling)]
+            .into_iter()
+            .flatten()
+        {
+            if !self.spellings.contains(&spelling) {
+                self.spellings.push(spelling);
+                self.places.push(place);
+            }
+        }
     }
 
     pub fn argv(&self, cwd: &str) -> Vec<String> {
@@ -180,6 +215,14 @@ impl Lookup {
         argv.extend(self.spellings.iter().cloned());
         argv
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Clicked {
+    pub(crate) address: String,
+    pub(crate) click: Option<u64>,
+    pub(crate) cwd: String,
+    pub(crate) lookup: Lookup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

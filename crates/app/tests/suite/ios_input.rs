@@ -2126,13 +2126,17 @@ fn a_tap_on_a_hyperlink_opens_it_on_the_device_whatever_the_program_does_with_th
 #[test]
 fn a_tap_on_a_file_link_opens_neovim_in_a_new_tab_on_iphone_and_in_a_split_on_ipad() {
     let phone = (402.0, 874.0);
-    for (name, size, tracks) in [
-        ("tap-file-phone", phone, "\x1b[?1000h\x1b[?1006h"),
-        ("tap-file-phone-shell", phone, ""),
-        ("tap-file-pad", PAD, "\x1b[?1000h\x1b[?1006h"),
+    let mouse = "\x1b[?1000h\x1b[?1006h";
+    for (name, size, tracks, link) in [
+        ("tap-file-phone", phone, mouse, "file:///srv/notes.md"),
+        ("tap-file-phone-shell", phone, "", "file:///srv/notes.md"),
+        ("tap-file-pad", PAD, mouse, "file:///srv/notes.md"),
+        ("tap-relative-phone", phone, mouse, "notes.md"),
+        ("tap-relative-pad", PAD, mouse, "notes.md"),
     ] {
-        let (mut rt, fake, _) = runtime_at(name, size);
-        let link = "file:///srv/notes.md";
+        let fake = fixtures::demo_core();
+        fake.core().terminals.get_mut("t1").unwrap().argv = vec!["pi".into()];
+        let (mut rt, fake, _) = runtime_on(name, size, fake);
         let cwd = rt.state.model.world().folder_of("t1").unwrap_or("");
         let argv = model::links::Lookup::of(link).unwrap().argv(cwd);
         fixtures::exec_answers(
