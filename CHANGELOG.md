@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.13.0
+
+### Minor Changes
+
+- [#253](https://github.com/eli0shin/horde/pull/253) [`5bd793a`](https://github.com/eli0shin/horde/commit/5bd793a4f91cbb935a87cc23fe749d82407385a8) Thanks [@eli0shin](https://github.com/eli0shin)! - Clicking a file link in Pi opens the file in Neovim, in a split to the right on the machine the pane runs on, or in a new tab on iPhone. A link Horde can't open says why.
+
 ## 0.12.1
 
 ### Patch Changes
