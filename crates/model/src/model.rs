@@ -221,7 +221,7 @@ pub(crate) enum Pending {
     Since(SinceWrite),
     Owner(String),
     Link {
-        pane: String,
+        address: String,
         local: bool,
         lookup: crate::links::Lookup,
     },
@@ -265,6 +265,7 @@ pub struct Model {
     pub(crate) machines_listed: bool,
     pub(crate) shell: String,
     pub(crate) local_name: Option<String>,
+    pub(crate) links_open_tabs: bool,
     pub(crate) navigator: BTreeMap<String, Option<String>>,
     pub(crate) owner: Owner,
     next_token: u64,
@@ -338,6 +339,7 @@ impl Model {
             machines_listed: false,
             shell: "/bin/sh".into(),
             local_name: None,
+            links_open_tabs: false,
             navigator: BTreeMap::new(),
             owner: Owner::default(),
             next_token: 0,
@@ -365,6 +367,10 @@ impl Model {
 
     pub fn set_local_name(&mut self, name: Option<String>) {
         self.local_name = name;
+    }
+
+    pub fn set_links_open_tabs(&mut self, tabs: bool) {
+        self.links_open_tabs = tabs;
     }
 
     pub fn runs_here(&self, address: &str) -> bool {
@@ -1349,10 +1355,10 @@ impl Model {
                 }
             }
             Pending::Link {
-                pane,
+                address,
                 local,
                 lookup,
-            } => self.link_found(&pane, local, &lookup, result, fx),
+            } => self.link_found(&address, local, &lookup, result, fx),
             Pending::Checkout { cwd, terminals } => {
                 let (checkout, repo) = checkouts::read(&result);
                 self.checked(&cwd, &terminals, checkout, repo);

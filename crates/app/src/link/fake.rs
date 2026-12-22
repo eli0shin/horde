@@ -73,6 +73,16 @@ impl FakeCore {
         self.news.extend(held);
     }
 
+    pub fn runs(&self) -> Vec<herdr_proto::methods::TerminalRun> {
+        self.calls
+            .iter()
+            .filter_map(|c| match c {
+                Request::Run(run) => Some((**run).clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn git_answer(&self, cwd: &str, machine: Option<&str>) -> Result<ExecResult, RpcError> {
         use base64::Engine;
         let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);

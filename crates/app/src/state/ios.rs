@@ -28,6 +28,7 @@ impl State {
         };
         self.model
             .set_window_id(crate::owner::window_id(Some(device)));
+        self.model.set_links_open_tabs(ios.device == Device::Phone);
         self.ios = Some(Box::new(ios));
     }
 
@@ -413,12 +414,12 @@ impl State {
         let (takes, otherwise): (fn(&terminal::Link) -> bool, _) =
             if viewer.hyperlink_at(sx, sy).is_some() {
                 if tracks {
-                    (super::hyperlinked_url, left_click(x, y).to_vec())
+                    (super::hyperlinked_url_or_file, left_click(x, y).to_vec())
                 } else {
-                    (super::any_url, Vec::new())
+                    (super::any_url_or_hyperlinked_file, Vec::new())
                 }
             } else if !tracks && viewer.url_text_at(sx, sy) {
-                (super::any_url, Vec::new())
+                (super::any_url_or_hyperlinked_file, Vec::new())
             } else {
                 return false;
             };

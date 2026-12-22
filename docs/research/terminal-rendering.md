@@ -631,18 +631,23 @@ Ghostty does. Install the selection with `OPT_SELECTION` so the render state rep
   path is looked up on the pane's machine with `machine.exec`, by a script that never evaluates
   the clicked text, as written and then without its period and `:42:7`. A file Neovim edits opens
   in `nvim +42 -- path` (or `"+call cursor(42, 7)"`) in a split to the right of the clicked pane,
-  on its machine, in its folder; anything else here goes to the system's opener, and nothing
-  opens on another machine. A failed lookup shows a toast. Cmd-clicking a terminal address peeks
+  on its machine, in its folder (in the iPhone app, in a new tab after the pane's own); anything
+  else here goes to the system's opener, and on another machine a toast says it can't open. A
+  path that isn't there, or a failed lookup, shows a toast too. From a peeked terminal the peek
+  closes, and one in no tab gets Neovim in a new tab, in the space "keep" would use. Cmd-clicking a terminal address peeks
   it, ahead of any link there, and Cmd-hover underlines it ahead of a link the same way
   (`docs/review-and-peek.md`).
   **A plain click on a terminal on another machine** on an OSC 8 link, in a program tracking the
   mouse, opens it on this computer: the program would open it on its own machine (Pi runs `open`
   on a click). Let go on the same cell, an `http:`, `https:` or `mailto:` URL opens here, and
-  anything else (a `file:` URI names a file there; an `ssh:` link has no opener here) goes to the
-  program as the click it held, which clears the selection, as any click the program takes does.
-  The second click of a double-click on a URL opens nothing more. Moved off the cell, the program
-  hears the held press and the drag. A terminal on this computer keeps Ghostty's way: the program
-  hears plain clicks. A tap in the iOS app works the same way, for URLs in the text too while the
+  anything else but a `file:` URI (an `ssh:` link has no opener here) goes to the program as the
+  click it held, which clears the selection, as any click the program takes does.
+  The second click of a double-click on a link opens nothing more. Moved off the cell, the program
+  hears the held press and the drag. A terminal on this computer keeps Ghostty's way for URLs: the
+  program hears the click.
+  **A plain click on an OSC 8 `file:` URI**, in a program tracking the mouse, opens the file as
+  Cmd-click does, on this computer too: Pi would run `open` on its own machine, away from Horde.
+  A tap in the iOS app works the same way, for URLs in the text too while the
   program leaves the mouse (`docs/ios.md` "Touch").
 - **Select all** (`terminal.select_all`, palette only in Eli's keys) selects the scrollback and
   the screen; **copy on select** follows `copy_on_select`. A right-click opens the terminal menu
