@@ -1430,7 +1430,7 @@ impl State {
             Effect::HeldClick { click, send } => {
                 let dragging = |held: &HeldClick| {
                     self.press.as_ref().is_some_and(|p| {
-                        p.address == held.address && matches!(p.gesture, Gesture::Report(_))
+                        p.address == held.address && !matches!(p.gesture, Gesture::Link { .. })
                     })
                 };
                 if let Some(held) = self.held_clicks.remove(&click)

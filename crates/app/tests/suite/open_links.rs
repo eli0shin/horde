@@ -402,3 +402,37 @@ fn a_held_click_never_lands_inside_a_later_drag() {
         "\x1b[<0;2;6M\x1b[<32;10;6M\x1b[<0;10;6m"
     );
 }
+
+#[test]
+fn a_held_click_leaves_a_later_shift_drags_selection_alone() {
+    let (mut rt, fake, _) = relative_link(THERE, "pi", 1);
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    let link = cell(&rt, THERE, 2, 0);
+    let from = fake.sent_to(THERE).len();
+    fake.core().quiet = true;
+    click(&mut rt, link);
+    rt.physical_input(PhysicalInput::Modifiers(Mods {
+        shift: true,
+        ..Mods::default()
+    }));
+    let start = cell(&rt, THERE, 6, 0);
+    let end = cell(&rt, THERE, 12, 0);
+    rt.pointer_down(start.0, start.1);
+    rt.pointer_move(end.0, end.1);
+    frames(&mut rt, 2);
+    fake.core().quiet = false;
+    frames(&mut rt, 2);
+    rt.state.settle();
+    assert!(!rt.state.toasts.shown.is_empty(), "the lookup answered");
+    rt.pointer_up(end.0, end.1);
+    frames(&mut rt, 3);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(
+        board.text().as_deref().map(String::as_str),
+        Some("open q"),
+        "copied"
+    );
+    assert_eq!(typed(&fake, THERE, from), "");
+}
