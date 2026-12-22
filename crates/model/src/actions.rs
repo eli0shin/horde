@@ -439,8 +439,7 @@ impl Model {
             return;
         }
         let Some(lookup) = links::Lookup::of(link) else {
-            let machine = machine_of(address).unwrap_or(self.local_name());
-            link_refused(format!("{link} isn't a path on {machine}"), fx);
+            link_refused(format!("Horde can't read the file link {link}"), fx);
             return;
         };
         let cwd = self.world.folder_of(address).unwrap_or_default().to_owned();

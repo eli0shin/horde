@@ -74,7 +74,7 @@ fn a_file_uri_is_a_path_on_the_panes_machine() {
     assert_eq!(core.execs().len(), calls);
     assert_eq!(
         toasts(&fx),
-        ["file://elsewhere/tmp/a.rs isn't a path on This computer"]
+        ["Horde can't read the file link file://elsewhere/tmp/a.rs"]
     );
 }
 
