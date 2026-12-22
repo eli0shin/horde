@@ -28,6 +28,7 @@ fn click(m: &mut model::Model, core: &mut Core, address: &str, link: &str) -> Ve
         Action::OpenLink {
             address: address.into(),
             link: link.into(),
+            click: Some(7),
         },
     )
 }
@@ -178,7 +179,16 @@ fn a_path_found_nowhere_and_a_failed_lookup_say_so() {
     core.exec = exited(1);
     let fx = click(&mut m, &mut core, "t1", "src/gone.rs:4");
     assert!(!fx.iter().any(|e| matches!(e, Effect::Open(_))));
-    assert_eq!(toasts(&fx), ["There's no src/gone.rs on This computer"]);
+    assert_eq!(
+        toasts(&fx),
+        ["There's no src/gone.rs in /home/me/code/one on This computer"]
+    );
+    assert!(fx.contains(&Effect::HeldClick {
+        click: 7,
+        send: true,
+    }));
+    let fx = click(&mut m, &mut core, "t1", "file:///srv/gone.rs");
+    assert_eq!(toasts(&fx), ["There's no /srv/gone.rs on This computer"]);
     assert!(core.runs().is_empty());
 
     core.exec = Ok(ExecResult {
@@ -187,6 +197,10 @@ fn a_path_found_nowhere_and_a_failed_lookup_say_so() {
     });
     let fx = click(&mut m, &mut core, "t1", "src/main.rs");
     assert_eq!(toasts(&fx), ["Looking for it took longer than 10 s"]);
+    assert!(fx.contains(&Effect::HeldClick {
+        click: 7,
+        send: false,
+    }));
 
     core.exec = Err(error(ErrorKind::Unavailable, "machine is gone"));
     let fx = click(&mut m, &mut core, "t1", "src/main.rs");
@@ -259,6 +273,49 @@ fn in_the_ios_app_a_path_on_the_core_has_no_opener_and_a_url_opens_on_the_device
 
     let fx = click(&mut m, &mut core, "t1", "https://example.com/");
     assert!(fx.contains(&Effect::Open("https://example.com/".into())));
+}
+
+#[test]
+fn a_link_keeps_its_line_in_every_spelling() {
+    let place = |line, col| Some(links::Place { line, col });
+    for (link, spelling, at) in [
+        ("README.md:42", "README.md", place(42, None)),
+        ("../x.md:42:7", "../x.md", place(42, Some(7))),
+        ("src/a.rs#L42", "src/a.rs", place(42, None)),
+        ("src/a.rs#L42-L50", "src/a.rs", place(42, None)),
+        ("src/a.rs#L42C7", "src/a.rs", place(42, Some(7))),
+        ("notes/a.md#the-plan", "notes/a.md", None),
+        ("notes/a%20b.md", "notes/a b.md", None),
+        ("file:///srv/a.rs#L42", "/srv/a.rs", place(42, None)),
+    ] {
+        let lookup = links::Lookup::of(link).unwrap();
+        assert_eq!(lookup.spellings.last().unwrap(), spelling, "{link}");
+        assert_eq!(*lookup.places.last().unwrap(), at, "{link}");
+    }
+}
+
+#[test]
+fn a_path_is_a_link_with_no_scheme_even_with_a_line() {
+    for path in [
+        "notes/a.md",
+        "../x.md",
+        "README.md",
+        "README.md:42",
+        "Makefile:42",
+        "~/x",
+    ] {
+        assert!(links::is_path(path) && !links::is_url(path), "{path}");
+    }
+    for other in [
+        "",
+        "#heading",
+        "https://example.com:8080",
+        "mailto:me@example.com",
+        "tel:123",
+        "file:///etc/hosts",
+    ] {
+        assert!(!links::is_path(other), "{other}");
+    }
 }
 
 #[test]

@@ -131,6 +131,10 @@ pub enum Effect {
     Clipboard(String),
     NotYet(Action),
     Open(String),
+    HeldClick {
+        click: u64,
+        send: bool,
+    },
     OpenFor {
         url: String,
         terminal: String,

@@ -425,6 +425,7 @@ fn a_file_link_in_the_peek_opens_in_the_terminals_tab_or_in_a_new_one_where_keep
             Action::OpenLink {
                 address: address.into(),
                 link: "file:///srv/notes.md".into(),
+                click: None,
             },
         );
         assert_eq!(m.peeked(), None, "{address}: Neovim isn't behind the peek");

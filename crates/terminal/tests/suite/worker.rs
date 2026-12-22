@@ -742,7 +742,10 @@ fn a_click_on_a_link_the_app_takes_opens_it_and_any_other_reaches_the_program() 
 
     terminal.click_link(15.0, 5.0, urls, false, click(15.0).to_vec());
     match next_output(&terminal) {
-        Output::Link(link) => assert_eq!(link.target, "https://b.org/x"),
+        Output::Link(link, held) => {
+            assert_eq!(link.target, "https://b.org/x");
+            assert_eq!(held, click(15.0));
+        }
         other => panic!("{other:?}"),
     }
     assert_eq!(sync(&terminal), []);
@@ -766,4 +769,31 @@ fn a_click_on_a_link_the_app_takes_opens_it_and_any_other_reaches_the_program() 
         );
     }
     snapshot_where(&terminal, &wakes, |s| s.screen[0].selection.is_none());
+}
+
+#[test]
+fn a_held_click_reaches_the_program_only_while_its_link_is_still_there() {
+    let (terminal, wakes) = spawn(config());
+    terminal
+        .write(b"\x1b[?1000h\x1b[?1006h\x1b]8;;notes/a.md\x1b\\notes\x1b]8;;\x1b\\ plain".to_vec());
+    snapshot_where(&terminal, &wakes, |s| s.line(0).starts_with("notes plain"));
+    sync(&terminal);
+    let press = vec![MouseEvent {
+        action: MouseAction::Press,
+        button: Some(MouseButton::Left),
+        mods: Mods::NONE,
+        x: 15.0,
+        y: 5.0,
+        any_button_pressed: false,
+    }];
+    terminal.click_on("notes/a.md".into(), press.clone());
+    assert_eq!(
+        sync(&terminal),
+        [Output::Input(b"\x1b[<0;2;1M".to_vec())],
+        "the link is there"
+    );
+    terminal.write(b"\r\x1b[2Kmoved on".to_vec());
+    snapshot_where(&terminal, &wakes, |s| s.line(0).starts_with("moved on"));
+    terminal.click_on("notes/a.md".into(), press);
+    assert_eq!(sync(&terminal), []);
 }

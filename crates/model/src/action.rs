@@ -353,6 +353,7 @@ pub enum Action {
     OpenLink {
         address: String,
         link: String,
+        click: Option<u64>,
     },
     Machine(crate::machines::MachineAction),
     CopyText(String),

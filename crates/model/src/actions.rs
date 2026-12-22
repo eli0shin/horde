@@ -255,7 +255,11 @@ impl Model {
             Action::ClosePeek => self.peek = None,
             Action::KeepPeek => self.keep_peeked(fx),
             Action::FoldSubagents(_) => fx.push(Effect::NotYet(action)),
-            Action::OpenLink { address, link } => self.open_link(&address, &link, fx),
+            Action::OpenLink {
+                address,
+                link,
+                click,
+            } => self.open_link(&address, &link, click, fx),
         }
     }
 
@@ -433,7 +437,7 @@ impl Model {
         self.launch(machine, &folder, launch, Vec::new(), None, fx);
     }
 
-    fn open_link(&mut self, address: &str, link: &str, fx: &mut Effects) {
+    fn open_link(&mut self, address: &str, link: &str, click: Option<u64>, fx: &mut Effects) {
         if links::is_url(link) {
             fx.push(Effect::Open(link.to_owned()));
             return;
@@ -452,45 +456,60 @@ impl Model {
         self.call(
             fx,
             Request::Exec(exec),
-            Some(Pending::Link {
+            Some(Pending::Link(links::Clicked {
                 address: address.to_owned(),
-                local: self.runs_here(address),
+                click,
+                cwd,
                 lookup,
-            }),
+            })),
         );
     }
 
-    pub(crate) fn link_found(
+    pub(crate) fn link_looked_up(
         &mut self,
-        address: &str,
-        local: bool,
-        lookup: &links::Lookup,
+        clicked: links::Clicked,
         result: Result<herdr_proto::methods::ExecResult, herdr_proto::RpcError>,
         fx: &mut Effects,
     ) {
+        let links::Clicked {
+            address,
+            click,
+            cwd,
+            lookup,
+        } = clicked;
         let found = match result {
-            Ok(output) if output.succeeded() => links::found(lookup, &output.stdout_text()),
-            Ok(output) if output.timed_out => {
-                let why = format!(
-                    "Looking for it took longer than {} s",
-                    links::LOOKUP_TIMEOUT
-                );
-                return link_refused(why, fx);
-            }
-            Ok(_) => None,
-            Err(error) => return link_refused(error.message, fx),
+            Ok(output) if output.succeeded() => Ok(links::found(&lookup, &output.stdout_text())),
+            Ok(output) if output.timed_out => Err(format!(
+                "Looking for it took longer than {} s",
+                links::LOOKUP_TIMEOUT
+            )),
+            Ok(_) => Ok(None),
+            Err(error) => Err(error.message),
         };
-        let machine = machine_of(address).unwrap_or(self.local_name());
+        if let Some(click) = click {
+            let send = found == Ok(None);
+            fx.push(Effect::HeldClick { click, send });
+        }
+        let found = match found {
+            Ok(found) => found,
+            Err(why) => return link_refused(why, fx),
+        };
+        let machine = machine_of(&address).unwrap_or(self.local_name());
         match found {
             None => {
                 let path = lookup.spellings.last().map_or("", String::as_str);
-                link_refused(format!("There's no {path} on {machine}"), fx);
+                let within = if cwd.is_empty() || path.starts_with(['/', '~', '$']) {
+                    String::new()
+                } else {
+                    format!(" in {cwd}")
+                };
+                link_refused(format!("There's no {path}{within} on {machine}"), fx);
             }
             Some(found) if found.file && links::is_neovim_file(&found.path) => {
                 let argv = links::neovim(&found.path, found.place);
-                self.run_beside(address, argv, fx);
+                self.run_beside(&address, argv, fx);
             }
-            Some(found) if local => fx.push(Effect::Open(found.path)),
+            Some(found) if self.runs_here(&address) => fx.push(Effect::Open(found.path)),
             Some(found) => link_refused(
                 format!(
                     "{} is on {machine}, and isn't a kind of file Horde opens in Neovim",

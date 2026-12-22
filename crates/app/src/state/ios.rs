@@ -411,21 +411,22 @@ impl State {
             return false;
         };
         let tracks = viewer.tracks_mouse();
-        let (takes, otherwise): (fn(&terminal::Link) -> bool, _) =
-            if viewer.hyperlink_at(sx, sy).is_some() {
-                if tracks {
-                    (super::hyperlinked_url_or_file, left_click(x, y).to_vec())
-                } else {
-                    (super::any_url_or_hyperlinked_file, Vec::new())
-                }
-            } else if !tracks && viewer.url_text_at(sx, sy) {
-                (super::any_url_or_hyperlinked_file, Vec::new())
-            } else {
-                return false;
-            };
+        let hyperlink = viewer.hyperlink_at(sx, sy).is_some();
+        if !hyperlink && (tracks || !viewer.url_text_at(sx, sy)) {
+            return false;
+        }
+        let takes = super::Takes {
+            urls: true,
+            paths: self.takes_paths(&address),
+        };
+        let events = if tracks {
+            left_click(x, y).to_vec()
+        } else {
+            Vec::new()
+        };
         viewer
             .terminal
-            .click_link(x, y, takes, d.clicks > 1, otherwise);
+            .click_link(x, y, move |link| takes.link(link), d.clicks > 1, events);
         viewer.terminal.handled(super::ENCODE_WAIT);
         if let Some(ios) = self.ios.as_mut() {
             ios.tapped_link = Some(address);
