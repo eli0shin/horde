@@ -402,4 +402,8 @@ fn an_edited_address_moves_the_machine_with_its_layout_and_terminals() {
     wanted[1].target = spare;
     assert_eq!(wanted[1].session.as_deref(), Some(session.as_str()));
     assert_eq!(listed(), wanted, "its session is kept");
+    drop(rt);
+    drop(conn);
+    drop(here);
+    drop((there, other));
 }
