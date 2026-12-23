@@ -1177,7 +1177,7 @@ impl State {
                         self.menu_at = Some((vw / 2.0 - 150.0, vh / 3.0));
                         let name = view.machine.name.clone();
                         self.machines.picked = Some(name.clone());
-                        if self.model.moving(&name) {
+                        if self.model.moving(&name) && !self.model.stuck(&name) {
                             self.step(now, Action::Open(Popup::Machines));
                             return;
                         }

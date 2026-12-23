@@ -1212,6 +1212,9 @@ impl Model {
                     Confirmed::CloseSpace(space) => {
                         self.close_space(&space, fx);
                     }
+                    Confirmed::RemoveMachine(machine) if self.stuck(&machine) => {
+                        self.drop_move(&machine, fx);
+                    }
                     Confirmed::RemoveMachine(machine) => {
                         fx.push(Effect::Machine(MachineCall::Remove(machine)))
                     }
@@ -1231,7 +1234,12 @@ impl Model {
                 else {
                     return;
                 };
-                self.open_popup(PopupState::Menu(crate::machines::machine_menu(&view)), fx);
+                let menu = if self.stuck(&name) {
+                    crate::machines::stuck_menu(name)
+                } else {
+                    crate::machines::machine_menu(&view)
+                };
+                self.open_popup(PopupState::Menu(menu), fx);
             }
             MachineAction::Connect(name) => fx.push(Effect::Machine(MachineCall::Connect(name))),
             MachineAction::Add(target) => {

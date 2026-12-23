@@ -215,6 +215,12 @@ impl Model {
         self.moves.contains_key(machine)
     }
 
+    pub fn stuck(&self, machine: &str) -> bool {
+        self.moves
+            .get(machine)
+            .is_some_and(|m| m.rounds > 0 && matches!(m.step, Step::Add(_)))
+    }
+
     pub fn not_moved(&self, machine: &str) -> Option<&str> {
         self.not_moved.get(machine).map(String::as_str)
     }
@@ -243,6 +249,7 @@ impl Model {
             .find(|name| !taken(name))
             .expect("a name nobody has");
         self.not_moved.remove(machine);
+        self.dropped.remove(machine);
         let place = self.world.listed_place(machine);
         self.moves
             .insert(machine.to_owned(), Moving::new(view, to, check, place));
@@ -388,6 +395,21 @@ impl Model {
         }
     }
 
+    pub(crate) fn drop_move(&mut self, machine: &str, fx: &mut Effects) {
+        let Some(moving) = self.moves.remove(machine) else {
+            return;
+        };
+        if moving.due.is_none() {
+            self.dropped.insert(machine.to_owned());
+        }
+        self.not_moved.remove(machine);
+        self.away.retain(|a, _| machine_of(a) != Some(machine));
+        self.world.forget(machine);
+        self.scan = true;
+        let done = MachineCall::Remove(machine.to_owned()).done();
+        fx.push(Effect::Toast(Toast::new(Level::Success, done, "")));
+    }
+
     fn end_listed(&mut self, machine: &str) {
         let Some(moving) = self.moves.remove(machine) else {
             return;
@@ -529,6 +551,12 @@ impl Model {
         fx: &mut Effects,
     ) {
         let Some(moving) = self.moves.get_mut(machine) else {
+            if self.dropped.remove(machine) && result.is_ok() {
+                fx.push(Effect::Machine(MachineCall::Move(MoveCall {
+                    machine: machine.to_owned(),
+                    ask: Ask::Remove(machine.to_owned()),
+                })));
+            }
             return;
         };
         let step = moving.step.clone();

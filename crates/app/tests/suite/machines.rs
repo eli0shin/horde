@@ -716,8 +716,6 @@ fn a_machine_neither_address_takes_back_stays_on_screen_and_is_tried_until_one_d
     assert!(why.contains("Horde keeps trying"), "{why}");
     assert!(why.contains("hc machine add devbox --name devbox"), "{why}");
     assert!(has(&rt, "machine-busy-1"));
-    key(&mut rt, Key::Enter);
-    assert_eq!(list(&rt).popup, Popup::Machines, "no menu while it moves");
 
     rt.state.step(100.0, model::Event::Tick);
     rt.state.settle();
@@ -746,6 +744,9 @@ fn losing_the_core_between_remove_and_add_tries_the_new_address_again() {
     edit_address(&mut rt, "devbox", "vps");
     assert!(rt.state.model.moving("devbox"));
     assert_devbox_shows(&rt, &dir);
+    assert_eq!(list(&rt).cursor, 1);
+    key(&mut rt, Key::Enter);
+    assert_eq!(list(&rt).popup, Popup::Machines, "no menu while it moves");
     fake.core().machine_fails.clear();
     rt.state.step(100.0, model::Event::Tick);
     rt.state.settle();
@@ -878,6 +879,84 @@ fn quitting_before_the_machine_is_back_finishes_the_edit_at_the_next_launch() {
     assert_eq!(devbox(&fake).target, "vps");
     assert_moved_on(&mut rt, &dir);
     assert!(rt.state.model.saved_view().moves.is_empty());
+}
+
+fn remove_stuck(rt: &mut Runtime<State>) {
+    if list(rt).cursor == 0 {
+        key(rt, Key::Down);
+    }
+    key(rt, Key::Enter);
+    let Mode::Popup(PopupState::Menu(menu)) = rt.state.model.mode().clone() else {
+        panic!("{:?}", rt.state.model.mode());
+    };
+    let labels: Vec<&str> = menu.items.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(labels, ["Remove"]);
+    key(rt, Key::Enter);
+    assert_eq!(text_of(rt, "confirm-title"), "Remove machine?");
+    key(rt, Key::Enter);
+}
+
+fn assert_devbox_gone(rt: &Runtime<State>, fake: &Fake) {
+    let model = &rt.state.model;
+    assert!(!model.moving("devbox"));
+    assert!(model.world().machine(Some("devbox")).is_none());
+    assert!(model.world().space("devbox/sp-api").is_none());
+    assert_ne!(model.active_space().unwrap().id, "devbox/sp-api");
+    assert!(model.saved_view().moves.is_empty());
+    let core = fake.core();
+    assert!(core.machines.iter().all(|m| m.machine.name != "devbox"));
+}
+
+#[test]
+fn a_machine_neither_address_takes_back_can_be_removed_and_a_relaunch_doesnt_bring_it_back() {
+    let (mut rt, fake, dir) = runtime("address-remove");
+    show_devbox(&mut rt);
+    neither_address_works(&fake);
+    edit_address(&mut rt, "devbox", "vps");
+    remove_stuck(&mut rt);
+    rt.state.settle();
+    assert_devbox_gone(&rt, &fake);
+    let titles: Vec<String> = toasts(&rt).into_iter().map(|t| t.0).collect();
+    let said = "Removed devbox; its terminals keep running there".to_owned();
+    assert!(titles.contains(&said), "{titles:?}");
+
+    fake.core().machine_fails.clear();
+    let asked = machine_calls(&fake).len();
+    rt.state.step(200.0, model::Event::Tick);
+    rt.state.settle();
+    assert_eq!(machine_calls(&fake).len(), asked, "nothing is tried again");
+
+    let saved = rt.state.model.saved_view().to_json();
+    drop(rt);
+    let home = Home::at(dir.join("home"));
+    home.save_now(herdr_frontend::home::VIEW, saved);
+    let rt = relaunched(&fake, home);
+    assert_eq!(machine_calls(&fake).len(), asked);
+    assert_devbox_gone(&rt, &fake);
+}
+
+#[test]
+fn removing_a_machine_while_a_retry_is_out_undoes_that_retry() {
+    let (mut rt, fake, _) = runtime("address-remove-retrying");
+    show_devbox(&mut rt);
+    neither_address_works(&fake);
+    edit_address(&mut rt, "devbox", "vps");
+    {
+        let mut core = fake.core();
+        core.machine_fails.clear();
+        core.quiet = true;
+    }
+    rt.state.step(100.0, model::Event::Tick);
+    assert_eq!(
+        devbox(&fake).target,
+        "vps",
+        "added, its answer not here yet"
+    );
+    remove_stuck(&mut rt);
+    assert!(!rt.state.model.moving("devbox"));
+    fake.core().quiet = false;
+    rt.state.settle();
+    assert_devbox_gone(&rt, &fake);
 }
 
 fn relaunched(fake: &Fake, home: Home) -> Runtime<State> {

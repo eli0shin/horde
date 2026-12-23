@@ -246,12 +246,21 @@ pub fn machine_menu(view: &MachineView) -> Menu {
         MenuIcon::Machine,
         vec![Action::Machine(MachineAction::Address(name.clone()))],
     ));
-    items.push(MenuItem::new(
+    items.push(remove_item(&name));
+    Menu::new(MenuTarget::Machine(name), items, 300.0)
+}
+
+pub fn stuck_menu(name: String) -> Menu {
+    let items = vec![remove_item(&name)];
+    Menu::new(MenuTarget::Machine(name), items, 300.0)
+}
+
+fn remove_item(name: &str) -> MenuItem {
+    MenuItem::new(
         "Remove",
         MenuIcon::Close,
-        vec![Action::Machine(MachineAction::Remove(name.clone()))],
-    ));
-    Menu::new(MenuTarget::Machine(name), items, 300.0)
+        vec![Action::Machine(MachineAction::Remove(name.to_owned()))],
+    )
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
