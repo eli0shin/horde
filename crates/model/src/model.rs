@@ -23,7 +23,7 @@ use crate::folders::{self, NewSpace};
 use crate::geometry::{self, Geometry, Rect};
 use crate::keys::{Chord, Context, Key, Keymap, Lookup, Mods, Press};
 use crate::mode::{self, Mode, PopupState};
-use crate::moves::{AwayAgents, Moves};
+use crate::moves::{AwayAgents, Moves, Unfinished};
 use crate::owner::Owner;
 use crate::questions::{self, Questions};
 use crate::view::{Before, SeenRecord, View};
@@ -251,6 +251,7 @@ pub struct Model {
     pub(crate) seen_failed: BTreeSet<String>,
     pub(crate) seen_restore: BTreeMap<String, SeenRecord>,
     pub(crate) moves: Moves,
+    pub(crate) unfinished: BTreeMap<String, Unfinished>,
     pub(crate) not_moved: BTreeMap<String, String>,
     pub(crate) away: AwayAgents,
     pub(crate) since: SinceTracker,
@@ -316,8 +317,10 @@ impl Model {
 
     pub fn with_view(home: impl Into<String>, mut view: View) -> Model {
         let seen_restore = std::mem::take(&mut view.seen);
+        let unfinished = std::mem::take(&mut view.moves);
         let mut last_saved = view.clone();
         last_saved.seen = seen_restore.clone();
+        last_saved.moves = unfinished.clone();
         Model {
             world: World::new(),
             view,
@@ -328,6 +331,7 @@ impl Model {
             seen_failed: BTreeSet::new(),
             seen_restore,
             moves: Moves::new(),
+            unfinished,
             not_moved: BTreeMap::new(),
             away: AwayAgents::new(),
             since: SinceTracker::default(),
@@ -705,6 +709,7 @@ impl Model {
     pub fn saved_view(&self) -> View {
         let mut view = self.view.clone();
         view.jumps = Default::default();
+        view.moves = self.unfinished_moves();
         view.seen = self.seen_restore.clone();
         for t in self.world.live() {
             if let Some(agent) = self.attention.get(&t.address)
@@ -982,6 +987,7 @@ impl Model {
             Event::Terminals(update) => self.terminals(update, fx),
             Event::Machines(mut list) => {
                 self.machines_listed = true;
+                self.resume_moves(&list, fx);
                 self.hold_moving(&mut list);
                 self.world.set_machines(&list);
                 self.scan = true;

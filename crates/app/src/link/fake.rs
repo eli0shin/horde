@@ -40,6 +40,8 @@ pub struct FakeCore {
     pub machine_fails: BTreeMap<String, RpcError>,
     pub answers_as: BTreeMap<String, String>,
     pub fails_once_removed: BTreeMap<String, RpcError>,
+    pub loses_answer: Option<String>,
+    listed: Option<Vec<MachineView>>,
     away: BTreeMap<String, Vec<Terminal>>,
     pub quiet: bool,
     connected: bool,
@@ -223,6 +225,7 @@ impl Fake {
 impl FakeCore {
     fn connect(&mut self) {
         self.connected = true;
+        self.listed = None;
         self.news.push_back(News::Connected(None));
         self.news
             .push_back(News::Event(Event::Terminals(TerminalUpdate {
@@ -237,7 +240,10 @@ impl FakeCore {
 
     fn post_machines(&mut self) {
         let list = self.machines.clone();
-        self.news.push_back(News::Event(Event::Machines(list)));
+        if self.listed.as_ref() != Some(&list) {
+            self.listed = Some(list.clone());
+            self.news.push_back(News::Event(Event::Machines(list)));
+        }
     }
 
     fn machine(&mut self, call: &MachineCall) -> Result<(), RpcError> {
@@ -296,11 +302,10 @@ impl FakeCore {
                 }
             },
         }
-        self.post_machines();
         Ok(())
     }
 
-    fn add(&mut self, entry: &Entry) -> Result<(), RpcError> {
+    pub fn add(&mut self, entry: &Entry) -> Result<(), RpcError> {
         if self.machines.iter().any(|m| m.machine.name == entry.name) {
             return Err(failure(ErrorKind::NameTaken, "already a machine here"));
         }
@@ -688,9 +693,18 @@ impl Link for Fake {
     fn machine(&mut self, call: MachineCall) {
         let mut core = self.core();
         core.machine_calls.push(call.clone());
-        let result = core.machine(&call);
-        let list = result.is_ok().then(|| core.news.pop_back()).flatten();
+        let mut result = core.machine(&call);
+        let changed = result.is_ok();
+        if let MachineCall::Move(step) = &call
+            && let Ask::Add(entry) = &step.ask
+            && changed
+            && core.loses_answer.take_if(|a| *a == entry.address).is_some()
+        {
+            result = Err(super::unavailable("lost the core"));
+        }
         core.news.push_back(News::Machine { call, result });
-        core.news.extend(list);
+        if changed {
+            core.post_machines();
+        }
     }
 }

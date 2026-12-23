@@ -4,6 +4,7 @@ use herdr_proto::methods::MachineAdd;
 use herdr_proto::types::{MachineState, MachineView};
 use herdr_proto::{ErrorKind, RpcError};
 use herdr_shared::{Raise, machine_of};
+use serde::{Deserialize, Serialize};
 
 use crate::effect::{Effect, Effects, Level, Toast};
 use crate::machines::{MachineCall, shell_arg};
@@ -12,7 +13,7 @@ use crate::view::SeenRecord;
 
 const RETRY: f64 = 3.0;
 const RETRY_MOST: f64 = 30.0;
-const RELIST: f64 = 10.0;
+const RELIST: f64 = 5.0;
 const NAME_MOST: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,7 +98,14 @@ enum Step {
     Uncheck { unusable: Option<String> },
     Remove,
     Add(At),
-    Listed { by: f64 },
+    Listed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unfinished {
+    pub core: Option<String>,
+    pub to: String,
+    pub view: MachineView,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +115,7 @@ pub(crate) struct Moving {
     check: String,
     view: MachineView,
     place: usize,
+    listed: bool,
     step: Step,
     why: Option<String>,
     unanswered: Option<At>,
@@ -115,6 +124,26 @@ pub(crate) struct Moving {
 }
 
 impl Moving {
+    fn new(view: MachineView, to: &str, check: String, place: usize) -> Moving {
+        let old = Entry::of(&view);
+        Moving {
+            new: Entry {
+                address: to.to_owned(),
+                ..old.clone()
+            },
+            old,
+            check,
+            view,
+            place,
+            listed: true,
+            step: Step::Check,
+            why: None,
+            unanswered: None,
+            rounds: 0,
+            due: None,
+        }
+    }
+
     fn away(&self) -> bool {
         !matches!(self.step, Step::Check | Step::Uncheck { .. })
     }
@@ -130,7 +159,7 @@ impl Moving {
             Step::Remove => Ask::Remove(self.old.name.clone()),
             Step::Add(At::New) => Ask::Add(self.new.clone()),
             Step::Add(At::Old) => Ask::Add(self.old.clone()),
-            Step::Listed { .. } => return None,
+            Step::Listed => return None,
         })
     }
 
@@ -147,6 +176,12 @@ impl Moving {
 pub(crate) struct Away {
     record: SeenRecord,
     gone: bool,
+}
+
+fn check_name(machine: &str, n: usize) -> String {
+    let end = format!("-check{n}");
+    let start: String = machine.chars().take(NAME_MOST - end.len()).collect();
+    start + &end
 }
 
 fn answers_as(error: &RpcError) -> Option<&str> {
@@ -198,36 +233,56 @@ impl Model {
         if to.is_empty() || to == old.address || self.moving(machine) {
             return;
         }
-        let new = Entry {
-            address: to.to_owned(),
-            ..old.clone()
-        };
         let taken = |name: &str| self.world.listed_place(name) != usize::MAX;
         let check = (1..)
-            .map(|n| {
-                let end = format!("-check{n}");
-                let start: String = machine.chars().take(NAME_MOST - end.len()).collect();
-                start + &end
-            })
+            .map(|n| check_name(machine, n))
             .find(|name| !taken(name))
             .expect("a name nobody has");
         self.not_moved.remove(machine);
-        self.moves.insert(
-            machine.to_owned(),
-            Moving {
-                place: self.world.listed_place(machine),
-                old,
-                new,
-                check,
-                view,
-                step: Step::Check,
-                why: None,
-                unanswered: None,
-                rounds: 0,
-                due: None,
-            },
-        );
+        let place = self.world.listed_place(machine);
+        self.moves
+            .insert(machine.to_owned(), Moving::new(view, to, check, place));
         self.ask(machine, fx);
+    }
+
+    pub(crate) fn unfinished_moves(&self) -> BTreeMap<String, Unfinished> {
+        let mut out = self.unfinished.clone();
+        for (name, moving) in &self.moves {
+            if moving.away() && moving.step != Step::Listed {
+                let unfinished = Unfinished {
+                    core: self.world.core_id().map(str::to_owned),
+                    to: moving.new.address.clone(),
+                    view: moving.view.clone(),
+                };
+                out.insert(name.clone(), unfinished);
+            }
+        }
+        out
+    }
+
+    pub(crate) fn resume_moves(&mut self, list: &[MachineView], fx: &mut Effects) {
+        let core = self.world.core_id().map(str::to_owned);
+        let (here, elsewhere) = std::mem::take(&mut self.unfinished)
+            .into_iter()
+            .partition(|(_, u)| u.core == core);
+        self.unfinished = elsewhere;
+        for (name, Unfinished { to, view, .. }) in here {
+            if list.iter().any(|v| v.machine.name == name) {
+                continue;
+            }
+            let moving = Moving {
+                step: Step::Add(At::New),
+                listed: false,
+                unanswered: Some(At::New),
+                ..Moving::new(view, &to, check_name(&name, 1), usize::MAX)
+            };
+            self.moves.insert(name.clone(), moving);
+            self.ask(&name, fx);
+        }
+    }
+
+    fn left_from_a_check(&self, machine: &str, name: &str) -> bool {
+        (1..10).any(|n| check_name(machine, n) == name) && self.world.is_temporary(name)
     }
 
     fn ask(&mut self, machine: &str, fx: &mut Effects) {
@@ -248,7 +303,10 @@ impl Model {
             self.hold(machine);
         }
         if let Some(moving) = self.moves.get_mut(machine) {
-            moving.step = step;
+            moving.step = step.clone();
+        }
+        if step == Step::Remove {
+            fx.push(Effect::SaveView);
         }
         self.ask(machine, fx);
     }
@@ -275,7 +333,13 @@ impl Model {
             .map(|(name, _)| name.clone())
             .collect();
         for machine in due {
-            self.ask(&machine, fx);
+            if self.moves[&machine].step != Step::Listed {
+                self.ask(&machine, fx);
+            } else if self.connected {
+                self.end_unlisted(&machine);
+            } else {
+                self.listed_again(&machine, fx);
+            }
         }
     }
 
@@ -321,16 +385,26 @@ impl Model {
         }
     }
 
+    fn end_unlisted(&mut self, machine: &str) {
+        let Some(moving) = self.moves.remove(machine) else {
+            return;
+        };
+        if !moving.listed {
+            self.world.forget(machine);
+        } else if let Some(m) = self.world.machine_mut(Some(machine)) {
+            m.status = Some(moving.view);
+        }
+        self.scan = true;
+    }
+
     pub(crate) fn hold_moving(&mut self, list: &mut Vec<MachineView>) {
-        let now = self.now;
         self.moves.retain(|name, moving| {
             if !moving.away() {
                 return true;
             }
             let at = list.iter().position(|v| v.machine.name == *name);
-            if let Step::Listed { by } = moving.step
-                && (at.is_some() || now >= by)
-            {
+            moving.listed = at.is_some();
+            if moving.step == Step::Listed && moving.listed {
                 return false;
             }
             match at {
@@ -363,10 +437,12 @@ impl Model {
         raises.retain(|r| !same.contains(&r.terminal));
     }
 
-    fn listed_again(&mut self, machine: &str) {
-        let by = self.now + RELIST;
+    fn listed_again(&mut self, machine: &str, fx: &mut Effects) {
+        let due = self.now + RELIST;
         if let Some(moving) = self.moves.get_mut(machine) {
-            moving.step = Step::Listed { by };
+            moving.step = Step::Listed;
+            moving.due = Some(due);
+            fx.push(Effect::WakeAt(due));
         }
     }
 
@@ -409,7 +485,7 @@ impl Model {
                 self.not_moved_to(machine, &why, fx);
             }
         }
-        self.listed_again(machine);
+        self.listed_again(machine, fx);
     }
 
     fn neither_took(&mut self, machine: &str, why: String, fx: &mut Effects) {
@@ -456,6 +532,12 @@ impl Model {
             Step::Check => match (&error, error.as_ref().and_then(answers_as)) {
                 (None, _) => self.take_step(machine, Step::Uncheck { unusable: None }, fx),
                 (_, Some(name)) if name == machine => self.take_step(machine, Step::Remove, fx),
+                (_, Some(left)) if self.left_from_a_check(machine, left) => {
+                    if let Some(moving) = self.moves.get_mut(machine) {
+                        moving.check = left.to_owned();
+                    }
+                    self.take_step(machine, Step::Uncheck { unusable: None }, fx);
+                }
                 (_, Some(other)) => {
                     let why = format!("{other} answers there, and it's already added");
                     self.give_up(machine, &why, fx);
@@ -491,8 +573,9 @@ impl Model {
                     self.added_at(machine, at, fx);
                 }
                 Some(ErrorKind::NameTaken | ErrorKind::AlreadyAdded) => {
+                    let why = moving.why.clone().unwrap_or(why);
                     self.not_moved_to(machine, &why, fx);
-                    self.listed_again(machine);
+                    self.listed_again(machine, fx);
                 }
                 _ if at == At::New => {
                     moving.why.get_or_insert(why);
@@ -500,7 +583,7 @@ impl Model {
                 }
                 _ => self.neither_took(machine, why, fx),
             },
-            Step::Listed { .. } => {}
+            Step::Listed => {}
         }
     }
 }

@@ -704,16 +704,7 @@ fn an_address_where_a_machine_not_added_yet_answers_is_taken() {
 fn a_machine_neither_address_takes_back_stays_on_screen_and_is_tried_until_one_does() {
     let (mut rt, fake, dir) = runtime("address-retry");
     show_devbox(&mut rt);
-    {
-        let mut core = fake.core();
-        core.answers_as.insert("vps".into(), "devbox-id".into());
-        core.answers_as.insert("devbox".into(), "devbox-id".into());
-        core.fails_once_removed = [
-            ("vps".into(), refused("vps went away")),
-            ("devbox".into(), refused("the old one is dead")),
-        ]
-        .into();
-    }
+    neither_address_works(&fake);
     edit_address(&mut rt, "devbox", "vps");
     let added = |fake: &Fake| {
         let core = fake.core();
@@ -760,6 +751,129 @@ fn losing_the_core_between_remove_and_add_tries_the_new_address_again() {
     rt.state.settle();
     assert_eq!(devbox(&fake).target, "vps");
     assert_devbox_shows(&rt, &dir);
+}
+
+fn neither_address_works(fake: &Fake) {
+    let mut core = fake.core();
+    core.answers_as.insert("vps".into(), "devbox-id".into());
+    core.answers_as.insert("devbox".into(), "devbox-id".into());
+    core.fails_once_removed = [
+        ("vps".into(), refused("vps went away")),
+        ("devbox".into(), refused("the old one is dead")),
+    ]
+    .into();
+}
+
+fn assert_moved_on(rt: &mut Runtime<State>, dir: &Path) {
+    frames(rt, 2);
+    assert!(!rt.state.model.moving("devbox"));
+    let world = rt.state.model.world();
+    assert!(world.machine(Some("devbox")).unwrap().reachable());
+    assert!(world.is_live("devbox/t2"));
+    assert_devbox_shows(rt, dir);
+}
+
+#[test]
+fn a_machine_added_back_by_hand_ends_the_edit_with_no_new_list() {
+    let (mut rt, fake, dir) = runtime("address-by-hand");
+    show_devbox(&mut rt);
+    neither_address_works(&fake);
+    edit_address(&mut rt, "devbox", "vps");
+    let machines = {
+        let mut core = fake.core();
+        core.machine_fails.clear();
+        core.add(&model::moves::Entry {
+            name: "devbox".into(),
+            address: "devbox".into(),
+            via: false,
+            session: None,
+            temporary: false,
+        })
+        .unwrap();
+        core.machines.clone()
+    };
+    fake.set_machines(machines);
+    rt.state.settle();
+    rt.state.step(100.0, model::Event::Tick);
+    rt.state.settle();
+    assert!(rt.state.model.moving("devbox"), "waiting for a list");
+    rt.state.step(110.0, model::Event::Tick);
+    rt.state.settle();
+    assert_moved_on(&mut rt, &dir);
+}
+
+#[test]
+fn an_add_whose_answer_was_lost_ends_the_edit_with_no_new_list() {
+    let (mut rt, fake, dir) = runtime("address-lost-answer");
+    show_devbox(&mut rt);
+    {
+        let mut core = fake.core();
+        core.answers_as.insert("vps".into(), "devbox-id".into());
+        core.loses_answer = Some("vps".into());
+    }
+    edit_address(&mut rt, "devbox", "vps");
+    assert_eq!(devbox(&fake).target, "vps");
+    assert!(rt.state.model.moving("devbox"));
+    rt.state.step(100.0, model::Event::Tick);
+    rt.state.settle();
+    let said = ("Changed devbox's address".to_owned(), "vps".to_owned());
+    assert!(toasts(&rt).contains(&said), "{:?}", toasts(&rt));
+    rt.state.step(110.0, model::Event::Tick);
+    rt.state.settle();
+    assert_moved_on(&mut rt, &dir);
+}
+
+#[test]
+fn quitting_before_the_machine_is_back_finishes_the_edit_at_the_next_launch() {
+    let (mut rt, fake, dir) = runtime("address-quit");
+    show_devbox(&mut rt);
+    neither_address_works(&fake);
+    edit_address(&mut rt, "devbox", "vps");
+    let saved = rt.state.model.saved_view().to_json();
+    drop(rt);
+    assert!(
+        fake.core()
+            .machines
+            .iter()
+            .all(|m| m.machine.name != "devbox")
+    );
+    fake.core().machine_fails.clear();
+    let home = Home::at(dir.join("home"));
+    home.save_now(herdr_frontend::home::VIEW, saved);
+
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.state = State::new(Box::new(Offline), Some(home), Keeper::default());
+    State::setup(&mut rt.state, std::sync::Arc::new(|| {}));
+    rt.state.with_settings(Settings::fixture());
+    fake.drop_connection();
+    rt.state.connect(Box::new(fake.clone()));
+    rt.state.settle();
+    assert_eq!(devbox(&fake).target, "vps");
+    assert_moved_on(&mut rt, &dir);
+    assert!(rt.state.model.saved_view().moves.is_empty());
+}
+
+#[test]
+fn a_check_an_earlier_edit_left_behind_doesnt_block_the_next_one() {
+    let (mut rt, fake, _) = runtime("address-leftover");
+    {
+        let mut core = fake.core();
+        core.add(&model::moves::Entry {
+            name: "devbox-check1".into(),
+            address: "vps".into(),
+            via: false,
+            session: None,
+            temporary: true,
+        })
+        .unwrap();
+        let machines = core.machines.clone();
+        drop(core);
+        fake.set_machines(machines);
+    }
+    rt.state.settle();
+    edit_address(&mut rt, "devbox", "vps");
+    let m = devbox(&fake);
+    assert_eq!((m.name.as_str(), m.target.as_str()), ("devbox", "vps"));
 }
 
 fn ssh_config(dir: &Path) -> PathBuf {
