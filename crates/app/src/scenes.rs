@@ -66,6 +66,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-review-on", shell_review_on),
     ("shell-machines", shell_machines),
     ("shell-machine-add", shell_machine_add),
+    ("shell-machine-address", shell_machine_address),
+    ("shell-machine-address-failed", shell_machine_address_failed),
     ("shell-find", shell_find),
     ("shell-copy-mode", shell_copy_mode),
     ("shell-which-key", shell_which_key),
@@ -480,6 +482,44 @@ fn shell_review_on(s: &mut State) {
 fn shell_machines(s: &mut State) {
     machines(s);
     s.step(0.0, model::Action::Open(model::Popup::Machines));
+}
+
+fn shell_machine_address(s: &mut State) {
+    machines(s);
+    s.step(
+        0.0,
+        model::Action::Machine(model::machines::MachineAction::Address("devbox".into())),
+    );
+}
+
+fn shell_machine_address_failed(s: &mut State) {
+    let fake = fixtures::machines_core();
+    fake.core().machine_fails.insert(
+        "can@10.0.0.8:2222".into(),
+        herdr_proto::RpcError {
+            code: -32000,
+            message: "cannot reach ssh://can@10.0.0.8:2222: ssh: connect to host 10.0.0.8 port \
+                      2222: Connection refused"
+                .into(),
+            kind: herdr_proto::ErrorKind::Unreachable,
+            hint: Some(
+                "check that `ssh ssh://can@10.0.0.8:2222` logs in without a password prompt \
+                 (keys or an agent)"
+                    .into(),
+            ),
+            data: Default::default(),
+        },
+    );
+    s.connect(Box::new(fake));
+    s.settle();
+    s.step(
+        0.0,
+        model::Action::Machine(model::machines::MachineAction::Address("devbox".into())),
+    );
+    let to = "can@10.0.0.8:2222".to_owned();
+    s.step(0.0, model::Action::Popup(model::PopupAction::Query(to)));
+    s.step(0.0, model::Action::Popup(model::PopupAction::Choose));
+    s.settle();
 }
 
 fn shell_machine_add(s: &mut State) {

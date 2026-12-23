@@ -6,7 +6,7 @@ use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures::{pane, split, tab};
 use herdr_frontend::link::Live;
 use herdr_frontend::{SIZE, State, app};
-use herdr_proto::methods::{DocGet, DocSet, TerminalRun};
+use herdr_proto::methods::{DocGet, DocSet, MachineList, TerminalRun};
 use herdr_proto::types::MachineState;
 use model::machines::{MachineAction, MachineCall};
 use model::{Action, Popup};
@@ -241,4 +241,169 @@ fn another_machines_layout_terminals_and_line_come_through_the_local_core() {
     drop(conn);
     drop(here);
     drop(there);
+}
+
+fn toasts(rt: &Runtime<State>) -> Vec<(String, String)> {
+    let shown = rt.state.toasts.shown.iter();
+    shown
+        .map(|t| (t.toast.title.clone(), t.toast.body.clone()))
+        .collect()
+}
+
+fn edit_address(rt: &mut Runtime<State>, machine: &str, to: &str) {
+    rt.state
+        .step(0.0, Action::Machine(MachineAction::Address(machine.into())));
+    rt.state
+        .step(0.0, Action::Popup(model::PopupAction::Query(to.into())));
+    rt.state
+        .step(0.0, Action::Popup(model::PopupAction::Choose));
+    let mut kept = true;
+    until(rt, "the edit to end", |rt| {
+        let shown = rt.state.model.active_space().map(|s| s.id.as_str());
+        kept &= shown == Some("devbox/sp-r");
+        !rt.state.model.moving(machine)
+    });
+    assert!(kept, "its space stayed on screen all along");
+}
+
+#[test]
+fn an_edited_address_moves_the_machine_with_its_layout_and_terminals() {
+    let (Some(here), Some(there), Some(other)) = (
+        IsolatedCore::new(),
+        IsolatedCore::new(),
+        IsolatedCore::new(),
+    ) else {
+        return;
+    };
+    let up = there.folder().join("old-address-works");
+    std::fs::write(&up, "").unwrap();
+    let old_way = there.folder().join("old-way");
+    let script = format!(
+        "#!/bin/sh\n[ -e '{}' ] || exit 1\nexec {} \"$@\"\n",
+        up.display(),
+        there.via()
+    );
+    std::fs::write(&old_way, script).unwrap();
+    let old_way = format!("sh {}", old_way.display());
+    let session = other.session().to_owned();
+    for (name, via, extra) in [
+        ("devbox", old_way.clone(), vec![]),
+        ("spare", other.via(), vec!["--session", &session]),
+    ] {
+        let mut args = vec!["machine", "add", "--via", &via, "--name", name, "--json"];
+        args.extend(extra);
+        let added = here.hc(&args);
+        assert!(
+            added.status.success(),
+            "hc machine add: {}{}",
+            String::from_utf8_lossy(&added.stdout),
+            String::from_utf8_lossy(&added.stderr)
+        );
+    }
+    let conn = Connection::open(&here.transport(), &ConnectOptions::default()).expect("connect");
+    let address = conn
+        .call(TerminalRun {
+            argv: ["/bin/sh", "-c", "printf 'remote-ready\\n'; exec cat"]
+                .map(str::to_owned)
+                .into(),
+            on: Some("devbox".into()),
+            keep: true,
+            ..Default::default()
+        })
+        .wait()
+        .expect("terminal.run on devbox")
+        .terminal
+        .address;
+    let layout = || {
+        conn.call(DocGet {
+            name: "herdr-app".into(),
+            on: Some("devbox".into()),
+            ..Default::default()
+        })
+        .wait()
+        .expect("doc.get on devbox")
+    };
+    let local = address.strip_prefix("devbox/").expect("a devbox address");
+    conn.call(DocSet {
+        name: "herdr-app".into(),
+        value: json!({"spaces": [{
+            "id": "sp-r", "name": "remote", "folder": "/tmp",
+            "tabs": [tab("tb-r", "work", split("tb-r", "row", vec![pane("pn-r", local)]))],
+        }]}),
+        version: layout().version,
+        on: Some("devbox".into()),
+        ..Default::default()
+    })
+    .wait()
+    .expect("doc.set on devbox");
+    let before = layout();
+    let listed = || {
+        let list = conn.call(MachineList::default()).wait().expect("the list");
+        let mut machines: Vec<_> = list.machines.into_iter().map(|m| m.machine).collect();
+        machines.sort_by(|a, b| a.name.cmp(&b.name));
+        machines
+    };
+
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(Live::new(here.transport())));
+    until(&mut rt, "devbox's layout", |rt| {
+        rt.state.model.world().space("devbox/sp-r").is_some()
+    });
+    rt.state.step(0.0, Action::ShowSpace("devbox/sp-r".into()));
+    until(&mut rt, "devbox's terminal to draw", |rt| {
+        text_of(rt, &address).contains("remote-ready")
+    });
+
+    let was = listed();
+    edit_address(&mut rt, "devbox", "false");
+    assert_eq!(listed(), was, "an unreachable address changes nothing");
+    let why = rt.state.model.not_moved("devbox").expect("why").to_owned();
+    assert!(why.contains("cannot reach false"), "{why}");
+    rt.state.step(0.0, Action::Popup(model::PopupAction::Close));
+
+    let spare = format!("env ELSEWHERE=1 {}", other.via());
+    edit_address(&mut rt, "devbox", &spare);
+    assert_eq!(listed(), was, "another machine's address changes nothing");
+    let why = rt.state.model.not_moved("devbox").expect("why").to_owned();
+    assert!(why.contains("spare answers there"), "{why}");
+    rt.state.step(0.0, Action::Popup(model::PopupAction::Close));
+    assert_eq!(layout(), before);
+
+    std::fs::remove_file(&up).unwrap();
+    edit_address(&mut rt, "devbox", &there.via());
+    assert!(
+        toasts(&rt).contains(&("Changed devbox's address".into(), there.via())),
+        "{:?}",
+        toasts(&rt)
+    );
+    let now = listed();
+    let mut wanted = was.clone();
+    wanted[0].target = there.via();
+    assert_eq!(now, wanted, "only the address changed");
+    until(&mut rt, "devbox's terminal to draw again", |rt| {
+        text_of(rt, &address).contains("remote-ready")
+    });
+    until(&mut rt, "the space to settle", |rt| {
+        state_of(rt, "devbox") == Some(MachineState::Connected)
+    });
+    for _ in 0..50 {
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(layout(), before, "its layout was never written");
+    assert_eq!(
+        rt.state.model.active_space().map(|s| s.id.as_str()),
+        Some("devbox/sp-r")
+    );
+
+    edit_address(&mut rt, "spare", &spare);
+    wanted[1].target = spare;
+    assert_eq!(wanted[1].session.as_deref(), Some(session.as_str()));
+    assert_eq!(listed(), wanted, "its session is kept");
+    drop(rt);
+    drop(conn);
+    drop(here);
+    drop((there, other));
 }

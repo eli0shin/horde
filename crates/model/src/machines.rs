@@ -6,9 +6,11 @@ use herdr_proto::{ErrorKind, RpcError};
 use crate::action::{Action, Popup};
 use crate::filter;
 use crate::mode::{Menu, MenuIcon, MenuItem, MenuTarget};
+use crate::moves::MoveCall;
 use crate::world::World;
 
 pub const THIS_COMPUTER: &str = "This computer";
+pub const MOVING: &str = "Changing address…";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterRow {
@@ -173,6 +175,7 @@ pub enum MachineAction {
     Menu(String),
     Connect(String),
     Rename(String),
+    Address(String),
     Remove(String),
     Add(String),
 }
@@ -183,6 +186,7 @@ pub enum MachineCall {
     Connect(String),
     Rename { machine: String, to: String },
     Remove(String),
+    Move(MoveCall),
 }
 
 impl MachineCall {
@@ -190,6 +194,7 @@ impl MachineCall {
         match self {
             MachineCall::Add(m) | MachineCall::Connect(m) | MachineCall::Remove(m) => m,
             MachineCall::Rename { machine, .. } => machine,
+            MachineCall::Move(step) => &step.machine,
         }
     }
 
@@ -198,6 +203,7 @@ impl MachineCall {
             MachineCall::Add(_) | MachineCall::Connect(_) => "Connecting…",
             MachineCall::Rename { .. } => "Renaming…",
             MachineCall::Remove(_) => "Removing…",
+            MachineCall::Move(_) => MOVING,
         }
     }
 
@@ -207,6 +213,7 @@ impl MachineCall {
             MachineCall::Connect(m) => format!("Connecting to {m}"),
             MachineCall::Rename { machine, to } => format!("Renamed {machine} to {to}"),
             MachineCall::Remove(m) => format!("Removed {m}; its terminals keep running there"),
+            MachineCall::Move(step) => format!("Changed {}'s address", step.machine),
         }
     }
 }
@@ -235,11 +242,25 @@ pub fn machine_menu(view: &MachineView) -> Menu {
         vec![Action::Machine(MachineAction::Rename(name.clone()))],
     ));
     items.push(MenuItem::new(
+        "Edit address",
+        MenuIcon::Machine,
+        vec![Action::Machine(MachineAction::Address(name.clone()))],
+    ));
+    items.push(remove_item(&name));
+    Menu::new(MenuTarget::Machine(name), items, 300.0)
+}
+
+pub fn stuck_menu(name: String) -> Menu {
+    let items = vec![remove_item(&name)];
+    Menu::new(MenuTarget::Machine(name), items, 300.0)
+}
+
+fn remove_item(name: &str) -> MenuItem {
+    MenuItem::new(
         "Remove",
         MenuIcon::Close,
-        vec![Action::Machine(MachineAction::Remove(name.clone()))],
-    ));
-    Menu::new(MenuTarget::Machine(name), items, 300.0)
+        vec![Action::Machine(MachineAction::Remove(name.to_owned()))],
+    )
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -527,6 +548,7 @@ mod tests {
                 "Copy hc machine login devbox",
                 "Copy sudo loginctl enable-linger -- eli",
                 "Rename",
+                "Edit address",
                 "Remove"
             ]
         );
@@ -538,7 +560,7 @@ mod tests {
             ]
         );
         let up = machine_menu(&view("devbox", MachineState::Connected));
-        assert_eq!(up.items.len(), 2, "a connected machine needs nothing");
+        assert_eq!(up.items.len(), 3, "a connected machine needs nothing");
         let mut update = view("devbox", MachineState::NeedsUpdate);
         update.why = Some("too old".into());
         assert_eq!(super::needs(&update)[0].command, "hc machine update devbox");

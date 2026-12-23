@@ -1177,6 +1177,10 @@ impl State {
                         self.menu_at = Some((vw / 2.0 - 150.0, vh / 3.0));
                         let name = view.machine.name.clone();
                         self.machines.picked = Some(name.clone());
+                        if self.model.moving(&name) && !self.model.stuck(&name) {
+                            self.step(now, Action::Open(Popup::Machines));
+                            return;
+                        }
                         self.step(
                             now,
                             Action::Machine(model::machines::MachineAction::Menu(name)),
@@ -1269,6 +1273,12 @@ impl State {
         result: Result<(), herdr_proto::RpcError>,
     ) {
         use model::machines::MachineCall;
+        if let MachineCall::Move(step) = call {
+            let machine = step.machine;
+            self.redraw = true;
+            self.step(self.now, Event::Moved { machine, result });
+            return;
+        }
         self.machines.busy.remove(call.machine());
         self.redraw = true;
         match (&call, result) {
@@ -1282,6 +1292,7 @@ impl State {
                     MachineCall::Connect(_) => "connect to",
                     MachineCall::Rename { .. } => "rename",
                     MachineCall::Remove(_) => "remove",
+                    MachineCall::Move(_) => "move",
                 };
                 self.toast(Toast::new(
                     Level::Error,
@@ -1407,6 +1418,10 @@ impl State {
             Effect::App(command) => self.app_command(command),
             Effect::Toast(toast) => self.toast(toast),
             Effect::NotYet(action) => self.not_yet(&action),
+            Effect::Machine(call @ model::machines::MachineCall::Move(_)) => {
+                self.link.machine(call);
+                self.redraw = true;
+            }
             Effect::Machine(call) => {
                 let key = call.machine().to_owned();
                 if self.machines.busy.contains_key(&key) {

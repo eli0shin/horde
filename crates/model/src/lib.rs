@@ -14,6 +14,7 @@ pub mod links;
 pub mod machines;
 pub mod mode;
 mod model;
+pub mod moves;
 pub mod names;
 mod owner;
 pub mod peek;

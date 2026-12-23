@@ -4,6 +4,7 @@ use herdr_proto::StatusState;
 use herdr_shared::{Node, Space, Tab, labels};
 use serde::{Deserialize, Serialize};
 
+use crate::moves::Unfinished;
 use crate::world::{SpaceExt, World};
 
 pub const FOCUS_HISTORY: usize = 32;
@@ -191,6 +192,8 @@ pub struct View {
     pub reviewed: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub machine_spaces: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub moves: BTreeMap<String, Unfinished>,
     #[serde(skip)]
     pub jumps: JumpList,
 }

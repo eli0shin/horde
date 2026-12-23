@@ -111,6 +111,7 @@ pub enum Rename {
     Space(String),
     Pane(String),
     Machine(String),
+    Address { machine: String, via: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

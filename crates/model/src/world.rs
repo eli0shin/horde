@@ -110,6 +110,20 @@ impl World {
         before != self.machines.keys().cloned().collect::<Vec<_>>()
     }
 
+    pub(crate) fn core_id(&self) -> Option<&str> {
+        self.core.as_ref().map(|c| c.id.as_str())
+    }
+
+    pub(crate) fn is_temporary(&self, name: &str) -> bool {
+        let mut machines = self.every_machine.iter();
+        machines.any(|m| m.machine.name == name && m.machine.temporary)
+    }
+
+    pub(crate) fn forget(&mut self, name: &str) {
+        self.every_machine.retain(|m| m.machine.name != name);
+        self.machines.remove(&Some(name.to_owned()));
+    }
+
     pub(crate) fn set_core(&mut self, core: CoreInfo) {
         self.core = Some(core);
     }

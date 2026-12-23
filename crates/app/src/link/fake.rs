@@ -4,9 +4,10 @@ use std::rc::Rc;
 
 use herdr_proto::methods::{DocGetResult, DocSetResult, ExecResult, ReadResult, TerminalAttach};
 use herdr_proto::types::{Machine, MachineState, MachineView};
-use herdr_proto::{ErrorKind, Reason, RpcError, StreamCaps, Terminal, TerminalState};
+use herdr_proto::{CloseReason, ErrorKind, Reason, RpcError, StreamCaps, Terminal, TerminalState};
 use herdr_shared::Round;
 use model::machines::MachineCall;
+use model::moves::{Ask, Entry};
 use model::{Event, Request, TerminalUpdate, Token};
 use serde_json::Value;
 
@@ -37,6 +38,13 @@ pub struct FakeCore {
     pub machine_calls: Vec<MachineCall>,
     pub network_changes: usize,
     pub machine_fails: BTreeMap<String, RpcError>,
+    pub answers_as: BTreeMap<String, String>,
+    pub fails_once_removed: BTreeMap<String, RpcError>,
+    pub loses_answer: Option<String>,
+    pub lists_before_answers: bool,
+    pub hold_lists: bool,
+    listed: Option<Vec<MachineView>>,
+    away: BTreeMap<String, Vec<Terminal>>,
     pub quiet: bool,
     connected: bool,
     news: VecDeque<News>,
@@ -219,6 +227,7 @@ impl Fake {
 impl FakeCore {
     fn connect(&mut self) {
         self.connected = true;
+        self.listed = None;
         self.news.push_back(News::Connected(None));
         self.news
             .push_back(News::Event(Event::Terminals(TerminalUpdate {
@@ -233,11 +242,21 @@ impl FakeCore {
 
     fn post_machines(&mut self) {
         let list = self.machines.clone();
-        self.news.push_back(News::Event(Event::Machines(list)));
+        if !self.hold_lists && self.listed.as_ref() != Some(&list) {
+            self.listed = Some(list.clone());
+            self.news.push_back(News::Event(Event::Machines(list)));
+        }
     }
 
     fn machine(&mut self, call: &MachineCall) -> Result<(), RpcError> {
-        if let Some(error) = self.machine_fails.get(call.machine()) {
+        let subject = match call {
+            MachineCall::Move(step) => match &step.ask {
+                Ask::Add(entry) => &entry.address,
+                Ask::Remove(name) => name,
+            },
+            _ => call.machine(),
+        };
+        if let Some(error) = self.machine_fails.get(subject) {
             return Err(error.clone());
         }
         let unknown = || failure(ErrorKind::MachineUnknown, "no such machine");
@@ -276,9 +295,78 @@ impl FakeCore {
                 let i = find(&self.machines, name).ok_or_else(unknown)?;
                 self.machines.remove(i);
             }
+            MachineCall::Move(step) => match &step.ask {
+                Ask::Add(entry) => self.add(entry)?,
+                Ask::Remove(name) => {
+                    let i = find(&self.machines, name).ok_or_else(unknown)?;
+                    let id = self.machines.remove(i).machine.id;
+                    self.take_away(name, id);
+                }
+            },
         }
-        self.post_machines();
         Ok(())
+    }
+
+    pub fn add(&mut self, entry: &Entry) -> Result<(), RpcError> {
+        if self.machines.iter().any(|m| m.machine.name == entry.name) {
+            return Err(failure(ErrorKind::NameTaken, "already a machine here"));
+        }
+        let id = self
+            .answers_as
+            .get(&entry.address)
+            .cloned()
+            .unwrap_or_else(|| format!("{}-id", entry.address));
+        if let Some(m) = self.machines.iter().find(|m| m.machine.id == id) {
+            let said = format!("that core is already added as {}", m.machine.name);
+            return Err(failure(ErrorKind::AlreadyAdded, &said));
+        }
+        self.machines.push(MachineView {
+            state: MachineState::Connected,
+            since_ms: None,
+            why: None,
+            machine: Machine {
+                host: format!("host-{}", entry.name),
+                name: entry.name.clone(),
+                target: entry.address.clone(),
+                via: entry.via,
+                session: entry.session.clone(),
+                temporary: entry.temporary,
+                version: herdr_proto::MIN_CORE.to_string(),
+                id: id.clone(),
+                ..Default::default()
+            },
+        });
+        for t in self.away.remove(&id).unwrap_or_default() {
+            self.terminals.insert(t.address.clone(), t.clone());
+            self.changed(t);
+        }
+        Ok(())
+    }
+
+    fn take_away(&mut self, machine: &str, id: String) {
+        let on = |a: &str| herdr_shared::machine_of(a) == Some(machine);
+        let (gone, kept) = std::mem::take(&mut self.terminals)
+            .into_iter()
+            .partition::<BTreeMap<_, _>, _>(|(a, _)| on(a));
+        self.terminals = kept;
+        self.writers.retain(|a, _| !on(a));
+        for address in gone.keys() {
+            self.news.push_back(News::Ended {
+                address: address.clone(),
+                reason: Some(CloseReason {
+                    reason: Some(Reason::Killed),
+                    ..Default::default()
+                }),
+            });
+        }
+        self.news
+            .push_back(News::Event(Event::Terminals(TerminalUpdate {
+                removed: gone.keys().cloned().collect(),
+                ..Default::default()
+            })));
+        self.away.insert(id, gone.into_values().collect());
+        let fails = std::mem::take(&mut self.fails_once_removed);
+        self.machine_fails.extend(fails);
     }
 
     fn changed(&mut self, t: Terminal) {
@@ -607,9 +695,21 @@ impl Link for Fake {
     fn machine(&mut self, call: MachineCall) {
         let mut core = self.core();
         core.machine_calls.push(call.clone());
-        let result = core.machine(&call);
-        let list = result.is_ok().then(|| core.news.pop_back()).flatten();
+        let mut result = core.machine(&call);
+        let changed = result.is_ok();
+        if let MachineCall::Move(step) = &call
+            && let Ask::Add(entry) = &step.ask
+            && changed
+            && core.loses_answer.take_if(|a| *a == entry.address).is_some()
+        {
+            result = Err(super::unavailable("lost the core"));
+        }
+        if changed && core.lists_before_answers {
+            core.post_machines();
+        }
         core.news.push_back(News::Machine { call, result });
-        core.news.extend(list);
+        if changed {
+            core.post_machines();
+        }
     }
 }

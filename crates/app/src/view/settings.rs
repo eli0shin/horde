@@ -70,7 +70,7 @@ pub fn view(s: &State, list: &ListPopup) -> El {
                 }
                 Row::Machines => (
                     "Machines".to_owned(),
-                    "Status, add, rename and remove the machines reached over ssh".to_owned(),
+                    "Status, add, edit and remove the machines reached over ssh".to_owned(),
                     &SERVER,
                 ),
                 Row::Reveal(home) => ("Show the config folder".to_owned(), shown(home), &FOLDER),
