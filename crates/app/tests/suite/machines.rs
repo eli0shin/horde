@@ -390,6 +390,7 @@ fn a_machines_menu_connects_copies_renames_and_removes() {
             "Copy hc machine login omarchy",
             "Copy sudo loginctl enable-linger -- eli",
             "Rename",
+            "Edit address",
             "Remove"
         ]
     );
@@ -490,6 +491,275 @@ fn a_failed_call_says_so_in_a_toast() {
     rt.state.settle();
     assert!(toasts(&rt).contains(&("Couldn't connect to omarchy".into(), "it said no".into())));
     assert!(rt.state.machines.busy.is_empty());
+}
+
+fn refused(message: &str) -> RpcError {
+    RpcError {
+        code: -32000,
+        message: message.into(),
+        kind: ErrorKind::Unreachable,
+        hint: Some("check the address".into()),
+        data: Default::default(),
+    }
+}
+
+fn edit_address(rt: &mut Runtime<State>, was: &str, to: &str) {
+    open(rt, Popup::Machines);
+    assert_eq!(text_of(rt, "machine-name-1"), "devbox");
+    if list(rt).cursor == 0 {
+        key(rt, Key::Down);
+    }
+    assert_eq!(list(rt).cursor, 1);
+    key(rt, Key::Enter);
+    let edit = menu_item(rt, "Edit address");
+    move_to(rt, edit);
+    key(rt, Key::Enter);
+    assert_eq!(text_of(rt, "prompt-title"), "Edit address");
+    assert_eq!(rt.state.popup_field.text, was, "filled with its address");
+    press(
+        rt,
+        Key::Command('a'),
+        Mods {
+            cmd: true,
+            logo: true,
+            ..Mods::default()
+        },
+    );
+    type_text(rt, to);
+    key(rt, Key::Enter);
+    rt.state.settle();
+    frames(rt, 2);
+}
+
+fn devbox(fake: &Fake) -> herdr_proto::types::Machine {
+    let core = fake.core();
+    let found: Vec<_> = core
+        .machines
+        .iter()
+        .filter(|m| m.machine.name.starts_with("devbox"))
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    found[0].machine.clone()
+}
+
+fn show_devbox(rt: &mut Runtime<State>) {
+    rt.state
+        .step(0.0, model::Action::ShowSpace("devbox/sp-api".into()));
+    rt.state
+        .step(0.0, model::Action::ShowTab("devbox/tb-sh".into()));
+    rt.state.set_hidden_machines(["devbox".to_owned()].into());
+    rt.state.settle();
+}
+
+fn assert_devbox_shows(rt: &Runtime<State>, dir: &Path) {
+    let model = &rt.state.model;
+    assert_eq!(model.active_space().unwrap().id, "devbox/sp-api");
+    assert_eq!(model.shown_tab().unwrap().id, "devbox/tb-sh");
+    let tabs = &model.world().space("devbox/sp-api").unwrap().tabs;
+    assert_eq!(tabs.len(), 2);
+    assert!(rt.state.shared.hidden_machines().contains("devbox"));
+    assert_hidden(dir, serde_json::json!(["devbox"]));
+}
+
+#[test]
+fn a_changed_address_keeps_the_name_session_command_and_the_space_on_screen() {
+    let (mut rt, fake, dir) = runtime("address");
+    {
+        let mut core = fake.core();
+        core.machines[0].machine.session = Some("work".into());
+        core.answers_as
+            .insert("ssh://can@10.0.0.7:2222".into(), "devbox-id".into());
+        core.answers_as
+            .insert("run-there".into(), "devbox-id".into());
+        let machines = core.machines.clone();
+        drop(core);
+        fake.set_machines(machines);
+    }
+    rt.state.settle();
+    show_devbox(&mut rt);
+    let doc = fake.core().docs[&Some("devbox".to_owned())].clone();
+
+    edit_address(&mut rt, "devbox", "ssh://can@10.0.0.7:2222");
+    let m = devbox(&fake);
+    assert_eq!(m.target, "ssh://can@10.0.0.7:2222");
+    assert_eq!(m.name, "devbox");
+    assert_eq!(m.session.as_deref(), Some("work"));
+    assert!(!m.via && !m.temporary);
+    assert_devbox_shows(&rt, &dir);
+    assert!(rt.state.model.world().is_live("devbox/t2"));
+    assert_eq!(fake.core().docs[&Some("devbox".to_owned())], doc);
+    assert!(!rt.state.model.moving("devbox"));
+    let said = (
+        "Changed devbox's address".to_owned(),
+        "ssh://can@10.0.0.7:2222".to_owned(),
+    );
+    assert_eq!(toasts(&rt), [said], "and no agent raised an alert");
+    assert_eq!(list(&rt).popup, Popup::Machines, "back in the dialog");
+    assert!(text_of(&rt, "machine-detail-1").contains("ssh://can@10.0.0.7:2222 · connected"));
+    key(&mut rt, Key::Escape);
+
+    let mut machines = fake.core().machines.clone();
+    for m in machines.iter_mut().filter(|m| m.machine.name == "devbox") {
+        m.machine.via = true;
+        m.machine.target = "old-way".into();
+    }
+    fake.set_machines(machines);
+    rt.state.settle();
+    edit_address(&mut rt, "old-way", "run-there");
+    let m = devbox(&fake);
+    assert!(m.via, "still reached by a command");
+    assert_eq!(m.target, "run-there");
+    assert_eq!(m.session.as_deref(), Some("work"));
+    assert_devbox_shows(&rt, &dir);
+}
+
+#[test]
+fn an_address_that_cant_be_used_leaves_the_machine_as_it_was_and_says_why() {
+    let (mut rt, fake, dir) = runtime("address-fails");
+    show_devbox(&mut rt);
+    let before = fake.core().machines.clone();
+    fake.core()
+        .machine_fails
+        .insert("vps".into(), refused("cannot reach vps"));
+    edit_address(&mut rt, "devbox", "vps");
+    assert_eq!(fake.core().machines, before);
+    assert_eq!(
+        text_of(&rt, "machine-not-moved-1"),
+        "Couldn't change the address to vps: cannot reach vps; check the address"
+    );
+    assert_eq!(
+        toasts(&rt),
+        [(
+            "Couldn't change devbox's address".to_owned(),
+            "cannot reach vps; check the address".to_owned()
+        )]
+    );
+    assert_devbox_shows(&rt, &dir);
+    assert!(
+        rt.state
+            .model
+            .world()
+            .machine(Some("devbox"))
+            .unwrap()
+            .reachable()
+    );
+    key(&mut rt, Key::Escape);
+    open(&mut rt, Popup::Machines);
+    assert!(!has(&rt, "machine-not-moved-1"), "forgotten once closed");
+    key(&mut rt, Key::Escape);
+
+    fake.core()
+        .answers_as
+        .insert("box.local".into(), "omarchy-id".into());
+    edit_address(&mut rt, "devbox", "box.local");
+    assert_eq!(fake.core().machines, before);
+    assert!(
+        text_of(&rt, "machine-not-moved-1").contains("omarchy answers there"),
+        "{}",
+        text_of(&rt, "machine-not-moved-1")
+    );
+    let removed = machine_calls(&fake).iter().any(|c| {
+        matches!(c, MachineCall::Move(step)
+            if step.ask == model::moves::Ask::Remove("devbox".into()))
+    });
+    assert!(!removed, "it was never removed");
+
+    key(&mut rt, Key::Escape);
+    let asked = machine_calls(&fake).len();
+    edit_address(&mut rt, "devbox", "devbox");
+    assert_eq!(machine_calls(&fake).len(), asked, "nothing to change");
+}
+
+#[test]
+fn an_agent_that_already_waited_for_an_answer_doesnt_alert_again_after_the_edit() {
+    let fake = machines_core();
+    {
+        let mut core = fake.core();
+        core.answers_as.insert("vps".into(), "devbox-id".into());
+        let agent = core.terminals.get_mut("devbox/t1").unwrap();
+        agent.status.as_mut().unwrap().state = herdr_proto::StatusState::Blocked;
+    }
+    let (mut rt, fake, _) = runtime_on("address-alerts", fake);
+    let shown = rt.state.model.attention().displayed("devbox/t1");
+    assert_eq!(toasts(&rt), []);
+    edit_address(&mut rt, "devbox", "vps");
+    assert_eq!(devbox(&fake).target, "vps");
+    assert!(rt.state.model.world().is_live("devbox/t1"));
+    assert_eq!(rt.state.model.attention().displayed("devbox/t1"), shown);
+    let said = ("Changed devbox's address".to_owned(), "vps".to_owned());
+    assert_eq!(toasts(&rt), [said]);
+}
+
+#[test]
+fn an_address_where_a_machine_not_added_yet_answers_is_taken() {
+    let (mut rt, fake, _) = runtime("address-new-core");
+    edit_address(&mut rt, "devbox", "reinstalled");
+    let m = devbox(&fake);
+    assert_eq!(m.target, "reinstalled");
+    assert_eq!(m.id, "reinstalled-id");
+    assert!(!m.temporary);
+}
+
+#[test]
+fn a_machine_neither_address_takes_back_stays_on_screen_and_is_tried_until_one_does() {
+    let (mut rt, fake, dir) = runtime("address-retry");
+    show_devbox(&mut rt);
+    {
+        let mut core = fake.core();
+        core.answers_as.insert("vps".into(), "devbox-id".into());
+        core.answers_as.insert("devbox".into(), "devbox-id".into());
+        core.fails_once_removed = [
+            ("vps".into(), refused("vps went away")),
+            ("devbox".into(), refused("the old one is dead")),
+        ]
+        .into();
+    }
+    edit_address(&mut rt, "devbox", "vps");
+    let added = |fake: &Fake| {
+        let core = fake.core();
+        core.machines.iter().any(|m| m.machine.name == "devbox")
+    };
+    assert!(!added(&fake), "neither address took it");
+    assert_devbox_shows(&rt, &dir);
+    let why = text_of(&rt, "machine-not-moved-1");
+    assert!(why.contains("Horde keeps trying"), "{why}");
+    assert!(why.contains("hc machine add devbox --name devbox"), "{why}");
+    assert!(has(&rt, "machine-busy-1"));
+    key(&mut rt, Key::Enter);
+    assert_eq!(list(&rt).popup, Popup::Machines, "no menu while it moves");
+
+    rt.state.step(100.0, model::Event::Tick);
+    rt.state.settle();
+    assert!(!added(&fake), "still neither");
+    fake.core().machine_fails.remove("devbox");
+    rt.state.step(200.0, model::Event::Tick);
+    rt.state.settle();
+    let m = devbox(&fake);
+    assert_eq!((m.target.as_str(), m.id.as_str()), ("devbox", "devbox-id"));
+    assert_devbox_shows(&rt, &dir);
+    assert!(rt.state.model.world().is_live("devbox/t2"));
+    assert!(!rt.state.model.moving("devbox"));
+}
+
+#[test]
+fn losing_the_core_between_remove_and_add_tries_the_new_address_again() {
+    let (mut rt, fake, dir) = runtime("address-lost");
+    show_devbox(&mut rt);
+    let mut lost = refused("lost the core");
+    lost.kind = ErrorKind::Unavailable;
+    {
+        let mut core = fake.core();
+        core.answers_as.insert("vps".into(), "devbox-id".into());
+        core.fails_once_removed = [("vps".into(), lost)].into();
+    }
+    edit_address(&mut rt, "devbox", "vps");
+    assert!(rt.state.model.moving("devbox"));
+    assert_devbox_shows(&rt, &dir);
+    fake.core().machine_fails.clear();
+    rt.state.step(100.0, model::Event::Tick);
+    rt.state.settle();
+    assert_eq!(devbox(&fake).target, "vps");
+    assert_devbox_shows(&rt, &dir);
 }
 
 fn ssh_config(dir: &Path) -> PathBuf {

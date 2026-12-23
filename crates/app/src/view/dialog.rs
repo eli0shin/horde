@@ -19,6 +19,11 @@ pub fn words(prompt: &Prompt) -> (&'static str, &'static str) {
             "Rename machine",
             "addresses using the old name stop working",
         ),
+        Rename::Address { via: false, .. } => (
+            "Edit address",
+            "like vps, can@10.0.0.7:2222 or ssh://can@host:2222",
+        ),
+        Rename::Address { via: true, .. } => ("Edit address", "the command that reaches it"),
     }
 }
 
@@ -46,6 +51,11 @@ fn buttons(s: &State, yes: &str) -> El {
 
 pub fn prompt(s: &State, prompt: &Prompt) -> El {
     let (title, hint) = words(prompt);
+    let what = match prompt.rename {
+        Rename::Address { via: false, .. } => "Address",
+        Rename::Address { via: true, .. } => "Command",
+        _ => "Name",
+    };
     col()
         .w_full()
         .padding(18.0)
@@ -56,13 +66,13 @@ pub fn prompt(s: &State, prompt: &Prompt) -> El {
             Some(overlay::note(s, "Esc")),
         ))
         .child(
-            text("Name")
+            text(what)
                 .font(s.ui_font(11.5, 400.0))
                 .color(s.chrome.dim)
                 .pt(16.0)
                 .pb(7.0),
         )
-        .child(overlay::field(s, "Name", None, None))
+        .child(overlay::field(s, what, None, None))
         .child(
             overlay::note(s, hint)
                 .key("prompt-hint")

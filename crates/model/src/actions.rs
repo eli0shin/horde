@@ -1101,6 +1101,11 @@ impl Model {
                 .filter(|n| n.is_pane())
                 .map(|n| n.title().unwrap_or_default().to_owned()),
             Rename::Machine(name) => self.world.machine(Some(name)).and(Some(name.clone())),
+            Rename::Address { machine, .. } => self
+                .world
+                .machine(Some(machine))
+                .and_then(|m| m.status.as_ref())
+                .map(|v| v.machine.target.clone()),
         };
         if let Some(value) = value {
             self.open_popup(PopupState::Prompt(Prompt { rename, value }), fx);
@@ -1188,6 +1193,14 @@ impl Model {
                         }
                         return;
                     }
+                    Rename::Address { machine, .. } => {
+                        self.mode = Mode::Normal;
+                        self.start_move(&machine, &name, fx);
+                        if self.moving(&machine) {
+                            self.open(Popup::Machines, fx);
+                        }
+                        return;
+                    }
                 };
                 self.mode = Mode::Normal;
                 self.edit(intent, fx);
@@ -1230,6 +1243,18 @@ impl Model {
             MachineAction::Rename(name) => {
                 self.close_mode(fx);
                 self.rename(Rename::Machine(name), fx);
+            }
+            MachineAction::Address(name) => {
+                let Some(via) = self
+                    .world
+                    .machine(Some(&name))
+                    .and_then(|m| m.status.as_ref())
+                    .map(|v| v.machine.via)
+                else {
+                    return;
+                };
+                self.close_mode(fx);
+                self.rename(Rename::Address { machine: name, via }, fx);
             }
             MachineAction::Remove(name) => {
                 if self.world.machine(Some(&name)).is_none() {

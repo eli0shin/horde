@@ -19,6 +19,7 @@ use herdr_proto::types::{Machine, MachineView};
 use herdr_proto::{CloseReason, RpcError, Terminal};
 use herdr_shared::Round;
 use model::machines::MachineCall;
+use model::moves::Ask;
 use model::{Event, Request, TerminalUpdate, Token};
 
 use super::logout::{self, EarlierLogin};
@@ -381,6 +382,15 @@ impl Link for Live {
                 machine: machine.clone(),
                 ..Default::default()
             })),
+            MachineCall::Move(step) => match &step.ask {
+                Ask::Add(entry) => {
+                    MachineAnswer::Machine(connection.call_timeout(entry.params(), wait))
+                }
+                Ask::Remove(name) => MachineAnswer::Removed(connection.call(MachineRm {
+                    machine: name.clone(),
+                    ..Default::default()
+                })),
+            },
         };
         self.machine_calls.push((call, answer));
     }

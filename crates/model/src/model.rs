@@ -14,7 +14,7 @@ use herdr_shared::{
     SinceTracker, SinceWrite, Space, Tab, adoption, closed, labels, local, machine_of, qualify,
 };
 
-use crate::action::{Action, Direction};
+use crate::action::{Action, Direction, Popup};
 use crate::checkouts::{self, Check, Front};
 use crate::control::{Call, CallId, answer_call};
 use crate::dead_spaces::{self, Candidate, DeadSpaces};
@@ -22,7 +22,8 @@ use crate::effect::{Effect, Effects, Focus, Level, Request, TerminalCommand, Toa
 use crate::folders::{self, NewSpace};
 use crate::geometry::{self, Geometry, Rect};
 use crate::keys::{Chord, Context, Key, Keymap, Lookup, Mods, Press};
-use crate::mode::{self, Mode};
+use crate::mode::{self, Mode, PopupState};
+use crate::moves::{AwayAgents, Moves};
 use crate::owner::Owner;
 use crate::questions::{self, Questions};
 use crate::view::{Before, SeenRecord, View};
@@ -115,6 +116,10 @@ pub enum Event {
     Lost,
     Terminals(TerminalUpdate),
     Machines(Vec<MachineView>),
+    Moved {
+        machine: String,
+        result: Result<(), RpcError>,
+    },
     Core(CoreInfo),
     DocRead {
         machine: Option<String>,
@@ -245,6 +250,9 @@ pub struct Model {
     pub(crate) seen: SeenTracker,
     pub(crate) seen_failed: BTreeSet<String>,
     pub(crate) seen_restore: BTreeMap<String, SeenRecord>,
+    pub(crate) moves: Moves,
+    pub(crate) not_moved: BTreeMap<String, String>,
+    pub(crate) away: AwayAgents,
     pub(crate) since: SinceTracker,
     pub(crate) home: String,
     pub(crate) now: f64,
@@ -319,6 +327,9 @@ impl Model {
             seen: SeenTracker::default(),
             seen_failed: BTreeSet::new(),
             seen_restore,
+            moves: Moves::new(),
+            not_moved: BTreeMap::new(),
+            away: AwayAgents::new(),
             since: SinceTracker::default(),
             home: home.into(),
             now: 0.0,
@@ -714,6 +725,7 @@ impl Model {
     pub fn step(&mut self, now: f64, input: impl Into<Input>) -> Effects {
         self.now = self.now.max(now);
         let before = self.before();
+        let on_machines = self.showing(Popup::Machines);
         let mut fx = Effects {
             list: Vec::new(),
             handled: true,
@@ -723,8 +735,15 @@ impl Model {
             Input::Action(action) => self.run(action, &mut fx),
             Input::Control(call) => self.control(call, &mut fx),
         }
+        if on_machines && !self.showing(Popup::Machines) {
+            self.not_moved.clear();
+        }
         self.settle(&before, &mut fx);
         fx
+    }
+
+    fn showing(&self, popup: Popup) -> bool {
+        self.mode.popup().and_then(PopupState::popup) == Some(popup)
     }
 
     pub(crate) fn token(&mut self) -> Token {
@@ -903,11 +922,13 @@ impl Model {
         match event {
             Event::Tick => {
                 self.checks_due = None;
+                self.retry_moves(fx);
                 let next = self
                     .retry_at
                     .values()
                     .copied()
                     .chain(self.dead_spaces.due)
+                    .chain(self.moves_due())
                     .chain(self.which_key_due())
                     .filter(|&due| due > self.now)
                     .reduce(f64::min);
@@ -959,14 +980,16 @@ impl Model {
                 self.drop_answers(fx);
             }
             Event::Terminals(update) => self.terminals(update, fx),
-            Event::Machines(list) => {
+            Event::Machines(mut list) => {
                 self.machines_listed = true;
+                self.hold_moving(&mut list);
                 self.world.set_machines(&list);
                 self.scan = true;
                 if self.listed {
                     self.share_since(fx);
                 }
             }
+            Event::Moved { machine, result } => self.move_answered(&machine, result, fx),
             Event::Core(core) => self.world.set_core(core),
             Event::DocRead { machine, result } => {
                 let Some(m) = self.world.machine_mut(machine.as_deref()) else {
@@ -997,7 +1020,7 @@ impl Model {
                 }
             }
             Event::StreamClosed { address, reason } => {
-                if closed::stream_closed(&reason) {
+                if closed::stream_closed(&reason) && !self.away(&address) {
                     let created = self.world.terminal(&address).map(|t| t.created_ms);
                     self.launch_failed(&address, &reason, created, fx);
                     if let Some(pane) = self.world.pane_of(&address) {
@@ -1117,7 +1140,8 @@ impl Model {
             looking: visible.contains(&t.address),
             seen_turn: tracker.seen_turn(t),
         });
-        let raises = self.attention.update(seen);
+        let mut raises = self.attention.update(seen);
+        self.back_from_move(&mut raises);
         let restore = std::mem::take(&mut self.seen_restore);
         for (address, record) in restore {
             if let Some(agent) = self.attention.get_mut(&address) {
@@ -1286,6 +1310,9 @@ impl Model {
             },
             Pending::CheckClosed { pane, address } => {
                 self.busy.remove(&address);
+                if self.away(&address) {
+                    return;
+                }
                 if closed::closed_by_lookup(result.as_deref()) {
                     if let Ok(record) = &result {
                         let reason = CloseReason {

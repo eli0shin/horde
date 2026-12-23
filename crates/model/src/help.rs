@@ -242,6 +242,7 @@ pub fn title(action: &Action) -> String {
             crate::machines::MachineAction::Menu(name) => format!("{name}'s menu"),
             crate::machines::MachineAction::Connect(name) => format!("Connect to {name}"),
             crate::machines::MachineAction::Rename(name) => format!("Rename {name}"),
+            crate::machines::MachineAction::Address(name) => format!("Edit {name}'s address"),
             crate::machines::MachineAction::Remove(name) => format!("Remove {name}"),
             crate::machines::MachineAction::Add(target) => format!("Add {target}"),
         },

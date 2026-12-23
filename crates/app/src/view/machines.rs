@@ -267,7 +267,14 @@ pub fn machines_view(s: &State, list: &ListPopup) -> El {
                 }
                 MachinesRow::Machine(v) => {
                     let color = line_color(s, machines::line(&v.state));
-                    let busy = s.machines.busy.get(&v.machine.name).map(|call| call.busy());
+                    let name_of = &v.machine.name;
+                    let busy = s.machines.busy.get(name_of).map(|call| call.busy());
+                    let busy = busy.or_else(|| s.model.moving(name_of).then_some(machines::MOVING));
+                    let not_moved = s.model.not_moved(name_of).map(|why| {
+                        line_text(why.to_owned(), c.blocked)
+                            .wrap()
+                            .key(format!("machine-not-moved-{i}"))
+                    });
                     let needs = machines::needs(v).into_iter().enumerate().map(|(n, need)| {
                         col()
                             .w_full()
@@ -303,6 +310,7 @@ pub fn machines_view(s: &State, list: &ListPopup) -> El {
                                         .truncate(),
                                 )
                                 .children(why)
+                                .children(not_moved)
                                 .children(needs),
                         )
                         .children(
