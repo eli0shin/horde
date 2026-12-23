@@ -118,7 +118,6 @@ pub(crate) struct Moving {
     listed: bool,
     step: Step,
     why: Option<String>,
-    unanswered: Option<At>,
     rounds: u32,
     due: Option<f64>,
 }
@@ -138,7 +137,6 @@ impl Moving {
             listed: true,
             step: Step::Check,
             why: None,
-            unanswered: None,
             rounds: 0,
             due: None,
         }
@@ -273,7 +271,6 @@ impl Model {
             let moving = Moving {
                 step: Step::Add(At::New),
                 listed: false,
-                unanswered: Some(At::New),
                 ..Moving::new(view, &to, check_name(&name, 1), usize::MAX)
             };
             self.moves.insert(name.clone(), moving);
@@ -564,15 +561,21 @@ impl Model {
             },
             Step::Add(at) => match kind {
                 None => self.added_at(machine, at, fx),
-                _ if unanswered => {
-                    moving.unanswered = Some(at);
+                _ if unanswered => self.ask_later(machine, Step::Add(at), fx),
+                Some(ErrorKind::NameTaken) if !moving.listed => {
                     self.ask_later(machine, Step::Add(at), fx);
                 }
-                Some(ErrorKind::NameTaken) if moving.unanswered.is_some() => {
-                    let at = moving.unanswered.unwrap_or(at);
-                    self.added_at(machine, at, fx);
+                Some(ErrorKind::NameTaken) if moving.view.machine.target != moving.old.address => {
+                    moving.new.address = moving.view.machine.target.clone();
+                    self.added_at(machine, At::New, fx);
                 }
-                Some(ErrorKind::NameTaken | ErrorKind::AlreadyAdded) => {
+                Some(ErrorKind::NameTaken) => {
+                    moving
+                        .why
+                        .get_or_insert("it was added back at its old address".into());
+                    self.added_at(machine, At::Old, fx);
+                }
+                Some(ErrorKind::AlreadyAdded) => {
                     let why = moving.why.clone().unwrap_or(why);
                     self.not_moved_to(machine, &why, fx);
                     self.listed_again(machine, fx);

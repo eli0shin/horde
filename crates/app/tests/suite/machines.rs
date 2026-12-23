@@ -841,6 +841,13 @@ fn quitting_before_the_machine_is_back_finishes_the_edit_at_the_next_launch() {
     let home = Home::at(dir.join("home"));
     home.save_now(herdr_frontend::home::VIEW, saved);
 
+    let mut rt = relaunched(&fake, home);
+    assert_eq!(devbox(&fake).target, "vps");
+    assert_moved_on(&mut rt, &dir);
+    assert!(rt.state.model.saved_view().moves.is_empty());
+}
+
+fn relaunched(fake: &Fake, home: Home) -> Runtime<State> {
     let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
     rt.state = State::new(Box::new(Offline), Some(home), Keeper::default());
     State::setup(&mut rt.state, std::sync::Arc::new(|| {}));
@@ -848,9 +855,54 @@ fn quitting_before_the_machine_is_back_finishes_the_edit_at_the_next_launch() {
     fake.drop_connection();
     rt.state.connect(Box::new(fake.clone()));
     rt.state.settle();
-    assert_eq!(devbox(&fake).target, "vps");
+    rt
+}
+
+#[test]
+fn an_edit_resumed_then_undone_by_hand_never_says_the_address_changed() {
+    let (mut rt, fake, dir) = runtime("address-quit-by-hand");
+    show_devbox(&mut rt);
+    neither_address_works(&fake);
+    edit_address(&mut rt, "devbox", "vps");
+    let saved = rt.state.model.saved_view().to_json();
+    drop(rt);
+    let home = Home::at(dir.join("home"));
+    home.save_now(herdr_frontend::home::VIEW, saved);
+
+    let mut rt = relaunched(&fake, home);
+    assert!(rt.state.model.moving("devbox"), "still neither");
+    let machines = {
+        let mut core = fake.core();
+        core.machine_fails.clear();
+        core.add(&model::moves::Entry {
+            name: "devbox".into(),
+            address: "devbox".into(),
+            via: false,
+            session: None,
+            temporary: false,
+        })
+        .unwrap();
+        core.machines.clone()
+    };
+    fake.set_machines(machines);
+    rt.state.settle();
+    rt.state.step(100.0, model::Event::Tick);
+    rt.state.settle();
+    let titles: Vec<String> = toasts(&rt).into_iter().map(|t| t.0).collect();
+    assert!(
+        !titles.contains(&"Changed devbox's address".to_owned()),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"Couldn't change devbox's address".to_owned()),
+        "{titles:?}"
+    );
+    let why = rt.state.model.not_moved("devbox").expect("why");
+    assert!(why.contains("vps went away"), "{why}");
+    rt.state.step(110.0, model::Event::Tick);
+    rt.state.settle();
+    assert_eq!(devbox(&fake).target, "devbox");
     assert_moved_on(&mut rt, &dir);
-    assert!(rt.state.model.saved_view().moves.is_empty());
 }
 
 #[test]
