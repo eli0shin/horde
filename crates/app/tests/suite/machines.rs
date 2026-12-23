@@ -780,21 +780,7 @@ fn a_machine_added_back_by_hand_ends_the_edit_with_no_new_list() {
     show_devbox(&mut rt);
     neither_address_works(&fake);
     edit_address(&mut rt, "devbox", "vps");
-    let machines = {
-        let mut core = fake.core();
-        core.machine_fails.clear();
-        core.add(&model::moves::Entry {
-            name: "devbox".into(),
-            address: "devbox".into(),
-            via: false,
-            session: None,
-            temporary: false,
-        })
-        .unwrap();
-        core.machines.clone()
-    };
-    fake.set_machines(machines);
-    rt.state.settle();
+    add_back_by_hand(&mut rt, &fake);
     rt.state.step(100.0, model::Event::Tick);
     rt.state.settle();
     assert_moved_on(&mut rt, &dir);
@@ -959,6 +945,51 @@ fn removing_a_machine_while_a_retry_is_out_undoes_that_retry() {
     assert_devbox_gone(&rt, &fake);
 }
 
+fn add_back_by_hand(rt: &mut Runtime<State>, fake: &Fake) {
+    let machines = {
+        let mut core = fake.core();
+        core.machine_fails.clear();
+        core.add(&model::moves::Entry {
+            name: "devbox".into(),
+            address: "devbox".into(),
+            via: false,
+            session: None,
+            temporary: false,
+        })
+        .unwrap();
+        core.machines.clone()
+    };
+    fake.set_machines(machines);
+    rt.state.settle();
+}
+
+#[test]
+fn removing_a_machine_already_added_back_by_hand_removes_it_from_the_core() {
+    for retrying in [false, true] {
+        let (mut rt, fake, _) = runtime(&format!("address-remove-by-hand-{retrying}"));
+        show_devbox(&mut rt);
+        neither_address_works(&fake);
+        edit_address(&mut rt, "devbox", "vps");
+        add_back_by_hand(&mut rt, &fake);
+        assert!(rt.state.model.stuck("devbox"), "until its next retry");
+        fake.core().quiet = retrying;
+        if retrying {
+            rt.state.step(100.0, model::Event::Tick);
+        }
+        remove_stuck(&mut rt);
+        assert_eq!(
+            machine_calls(&fake).last(),
+            Some(&MachineCall::Remove("devbox".into()))
+        );
+        fake.core().quiet = false;
+        rt.state.settle();
+        assert_devbox_gone(&rt, &fake);
+        let removed = "Removed devbox; its terminals keep running there";
+        let said = toasts(&rt).into_iter().filter(|t| t.0 == removed);
+        assert_eq!(said.count(), 1);
+    }
+}
+
 fn relaunched(fake: &Fake, home: Home) -> Runtime<State> {
     let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
     rt.state = State::new(Box::new(Offline), Some(home), Keeper::default());
@@ -983,21 +1014,7 @@ fn an_edit_resumed_then_undone_by_hand_never_says_the_address_changed() {
 
     let mut rt = relaunched(&fake, home);
     assert!(rt.state.model.moving("devbox"), "still neither");
-    let machines = {
-        let mut core = fake.core();
-        core.machine_fails.clear();
-        core.add(&model::moves::Entry {
-            name: "devbox".into(),
-            address: "devbox".into(),
-            via: false,
-            session: None,
-            temporary: false,
-        })
-        .unwrap();
-        core.machines.clone()
-    };
-    fake.set_machines(machines);
-    rt.state.settle();
+    add_back_by_hand(&mut rt, &fake);
     rt.state.step(100.0, model::Event::Tick);
     rt.state.settle();
     let titles: Vec<String> = toasts(&rt).into_iter().map(|t| t.0).collect();

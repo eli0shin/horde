@@ -396,13 +396,21 @@ impl Model {
     }
 
     pub(crate) fn drop_move(&mut self, machine: &str, fx: &mut Effects) {
-        let Some(moving) = self.moves.remove(machine) else {
+        let Some(moving) = self.moves.get(machine) else {
             return;
         };
+        let listed = moving.listed;
         if moving.due.is_none() {
             self.dropped.insert(machine.to_owned());
         }
         self.not_moved.remove(machine);
+        if listed {
+            self.end_listed(machine);
+            let remove = MachineCall::Remove(machine.to_owned());
+            fx.push(Effect::Machine(remove));
+            return;
+        }
+        self.moves.remove(machine);
         self.away.retain(|a, _| machine_of(a) != Some(machine));
         self.world.forget(machine);
         self.scan = true;
