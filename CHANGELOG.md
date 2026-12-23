@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.15.0
+
+### Minor Changes
+
+- [#257](https://github.com/eli0shin/horde/pull/257) [`bc4f733`](https://github.com/eli0shin/horde/commit/bc4f7332f3799b62adbc607478cf82bcff30a533) Thanks [@eli0shin](https://github.com/eli0shin)! - A machine's address can be edited: Settings → Machines, then "Edit address" in the machine's menu. Its name, spaces and terminals stay as they are. If the new address can't be used, the machine keeps its old one and the dialog says why.
+
 ## 0.14.0
 
 ### Minor Changes
