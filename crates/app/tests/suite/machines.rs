@@ -796,10 +796,45 @@ fn a_machine_added_back_by_hand_ends_the_edit_with_no_new_list() {
     rt.state.settle();
     rt.state.step(100.0, model::Event::Tick);
     rt.state.settle();
-    assert!(rt.state.model.moving("devbox"), "waiting for a list");
-    rt.state.step(110.0, model::Event::Tick);
+    assert_moved_on(&mut rt, &dir);
+}
+
+#[test]
+fn a_list_that_comes_before_the_adds_answer_ends_the_edit_at_once() {
+    let (mut rt, fake, dir) = runtime("address-list-first");
+    show_devbox(&mut rt);
+    {
+        let mut core = fake.core();
+        core.answers_as.insert("vps".into(), "devbox-id".into());
+        core.lists_before_answers = true;
+    }
+    edit_address(&mut rt, "devbox", "vps");
+    assert_eq!(devbox(&fake).target, "vps");
+    let said = ("Changed devbox's address".to_owned(), "vps".to_owned());
+    assert_eq!(toasts(&rt), [said]);
+    assert!(text_of(&rt, "machine-detail-1").contains("vps · connected"));
+    assert_moved_on(&mut rt, &dir);
+}
+
+#[test]
+fn a_machine_put_back_before_any_list_missed_it_ends_the_edit_in_five_seconds() {
+    let (mut rt, fake, dir) = runtime("address-no-list");
+    show_devbox(&mut rt);
+    {
+        let mut core = fake.core();
+        core.answers_as.insert("vps".into(), "devbox-id".into());
+        core.answers_as.insert("devbox".into(), "devbox-id".into());
+        core.fails_once_removed = [("vps".into(), refused("vps went away"))].into();
+        core.hold_lists = true;
+    }
+    edit_address(&mut rt, "devbox", "vps");
+    assert_eq!(devbox(&fake).target, "devbox");
+    assert!(rt.state.model.moving("devbox"));
+    rt.state.step(6.0, model::Event::Tick);
     rt.state.settle();
     assert_moved_on(&mut rt, &dir);
+    let why = rt.state.model.not_moved("devbox").expect("why");
+    assert!(why.contains("vps went away"), "{why}");
 }
 
 #[test]
@@ -818,8 +853,6 @@ fn an_add_whose_answer_was_lost_ends_the_edit_with_no_new_list() {
     rt.state.settle();
     let said = ("Changed devbox's address".to_owned(), "vps".to_owned());
     assert!(toasts(&rt).contains(&said), "{:?}", toasts(&rt));
-    rt.state.step(110.0, model::Event::Tick);
-    rt.state.settle();
     assert_moved_on(&mut rt, &dir);
 }
 

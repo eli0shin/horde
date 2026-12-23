@@ -116,6 +116,7 @@ pub(crate) struct Moving {
     view: MachineView,
     place: usize,
     listed: bool,
+    gone: bool,
     step: Step,
     why: Option<String>,
     rounds: u32,
@@ -135,6 +136,7 @@ impl Moving {
             view,
             place,
             listed: true,
+            gone: false,
             step: Step::Check,
             why: None,
             rounds: 0,
@@ -159,6 +161,10 @@ impl Moving {
             Step::Add(At::Old) => Ask::Add(self.old.clone()),
             Step::Listed => return None,
         })
+    }
+
+    fn back(&self) -> bool {
+        self.listed && (self.gone || self.view.machine.target != self.old.address)
     }
 
     fn held(&self) -> MachineView {
@@ -333,7 +339,7 @@ impl Model {
             if self.moves[&machine].step != Step::Listed {
                 self.ask(&machine, fx);
             } else if self.connected {
-                self.end_unlisted(&machine);
+                self.end_listed(&machine);
             } else {
                 self.listed_again(&machine, fx);
             }
@@ -382,7 +388,7 @@ impl Model {
         }
     }
 
-    fn end_unlisted(&mut self, machine: &str) {
+    fn end_listed(&mut self, machine: &str) {
         let Some(moving) = self.moves.remove(machine) else {
             return;
         };
@@ -401,6 +407,7 @@ impl Model {
             }
             let at = list.iter().position(|v| v.machine.name == *name);
             moving.listed = at.is_some();
+            moving.gone |= !moving.listed;
             if moving.step == Step::Listed && moving.listed {
                 return false;
             }
@@ -435,6 +442,10 @@ impl Model {
     }
 
     fn listed_again(&mut self, machine: &str, fx: &mut Effects) {
+        if self.moves.get(machine).is_some_and(Moving::back) {
+            self.end_listed(machine);
+            return;
+        }
         let due = self.now + RELIST;
         if let Some(moving) = self.moves.get_mut(machine) {
             moving.step = Step::Listed;

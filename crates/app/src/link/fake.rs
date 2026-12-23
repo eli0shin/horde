@@ -41,6 +41,8 @@ pub struct FakeCore {
     pub answers_as: BTreeMap<String, String>,
     pub fails_once_removed: BTreeMap<String, RpcError>,
     pub loses_answer: Option<String>,
+    pub lists_before_answers: bool,
+    pub hold_lists: bool,
     listed: Option<Vec<MachineView>>,
     away: BTreeMap<String, Vec<Terminal>>,
     pub quiet: bool,
@@ -240,7 +242,7 @@ impl FakeCore {
 
     fn post_machines(&mut self) {
         let list = self.machines.clone();
-        if self.listed.as_ref() != Some(&list) {
+        if !self.hold_lists && self.listed.as_ref() != Some(&list) {
             self.listed = Some(list.clone());
             self.news.push_back(News::Event(Event::Machines(list)));
         }
@@ -701,6 +703,9 @@ impl Link for Fake {
             && core.loses_answer.take_if(|a| *a == entry.address).is_some()
         {
             result = Err(super::unavailable("lost the core"));
+        }
+        if changed && core.lists_before_answers {
+            core.post_machines();
         }
         core.news.push_back(News::Machine { call, result });
         if changed {

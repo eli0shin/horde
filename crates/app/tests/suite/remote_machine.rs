@@ -372,6 +372,11 @@ fn an_edited_address_moves_the_machine_with_its_layout_and_terminals() {
 
     std::fs::remove_file(&up).unwrap();
     edit_address(&mut rt, "devbox", &there.via());
+    assert!(
+        toasts(&rt).contains(&("Changed devbox's address".into(), there.via())),
+        "{:?}",
+        toasts(&rt)
+    );
     let now = listed();
     let mut wanted = was.clone();
     wanted[0].target = there.via();
@@ -391,11 +396,6 @@ fn an_edited_address_moves_the_machine_with_its_layout_and_terminals() {
     assert_eq!(
         rt.state.model.active_space().map(|s| s.id.as_str()),
         Some("devbox/sp-r")
-    );
-    assert!(
-        toasts(&rt).contains(&("Changed devbox's address".into(), there.via())),
-        "{:?}",
-        toasts(&rt)
     );
 
     edit_address(&mut rt, "spare", &spare);
