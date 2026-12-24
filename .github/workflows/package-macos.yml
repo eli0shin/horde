@@ -42,10 +42,9 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/setup
+        with:
+          cache: release-macos
       - uses: ./.github/actions/darwin-sdk
       - uses: ./.github/actions/macos-release-tools
       - name: package, signed with a throwaway identity
@@ -63,10 +62,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/setup
+        with:
+          cache: release-macos
       - uses: ./.github/actions/darwin-sdk
       - uses: ./.github/actions/macos-release-tools
       - name: build, sign, notarize

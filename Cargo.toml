@@ -64,3 +64,9 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 incremental = false
+
+[profile.link-check]
+inherits = "release"
+opt-level = 0
+lto = "off"
+codegen-units = 256

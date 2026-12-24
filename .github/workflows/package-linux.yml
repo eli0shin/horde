@@ -39,9 +39,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev desktop-file-utils
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/setup
+        with:
+          cache: release-linux
       - name: package
         run: scripts/release-linux target/dist

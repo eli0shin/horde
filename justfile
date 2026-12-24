@@ -18,7 +18,7 @@ test: check-pins
     cargo clippy --locked -p ghostty-vt-sys --all-targets --features bindgen -- -D warnings
     just bindings --check
 
-# Check the macOS app for Apple silicon from any host: clippy, and a release build linked against the macOS SDK (fetched on Linux).
+# Check the macOS app for Apple silicon from any host: clippy, and an unoptimized build linked against the macOS SDK (fetched on Linux).
 darwin-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -28,7 +28,7 @@ darwin-check:
     fi
     rustup target add aarch64-apple-darwin
     cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin -- -D warnings
-    cargo build --release --locked -p herdr-frontend --bin horde --target aarch64-apple-darwin
+    cargo build --profile link-check --locked -p herdr-frontend --bin horde --target aarch64-apple-darwin
 
 # Build the tests without running them.
 test-build:

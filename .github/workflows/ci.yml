@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          cache: darwin
+          cache: darwin-check
       - uses: ./.github/actions/darwin-sdk
       - name: just darwin-check
         run: just darwin-check

@@ -12,8 +12,9 @@ inputs:
     required: true
   save-cache:
     description: >
-      Whether this job saves the Cargo cache. Only runs on main ever save it: a PR restores main's
-      and saves nothing (docs/ci.md "Caches").
+      Whether this job saves the Cargo cache. A PR restores its own, else main's, and saves its own
+      even when the run fails or a newer push cancels it. Main saves only a run that passed, so a
+      cancelled run never leaves every PR a partial cache (docs/ci.md "Caches").
     default: "true"
 
 runs:
@@ -32,7 +33,8 @@ runs:
     - uses: Swatinem/rust-cache@v2
       with:
         shared-key: ${{ inputs.cache }}
-        save-if: ${{ inputs.save-cache == 'true' && github.ref == 'refs/heads/main' }}
+        save-if: ${{ inputs.save-cache == 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
+        cache-on-failure: ${{ github.event_name == 'pull_request' }}
     - name: libghostty-vt cache
       uses: actions/cache@v6
       with:

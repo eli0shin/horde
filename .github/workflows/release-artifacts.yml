@@ -74,11 +74,10 @@ jobs:
             exit 0
           fi
           echo "linux=true" >> "$GITHUB_OUTPUT"
-      - name: toolchain
-        if: steps.source.outputs.linux == 'true'
-        run: |
-          rustup toolchain install
-          rustup show
+      - if: steps.source.outputs.linux == 'true'
+        uses: ./.github/actions/setup
+        with:
+          cache: release-macos
       - if: steps.source.outputs.linux == 'true'
         uses: ./.github/actions/darwin-sdk
       - if: steps.source.outputs.linux == 'true'
@@ -168,6 +167,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag }}
+      - uses: ./.github/actions/setup
+        with:
+          cache: release-ios
       - name: TestFlight (build, sign, upload)
         id: testflight
         env:
@@ -187,7 +189,6 @@ jobs:
             echo "$TAG wasn't uploaded to TestFlight: the App Store Connect API key secrets are missing." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          rustup toolchain install
           rustup target add aarch64-apple-ios
           scripts/ios-testflight | tee -a "$GITHUB_OUTPUT"
       - name: TestFlight summary
@@ -230,10 +231,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev desktop-file-utils
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/setup
+        with:
+          cache: release-linux
       - name: build
         id: package
         env:
