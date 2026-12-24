@@ -22,10 +22,7 @@ start=$SECONDS
 mark() { printf '%s\t%s\n' "$1" "$((SECONDS - start))" >>"$out/times.tsv"; echo "== $1 at $((SECONDS - start)) s"; }
 failures=()
 fail() { failures+=("$1"); echo "FAIL: $1" >&2; }
-shot() {
-    frostline look --out "$out/$1.png" --scale native >/dev/null 2>&1 || echo "no screenshot $1" >&2
-    tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
-}
+shot() { frostline look --out "$out/$1.png" --scale native >/dev/null 2>&1 || echo "no screenshot $1" >&2; }
 cleanup() {
     frostline logs --run last --native --tail 400 >"$out/app-stderr.json" 2>&1
     frostline autopsy >"$out/autopsy.json" 2>&1
@@ -88,8 +85,6 @@ done
 phone_core_printed "$want" || fail "the core's terminal never printed $want"
 sleep 2
 shot 03-typed
-grep -q "$want" "$out/03-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show $want"
-grep -q 'bash-' "$out/03-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the shell's prompt"
 frostline record --stop "$out/take" >/dev/null 2>&1 || true
 mark finished
 

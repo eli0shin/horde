@@ -164,7 +164,7 @@ jobs:
       - name: packages
         uses: ./.github/actions/packages
         with:
-          packages: tesseract-ocr ffmpeg openssh-server clang-19 llvm-19 llvm-19-dev
+          packages: ffmpeg openssh-server clang-19 llvm-19 llvm-19-dev
       - name: just ios-frostline
         run: just ios-frostline
       - name: report

@@ -64,10 +64,6 @@ phone_core_attached() {
     python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("cols") == 200)' "$out/terminal.json"
 }
 
-phone_core_cols() {
-    hcx get "$terminal" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("cols") or 0)'
-}
-
 phone_core_detached() {
     hcx get "$terminal" --json >"$out/terminal.json" 2>/dev/null
     python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("cols") != 200)' "$out/terminal.json"
