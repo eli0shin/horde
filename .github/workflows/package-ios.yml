@@ -1,0 +1,85 @@
+name: package ios
+
+on:
+  pull_request:
+    paths:
+      - scripts/release-ios
+      - scripts/release-ios-dry-run
+      - scripts/testflight-upload
+      - scripts/bundle-ios
+      - scripts/ios-sdk
+      - scripts/rcodesign
+      - .github/actions/ios-sdk/**
+      - .github/workflows/package-ios.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/ios/Cargo.toml
+      - crates/ghostty-vt-sys/build.rs
+      - assets/icon/ios/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+      - uses: ./.github/actions/ios-sdk
+        with:
+          deploy-key: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
+      - name: package, signed with a throwaway identity
+        run: scripts/release-ios-dry-run target/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa-dry-run
+          path: target/dist/*.ipa
+          retention-days: 7
+
+  signed:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    environment: signed-release
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+      - uses: ./.github/actions/ios-sdk
+        with:
+          deploy-key: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
+      - name: App Store Connect API key
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: scripts/testflight-upload --check
+      - name: build and sign, upload nothing
+        env:
+          APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APP_STORE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/release-ios target/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa-signed
+          path: target/dist/*.ipa
+          retention-days: 3

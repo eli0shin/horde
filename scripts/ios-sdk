@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $(uname -s) == Linux ]] || { echo 'ios-sdk needs Linux; a Mac builds for the simulator with Xcode.' >&2; exit 1; }
+[[ $(uname -s) == Linux ]] || { echo 'ios-sdk needs Linux; a Mac builds the iOS app with Xcode.' >&2; exit 1; }
 (($# == 1)) || { echo 'usage: scripts/ios-sdk <dir>  (XCODE_SDK_DEPLOY_KEY: a key that reads eli0shin/xcode-sdk)' >&2; exit 2; }
 
 fail() {
@@ -52,8 +52,10 @@ if [[ ! -f $xcode/Contents/version.plist ]]; then
     mv "$dir/xcode-$XCODE.part" "$dir/xcode-$XCODE"
     echo "ios-sdk: Xcode $XCODE fetched and unpacked in $((SECONDS - start)) s" >&2
 fi
-sdkroot=$xcode/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk
-[[ -f $sdkroot/SDKSettings.json ]] || fail "$xcode has no iPhoneSimulator SDK"
+sdkroot() { echo "$xcode/Contents/Developer/Platforms/$1.platform/Developer/SDKs/$1.sdk"; }
+for sdk in iPhoneOS iPhoneSimulator; do
+    [[ -f $(sdkroot "$sdk")/SDKSettings.json ]] || fail "$xcode has no $sdk SDK"
+done
 
 xtool=$dir/xtool-$XTOOL/AppRun
 if [[ ! -x $xtool ]]; then
@@ -69,16 +71,24 @@ if [[ ! -x $xtool ]]; then
 fi
 
 mkdir -p "$dir/bin"
-cc=$dir/bin/arm64-apple-ios-simulator-cc
-cat >"$cc" <<EOF
+write_cc() {
+    local triple=$1 sdk=$2 cc=$dir/bin/$1-cc
+    cat >"$cc" <<EOF
 #!/usr/bin/env bash
-exec clang --target=arm64-apple-ios-simulator -isysroot "$sdkroot" -fuse-ld=lld -B"$(dirname "$lld")" "\$@"
+exec clang --target=$triple -isysroot "$(sdkroot "$sdk")" -fuse-ld=lld -B"$(dirname "$lld")" "\$@"
 EOF
-chmod +x "$cc"
+    chmod +x "$cc"
+    echo "$cc"
+}
+device_cc=$(write_cc arm64-apple-ios iPhoneOS)
+sim_cc=$(write_cc arm64-apple-ios-simulator iPhoneSimulator)
 
 echo "XTL_XCODE_APP=$xcode"
 echo "XTOOL=$xtool"
-echo "SDKROOT=$sdkroot"
-echo "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_LINKER=$cc"
-echo "CC_aarch64_apple_ios_sim=$cc"
+echo "SDKROOT=$(sdkroot iPhoneSimulator)"
+echo "CARGO_TARGET_AARCH64_APPLE_IOS_LINKER=$device_cc"
+echo "CC_aarch64_apple_ios=$device_cc"
+echo "AR_aarch64_apple_ios=$ar"
+echo "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_LINKER=$sim_cc"
+echo "CC_aarch64_apple_ios_sim=$sim_cc"
 echo "AR_aarch64_apple_ios_sim=$ar"

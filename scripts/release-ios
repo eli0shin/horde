@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $(uname -s) == Linux ]] || { echo 'release-ios needs Linux: the TestFlight build is made there.' >&2; exit 1; }
+cd "$(dirname "$0")/.."
+
+fail() {
+    echo "release-ios: $*" >&2
+    exit 1
+}
+step() { echo "release-ios: $*" >&2; }
+
+upload=
+[[ ${1:-} == --upload ]] && { upload=1; shift; }
+(($# <= 1)) || { echo 'usage: scripts/release-ios [--upload] [<out>]' >&2; exit 2; }
+out=${1:-target/dist}
+bundle_id=com.eli0shin.horde
+
+secrets=(
+    APPLE_DISTRIBUTION_CERTIFICATE_BASE64
+    APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD
+    APP_STORE_PROVISIONING_PROFILE_BASE64
+    APPLE_TEAM_ID
+)
+[[ -n $upload ]] && secrets+=(APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8)
+missing=()
+for secret in "${secrets[@]}"; do [[ -n ${!secret:-} ]] || missing+=("$secret"); done
+((${#missing[@]} == 0)) || fail "not set: ${missing[*]}"
+[[ $APPLE_TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || fail 'APPLE_TEAM_ID is not a 10-character team ID'
+
+load_env() {
+    local env key value
+    env=$("$@")
+    while IFS='=' read -r key value; do export "$key=$value"; done <<<"$env"
+}
+if [[ -z ${XTL_XCODE_APP:-} ]]; then
+    load_env scripts/ios-sdk target/ios-sdk
+    rustup target add aarch64-apple-ios >&2
+fi
+[[ -n ${RCODESIGN:-} ]] || load_env scripts/rcodesign target/rcodesign
+
+tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/horde-release-ios.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+umask 077
+
+step 'reading the Apple Distribution certificate'
+printf '%s' "$APPLE_DISTRIBUTION_CERTIFICATE_BASE64" | base64 --decode >"$tmp/certificate.p12" ||
+    fail 'APPLE_DISTRIBUTION_CERTIFICATE_BASE64 is not base64'
+pkcs12() {
+    P12_PASSWORD=$APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD openssl pkcs12 -in "$tmp/certificate.p12" -passin env:P12_PASSWORD "$@" 2>/dev/null ||
+        P12_PASSWORD=$APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD openssl pkcs12 -legacy -in "$tmp/certificate.p12" -passin env:P12_PASSWORD "$@" 2>/dev/null
+}
+{ pkcs12 -nokeys -clcerts -out "$tmp/certificate.pem" && pkcs12 -nocerts -nodes -out "$tmp/key.pem"; } ||
+    fail 'the certificate did not open: check APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD'
+rm -f "$tmp/certificate.p12"
+certificates=$(grep -c 'BEGIN CERTIFICATE' "$tmp/certificate.pem" || true)
+keys=$(grep -c 'BEGIN .*PRIVATE KEY' "$tmp/key.pem" || true)
+((certificates == 1 && keys == 1)) ||
+    fail "the .p12 holds $certificates certificates with a key and $keys private keys, not one of each"
+subject=$(openssl x509 -in "$tmp/certificate.pem" -noout -subject -nameopt multiline,utf8)
+identity=$(sed -n 's/^ *commonName *= *//p' <<<"$subject")
+[[ $identity == "Apple Distribution: "*" ($APPLE_TEAM_ID)" ]] ||
+    fail "the certificate is \"$identity\", not team $APPLE_TEAM_ID's Apple Distribution certificate"
+openssl x509 -in "$tmp/certificate.pem" -noout -checkend 0 >/dev/null || fail "the certificate \"$identity\" has expired"
+openssl x509 -in "$tmp/certificate.pem" -outform DER -out "$tmp/certificate.der"
+
+step 'reading the App Store provisioning profile'
+printf '%s' "$APP_STORE_PROVISIONING_PROFILE_BASE64" | base64 --decode >"$tmp/embedded.mobileprovision" ||
+    fail 'APP_STORE_PROVISIONING_PROFILE_BASE64 is not base64'
+openssl smime -verify -noverify -inform DER -in "$tmp/embedded.mobileprovision" -out "$tmp/profile.plist" 2>/dev/null ||
+    fail 'APP_STORE_PROVISIONING_PROFILE_BASE64 is not a provisioning profile'
+python3 -I - "$tmp/profile.plist" "$tmp/certificate.der" "$tmp/entitlements.plist" "$APPLE_TEAM_ID" "$bundle_id" <<'PY'
+import datetime, plistlib, sys
+
+profile_path, certificate_path, entitlements_path, team, bundle_id = sys.argv[1:]
+profile = plistlib.load(open(profile_path, "rb"))
+granted = profile["Entitlements"]
+name = profile["Name"]
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit(f'release-ios: the profile "{name}" {why}')
+
+
+wanted = {
+    "application-identifier": f"{team}.{bundle_id}",
+    "beta-reports-active": True,
+    "com.apple.developer.team-identifier": team,
+    "get-task-allow": False,
+}
+for key, value in wanted.items():
+    need(granted.get(key) == value, f"grants {key} {granted.get(key)!r}, not {value!r}")
+need(
+    "ProvisionedDevices" not in profile and not profile.get("ProvisionsAllDevices"),
+    "is for named devices or in-house use, not the App Store",
+)
+need(
+    open(certificate_path, "rb").read() in profile["DeveloperCertificates"],
+    "wasn't made with the certificate in APPLE_DISTRIBUTION_CERTIFICATE_BASE64",
+)
+now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+need(profile["ExpirationDate"] > now, f"expired on {profile['ExpirationDate']}")
+plistlib.dump(wanted, open(entitlements_path, "wb"))
+PY
+
+if [[ -n $upload ]]; then
+    step 'checking the App Store Connect API key'
+    scripts/testflight-upload --check
+fi
+
+umask 022
+built=$(scripts/bundle-ios device --release)
+mkdir -p "$tmp/ipa/Payload" "$out"
+app=$tmp/ipa/Payload/Horde.app
+cp -R "$built" "$app"
+cp "$tmp/embedded.mobileprovision" "$app/embedded.mobileprovision"
+chmod 644 "$app/embedded.mobileprovision"
+read -r version build < <(python3 -I - "$app/Info.plist" <<'PY'
+import plistlib, sys
+
+info = plistlib.load(open(sys.argv[1], "rb"))
+info["TFInternalTestingOnly"] = True
+plistlib.dump(info, open(sys.argv[1], "wb"), fmt=plistlib.FMT_BINARY)
+print(info["CFBundleShortVersionString"], info["CFBundleVersion"])
+PY
+)
+[[ -n $version && -n $build ]] || fail 'the app has no version or build number'
+
+step "signing Horde $version ($build) as $identity"
+"$RCODESIGN" sign --pem-file "$tmp/certificate.pem" --pem-file "$tmp/key.pem" --team-name "$APPLE_TEAM_ID" \
+    --timestamp-url none --entitlements-xml-file "$tmp/entitlements.plist" "$app" >&2
+"$RCODESIGN" verify "$app/horde" >&2 || fail "the app's signature doesn't verify"
+signature=$("$RCODESIGN" print-signature-info "$app/horde")
+grep -Fq "CN=$identity," <<<"$signature" || fail "the app is not signed by $identity"
+grep -Eq "^ *team_name: $APPLE_TEAM_ID\$" <<<"$signature" || fail "the app is not signed for team $APPLE_TEAM_ID"
+[[ -f $app/_CodeSignature/CodeResources ]] || fail 'the app has no sealed resources'
+
+ipa=$(cd "$out" && pwd)/horde-$version-ios.ipa
+rm -f "$ipa"
+(cd "$tmp/ipa" && zip -qry "$ipa" Payload)
+step "signed $ipa ($(du -h "$ipa" | cut -f1))"
+
+if [[ -n $upload ]]; then
+    scripts/testflight-upload "$ipa" "$bundle_id" "$version" "$build"
+fi
+
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    {
+        echo "ipa=$ipa"
+        echo "version=$version"
+        echo "build=$build"
+    } >>"$GITHUB_OUTPUT"
+fi
+echo "$ipa"

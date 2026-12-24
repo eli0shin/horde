@@ -9,32 +9,16 @@ fail() {
     exit 1
 }
 
-RCODESIGN=0.29.0
 LIBDMG=fa1f1561cad074f5bd75811d3914a4d6191679e1
 
 dir=$(mkdir -p "$1" && cd "$1" && pwd)
-case $(uname -m) in
-    x86_64) rcodesign_name=apple-codesign-$RCODESIGN-x86_64-unknown-linux-musl rcodesign_sha=dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 ;;
-    aarch64) rcodesign_name=apple-codesign-$RCODESIGN-aarch64-unknown-linux-musl rcodesign_sha=4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f ;;
-    *) fail "no rcodesign build for $(uname -m)" ;;
-esac
-for tool in curl sha256sum tar git cmake make cc; do
+for tool in git cmake make cc; do
     command -v "$tool" >/dev/null 2>&1 || fail "needs $tool, which isn't on PATH"
 done
 mkfs=$(command -v mkfs.hfsplus || command -v /usr/sbin/mkfs.hfsplus || true)
 [[ -n $mkfs ]] || fail 'needs mkfs.hfsplus (the hfsprogs package)'
 
-rcodesign=$dir/rcodesign-$RCODESIGN
-if [[ ! -x $rcodesign ]]; then
-    rm -rf "$dir/rcodesign.part"
-    mkdir -p "$dir/rcodesign.part"
-    curl -fsSL --retry 3 "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/$RCODESIGN/$rcodesign_name.tar.gz" \
-        -o "$dir/rcodesign.part/rcodesign.tar.gz"
-    echo "$rcodesign_sha  $dir/rcodesign.part/rcodesign.tar.gz" | sha256sum -c - >&2
-    tar -xzf "$dir/rcodesign.part/rcodesign.tar.gz" -C "$dir/rcodesign.part" "$rcodesign_name/rcodesign"
-    mv "$dir/rcodesign.part/$rcodesign_name/rcodesign" "$rcodesign"
-    rm -rf "$dir/rcodesign.part"
-fi
+"$(dirname "$0")/rcodesign" "$dir"
 
 libdmg=$dir/libdmg-hfsplus-$LIBDMG
 if [[ ! -x $libdmg/build/dmg/dmg || ! -x $libdmg/build/hfs/hfsplus ]]; then
@@ -50,7 +34,6 @@ if [[ ! -x $libdmg/build/dmg/dmg || ! -x $libdmg/build/hfs/hfsplus ]]; then
     fi
 fi
 
-echo "RCODESIGN=$rcodesign"
 echo "DMG_TOOL=$libdmg/build/dmg/dmg"
 echo "HFSPLUS=$libdmg/build/hfs/hfsplus"
 echo "MKFS_HFSPLUS=$mkfs"

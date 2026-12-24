@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $(uname -s) == Linux ]] || { echo 'release-ios-dry-run needs Linux, where the TestFlight build is made.' >&2; exit 1; }
+cd "$(dirname "$0")/.."
+out=${1:-target/dist-dry-run}
+
+tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/horde-ios-dry-run.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+team=DRYRUN0000
+password=$(openssl rand -base64 24)
+cat >"$tmp/cert.cnf" <<CNF
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = ext
+[dn]
+CN = Apple Distribution: Horde dry run ($team)
+OU = $team
+[ext]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+CNF
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -config "$tmp/cert.cnf" \
+    -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
+openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
+    -passout "pass:$password" -out "$tmp/cert.p12"
+openssl x509 -in "$tmp/cert.pem" -outform DER -out "$tmp/cert.der"
+
+python3 -I - "$tmp/cert.der" "$tmp/profile.plist" "$team" <<'PY'
+import datetime, plistlib, sys
+
+certificate, out, team = sys.argv[1:]
+now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+plistlib.dump(
+    {
+        "Name": "Horde dry run",
+        "TeamIdentifier": [team],
+        "CreationDate": now,
+        "ExpirationDate": now + datetime.timedelta(days=1),
+        "DeveloperCertificates": [open(certificate, "rb").read()],
+        "Entitlements": {
+            "application-identifier": f"{team}.com.eli0shin.horde",
+            "beta-reports-active": True,
+            "com.apple.developer.team-identifier": team,
+            "get-task-allow": False,
+        },
+    },
+    open(out, "wb"),
+)
+PY
+openssl smime -sign -binary -nodetach -outform DER -signer "$tmp/cert.pem" -inkey "$tmp/key.pem" \
+    -in "$tmp/profile.plist" -out "$tmp/profile.mobileprovision"
+
+ipa=$(
+    APPLE_DISTRIBUTION_CERTIFICATE_BASE64=$(base64 -w0 <"$tmp/cert.p12") \
+    APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD=$password \
+    APP_STORE_PROVISIONING_PROFILE_BASE64=$(base64 -w0 <"$tmp/profile.mobileprovision") \
+    APPLE_TEAM_ID=$team \
+    scripts/release-ios "$out"
+)
+
+mkdir "$tmp/check"
+unzip -q "$ipa" -d "$tmp/check"
+app=$tmp/check/Payload/Horde.app
+for file in horde Info.plist Assets.car embedded.mobileprovision _CodeSignature/CodeResources; do
+    [[ -f $app/$file ]] || { echo "dry run: the IPA has no $file" >&2; exit 1; }
+done
+[[ -x $app/horde ]] || { echo "dry run: the IPA's binary isn't executable" >&2; exit 1; }
+python3 -I - "$app/Info.plist" <<'PY'
+import plistlib, sys
+
+info = plistlib.load(open(sys.argv[1], "rb"))
+wanted = {
+    "CFBundleIdentifier": "com.eli0shin.horde",
+    "CFBundleSupportedPlatforms": ["iPhoneOS"],
+    "DTPlatformName": "iphoneos",
+    "TFInternalTestingOnly": True,
+}
+for key, value in wanted.items():
+    if info.get(key) != value:
+        sys.exit(f"dry run: the IPA's {key} is {info.get(key)!r}, not {value!r}")
+PY
+
+echo "release-ios-dry-run: PASS $ipa"

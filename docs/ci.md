@@ -68,9 +68,8 @@ runs it too) and checks the core's terminal and the screen's text (tesseract) fo
   uses too, cloned with the read-only deploy key in the `XCODE_SDK_DEPLOY_KEY` repository secret
   (a fork's PR gets no secrets, so the job fails there), and xtool's published release.
   `scripts/ios-sdk` fetches both on every run, never caching or uploading them, and points cargo at
-  clang with `ld64.lld`. `scripts/bundle-ios` uses xtool's `actool` and `codesign` in place of
-  Xcode's. xtool's `actool` compiles asset catalogs, not Icon Composer's `.icon`, so the icon is
-  flattened to one 1024 px PNG: the home screen shows it without the layered glass rendering.
+  clang with `ld64.lld`. `scripts/bundle-ios` uses xtool's `codesign` in place of
+  Xcode's.
 - **Timings** (ticket 142, PR #252, no `ios-sim` cache yet): about 10.5 min a job. The Xcode
   subset is fetched and unpacked in 9 s, xtool set up in 1 s, the whole `ios-sdk` step in 37 s;
   the simulator build and bundle in 3 min 54 s, Frostline's setup in 3 min 32 s and the drive in

@@ -6,6 +6,7 @@ on:
       - scripts/release-macos
       - scripts/bundle-macos
       - scripts/macos-release-tools
+      - scripts/rcodesign
       - scripts/release-signing-dry-run
       - scripts/darwin-sdk
       - justfile

@@ -18,5 +18,18 @@ xcrun actool "$icon" --compile "$work" --platform macosx --minimum-deployment-ta
 
 cp "$work/Assets.car" assets/icon/Assets.car
 cp "$work/herdr-frontend.icns" assets/icon/herdr-frontend.icns
+
+ios=assets/icon/ios
+rm -rf "$ios"
+mkdir -p "$ios"
+xcrun actool "$icon" --compile "$PWD/$ios" --platform iphoneos \
+    --minimum-deployment-target "$(scripts/bundle-ios deployment-target)" \
+    --target-device iphone --target-device ipad \
+    --app-icon herdr-frontend --output-partial-info-plist "$PWD/$ios/partial.plist" \
+    --output-format human-readable-text >&2
+[[ $(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$ios/partial.plist") == herdr-frontend ]] ||
+    { echo 'make-icon: actool named the iOS icon something other than herdr-frontend' >&2; exit 1; }
+
 echo assets/icon/Assets.car
 echo assets/icon/herdr-frontend.icns
+echo "$ios"
