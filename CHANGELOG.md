@@ -1,5 +1,17 @@
 # herdr-frontend
 
+## 0.18.0
+
+### Minor Changes
+
+- [#269](https://github.com/eli0shin/horde/pull/269) [`50e129d`](https://github.com/eli0shin/horde/commit/50e129df5da4ee09ca0e2a6b78d0d14c6ba3faf6) Thanks [@eli0shin](https://github.com/eli0shin)! - Horde for Android keeps its connection for 30 seconds after you leave the app, and gives the desktop its terminal sizes back at once. It reconnects at once when the phone changes networks. Paste and Share send photos and files to the terminal's machine, and links open on the phone, including ones a program opens with `horde-open`.
+
+- [#268](https://github.com/eli0shin/horde/pull/268) [`dcf3a8c`](https://github.com/eli0shin/horde/commit/dcf3a8cc8facc2eb6bf13eec2d6f7d66058e6384) Thanks [@eli0shin](https://github.com/eli0shin)! - On Android, Back closes what's open, or opens the Agents sidebar when only the terminal shows. Flicks scroll a terminal at Android's own speed, a pinch changes the font size, and the on-screen keyboard's Enter and Backspace take the key bar's modifiers.
+
+### Patch Changes
+
+- [#268](https://github.com/eli0shin/horde/pull/268) [`dcf3a8c`](https://github.com/eli0shin/horde/commit/dcf3a8cc8facc2eb6bf13eec2d6f7d66058e6384) Thanks [@eli0shin](https://github.com/eli0shin)! - On Android, keyboards no longer take the terminal for a password field, so voice keyboards can type into it.
+
 ## 0.17.0
 
 ### Minor Changes
