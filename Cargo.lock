@@ -1802,6 +1802,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "herdr-frontend-android"
+version = "0.15.0"
+dependencies = [
+ "herdr-frontend",
+ "herdr-frontend-mobile",
+ "jni 0.21.1",
+ "libc",
+ "ndk",
+ "ndk-sys",
+ "rune",
+]
+
+[[package]]
 name = "herdr-frontend-ios"
 version = "0.15.0"
 dependencies = [
@@ -1809,6 +1822,7 @@ dependencies = [
  "dispatch2",
  "herdr-client",
  "herdr-frontend",
+ "herdr-frontend-mobile",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
@@ -1816,6 +1830,16 @@ dependencies = [
  "objc2-photos-ui",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit 0.3.2",
+ "rune",
+ "serde_json",
+]
+
+[[package]]
+name = "herdr-frontend-mobile"
+version = "0.15.0"
+dependencies = [
+ "herdr-client",
+ "herdr-frontend",
  "rune",
  "serde_json",
 ]

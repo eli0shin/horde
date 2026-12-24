@@ -12,7 +12,7 @@ use rune::{
 use rune_kit::markdown::{Highlight, Markdown, MarkdownStyle};
 
 use crate::State;
-use crate::ios::{Edit, Handle};
+use crate::mobile::{Edit, Handle};
 use crate::state::reader::{Laid, Part, Spot};
 use crate::view::overlay::{self, Place};
 use crate::view::sidebar::{a, hex, program_pic};
@@ -24,7 +24,7 @@ const OFFSET: f32 = 40.0;
 const WIDTH: f32 = 1056.0;
 
 pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
-    if s.ios().is_none() {
+    if s.mobile().is_none() {
         let (_, vh) = s.view_size();
         let place = Place::Top {
             offset: OFFSET,
@@ -34,7 +34,7 @@ pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
         return (place, 0.0);
     }
     let [top, right, _, left] = cx.safe_area();
-    let below = crate::ios::view::below(s, cx);
+    let below = crate::mobile::view::below(s, cx);
     let (vw, vh) = s.view_size();
     let place = Place::Fill {
         x: left,
@@ -42,7 +42,7 @@ pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
         width: (vw - left - right).max(200.0),
         height: (vh - top - below).max(120.0),
     };
-    let key_bar = if crate::ios::view::bar_shown(s) {
+    let key_bar = if crate::mobile::view::bar_shown(s) {
         below
     } else {
         0.0
@@ -89,7 +89,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         .child(list(s, &listed, face.style(), cx))
         .child(hairline(s.chrome.border).mt(6.0))
         .child(reader(s, &face, cx));
-    match s.ios() {
+    match s.mobile() {
         Some(_) => body
             .on_press(|_: &mut State| {})
             .preserve_focus_on_press(true),
@@ -185,7 +185,7 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
     let rows = col()
         .key(ROWS)
         .w_full()
-        .max_h(match s.ios() {
+        .max_h(match s.mobile() {
             Some(_) => touch_h,
             None => LIST_H,
         })
@@ -338,7 +338,7 @@ fn touch_layer(s: &State, spots: &Rc<Vec<Spot>>, cx: &Cx<State>) -> Option<El> {
             .map(|r| [r[0] - reader[0], r[1] - reader[1], r[2], r[3]])
     };
     let ends = match (at(TOUCH_START), at(TOUCH_END)) {
-        (Some(a), Some(b)) => Some(crate::ios::Ends {
+        (Some(a), Some(b)) => Some(crate::mobile::Ends {
             start: (a[0], a[1]),
             end: (b[0] + b[2], b[1]),
             height: b[3],
@@ -361,14 +361,14 @@ fn touch_layer(s: &State, spots: &Rc<Vec<Spot>>, cx: &Cx<State>) -> Option<El> {
         s.reader_handle_drag(&spots, which, tip, d);
     };
     let edit = |s: &mut State, edit, tx: &mut rune::Tx| s.reader_edit(edit, tx);
-    Some(crate::ios::view::edit_layer(
+    Some(crate::mobile::view::edit_layer(
         s,
         ends,
         reader[2],
         drag,
         &[
-            ("ios-edit-copy", "Copy", Edit::Copy),
-            ("ios-edit-all", "Select All", Edit::SelectAll),
+            ("mobile-edit-copy", "Copy", Edit::Copy),
+            ("mobile-edit-all", "Select All", Edit::SelectAll),
         ],
         edit,
     ))
@@ -429,7 +429,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         format!("{} · {}", asking.name, age(asking.asked_ms))
     };
     let copying = s.model.mode().popup().and_then(|p| p.copying());
-    let ios = s.ios().is_some();
+    let mobile = s.mobile().is_some();
     let marks = marks(s);
     let spots: Rc<Vec<Spot>> = Rc::new(
         marks
@@ -552,7 +552,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
             hint("esc", "close, keeps the draft"),
         ]
     };
-    let touch = if ios {
+    let touch = if mobile {
         touch_layer(s, &spots, cx)
     } else {
         None
@@ -563,7 +563,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .preserve_focus_on_press(true)
         .on_press(|s: &mut State| s.reader_tap())
         .on_selection_change(|s: &mut State, change, tx| s.reader_selected(change, tx));
-    let reader = if ios {
+    let reader = if mobile {
         let spots = spots.clone();
         reader.on_secondary_press_local(move |s: &mut State, p, tx| {
             s.reader_long_press(&spots, p, tx)

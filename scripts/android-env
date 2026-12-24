@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ndk_version=27.3.13750724
+api=33
+
+fail() { echo "android-env: $*" >&2; exit 1; }
+(($# == 0)) || { echo 'usage: scripts/android-env  (prints the environment cargo and cc-rs need to build for Android)' >&2; exit 2; }
+
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+[[ -d $sdk ]] || fail 'set ANDROID_HOME to the Android SDK'
+sdk=$(cd "$sdk" && pwd)
+ndk=$sdk/ndk/$ndk_version
+[[ -d $ndk ]] || fail "the SDK has no NDK $ndk_version: sdkmanager 'ndk;$ndk_version'"
+case $(uname -s) in
+    Linux) host=linux-x86_64 ;;
+    Darwin) host=darwin-x86_64 ;;
+    *) fail "the NDK has no build for $(uname -s)" ;;
+esac
+bin=$ndk/toolchains/llvm/prebuilt/$host/bin
+
+echo "ANDROID_HOME=$sdk"
+echo "ANDROID_NDK_HOME=$ndk"
+for target in aarch64-linux-android x86_64-linux-android; do
+    clang=$bin/$target$api-clang
+    [[ -x $clang ]] || fail "$clang is missing"
+    lower=${target//-/_}
+    upper=$(tr '[:lower:]' '[:upper:]' <<<"$lower")
+    echo "CC_$lower=$clang"
+    echo "CXX_$lower=$clang++"
+    echo "AR_$lower=$bin/llvm-ar"
+    echo "CARGO_TARGET_${upper}_LINKER=$clang"
+done

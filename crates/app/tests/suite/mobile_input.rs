@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
-use herdr_frontend::ios::{AppKey, Device, FONT_MAX, Ios, Machines, Request};
 use herdr_frontend::link::Offline;
+use herdr_frontend::mobile::{AppKey, Device, FONT_MAX, Machines, Mobile, Request};
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
@@ -60,7 +60,7 @@ fn runtime_on(
     machines.add("MacBook", "eli@macbook.local").unwrap();
     machines.last = Some("MacBook".into());
     rt.state
-        .set_ios(Ios::new(device, machines, AppKey::default()));
+        .set_mobile(Mobile::new(device, machines, AppKey::default()));
     rt.state.window_sized(size.0, size.1);
     rt.state.connect(Box::new(fake.clone()));
     rt.state.settle();
@@ -101,12 +101,12 @@ fn a_finger_tap_on_a_terminal_brings_up_the_keyboard() {
     let (mut rt, _) = runtime("tap");
     let key = focused_pane_key(&rt);
     let (x, y) = rt.find(&key).unwrap();
-    assert!(!rt.state.ios().unwrap().keyboard);
+    assert!(!rt.state.mobile().unwrap().keyboard);
     rt.touch(1, TouchPhase::Started, x, y, 0.0);
     rt.touch(1, TouchPhase::Ended, x, y, 0.05);
     frames(&mut rt, 2);
     assert!(
-        rt.state.ios().unwrap().keyboard,
+        rt.state.mobile().unwrap().keyboard,
         "the tap asks for the keyboard"
     );
     assert!(rt.state.wants_soft_keyboard(rt.presented_focus_key()));
@@ -130,17 +130,17 @@ fn a_finger_drag_on_a_terminal_scrolls_rather_than_asking_for_the_keyboard() {
     }
     rt.touch(1, TouchPhase::Ended, x, y + 100.0, 0.2);
     frames(&mut rt, 1);
-    let ios = rt.state.ios().unwrap();
-    assert!(ios.moved, "the finger moved past a tap");
-    assert!(!ios.keyboard);
-    assert!(ios.coast.is_some(), "the flick coasts on");
+    let mobile = rt.state.mobile().unwrap();
+    assert!(mobile.moved, "the finger moved past a tap");
+    assert!(!mobile.keyboard);
+    assert!(mobile.coast.is_some(), "the flick coasts on");
     for _ in 0..600 {
         frames(&mut rt, 1);
-        if rt.state.ios().unwrap().coast.is_none() {
+        if rt.state.mobile().unwrap().coast.is_none() {
             break;
         }
     }
-    assert!(rt.state.ios().unwrap().coast.is_none());
+    assert!(rt.state.mobile().unwrap().coast.is_none());
 }
 
 #[test]
@@ -160,15 +160,15 @@ fn the_keyboard_takes_the_bottom_of_the_screen_from_the_panes() {
 fn the_font_size_is_written_to_settings_and_a_pinch_stays_in_range() {
     let (mut rt, dir) = runtime("font-size");
     let before = rt.state.config.settings.font_size;
-    rt.state.ios_font_size(before + 0.5);
+    rt.state.mobile_font_size(before + 0.5);
     assert_eq!(rt.state.config.settings.font_size, before + 0.5);
     let written = std::fs::read_to_string(dir.join("home/settings.json")).unwrap();
     assert!(written.contains("\"font_size\""), "{written}");
-    rt.state.ios_pinch(100.0);
+    rt.state.mobile_pinch(100.0);
     assert_eq!(rt.state.config.settings.font_size, FONT_MAX);
-    rt.state.ios_font(Some("JetBrains Mono".into()));
+    rt.state.mobile_font(Some("JetBrains Mono".into()));
     assert_eq!(rt.state.config.settings.font, "JetBrains Mono");
-    rt.state.ios_font(None);
+    rt.state.mobile_font(None);
     assert_eq!(rt.state.config.settings.font, "SF Mono");
 }
 
@@ -194,7 +194,7 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_500_ms_and_closes_a
     };
     let esc = |rt: &mut Runtime<State>| {
         tap(rt, "keybar-esc");
-        for request in rt.state.take_ios_requests() {
+        for request in rt.state.take_mobile_requests() {
             if let Request::Keys(presses) = request {
                 for press in presses {
                     rt.key(press.event);
@@ -237,10 +237,10 @@ fn an_armed_key_bar_modifier_shows_the_which_key_popup_after_500_ms_and_closes_a
     tap(&mut rt, "keybar-ctrl");
     frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
-    rt.state.ios_hardware_keyboard(true);
+    rt.state.mobile_hardware_keyboard(true);
     frames(&mut rt, 2);
     assert_eq!(title(&rt), None);
-    rt.state.ios_hardware_keyboard(false);
+    rt.state.mobile_hardware_keyboard(false);
     frames(&mut rt, 31);
     assert_eq!(
         title(&rt).as_deref(),
@@ -272,7 +272,7 @@ fn a_key_typed_after_the_key_bar_s_prefix_keeps_its_popup_open() {
     tap(&mut rt, "keybar-prefix");
     frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl-g"));
-    for press in rt.state.ios_typed(KeyEvent {
+    for press in rt.state.mobile_typed(KeyEvent {
         key: Key::Text("w".into()),
         mods: Mods::default(),
     }) {
@@ -280,7 +280,7 @@ fn a_key_typed_after_the_key_bar_s_prefix_keeps_its_popup_open() {
     }
     rt.state.settle();
     frames(&mut rt, 1);
-    assert!(!rt.state.ios().unwrap().keybar.active(), "spent");
+    assert!(!rt.state.mobile().unwrap().keybar.active(), "spent");
     assert_eq!(title(&rt).as_deref(), Some("ctrl-g w"), "kept open");
 }
 
@@ -300,7 +300,7 @@ fn text_typed_after_an_armed_modifier_spends_its_popup_timing() {
     tap(&mut rt, "keybar-ctrl");
     frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
-    for press in rt.state.ios_typed(KeyEvent {
+    for press in rt.state.mobile_typed(KeyEvent {
         key: Key::Text("hello".into()),
         mods: Mods::default(),
     }) {
@@ -344,15 +344,15 @@ fn a_latched_ctrl_s_popup_stays_open_into_the_prefix_its_key_starts() {
     frames(&mut rt, 1);
     assert_eq!(
         rt.state
-            .ios()
+            .mobile()
             .unwrap()
             .keybar
-            .hold(herdr_frontend::ios::Modifier::Ctrl),
-        herdr_frontend::ios::Hold::Latched
+            .hold(herdr_frontend::mobile::Modifier::Ctrl),
+        herdr_frontend::mobile::Hold::Latched
     );
     frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
-    for press in rt.state.ios_typed(KeyEvent {
+    for press in rt.state.mobile_typed(KeyEvent {
         key: Key::Text("g".into()),
         mods: Mods::default(),
     }) {
@@ -360,7 +360,7 @@ fn a_latched_ctrl_s_popup_stays_open_into_the_prefix_its_key_starts() {
     }
     rt.state.settle();
     frames(&mut rt, 1);
-    assert!(rt.state.ios().unwrap().keybar.active(), "still latched");
+    assert!(rt.state.mobile().unwrap().keybar.active(), "still latched");
     assert_eq!(title(&rt).as_deref(), Some("ctrl-g ctrl"), "kept open");
 }
 
@@ -380,7 +380,7 @@ fn a_hardware_keyboard_prefix_waits_500_ms_though_the_hidden_key_bar_was_open() 
     tap(&mut rt, "keybar-ctrl");
     frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
-    rt.state.ios_hardware_keyboard(true);
+    rt.state.mobile_hardware_keyboard(true);
     frames(&mut rt, 1);
     rt.key(KeyEvent {
         key: Key::Text("g".into()),
@@ -399,7 +399,7 @@ fn a_hardware_keyboard_prefix_waits_500_ms_though_the_hidden_key_bar_was_open() 
 
 #[test]
 fn the_ipad_key_bar_lights_its_modifiers_and_its_keyboard_button_puts_the_keyboard_away() {
-    use herdr_frontend::ios::{Hold, Modifier, Request};
+    use herdr_frontend::mobile::{Hold, Modifier, Request};
     let (mut rt, _) = runtime("keybar");
     let key = focused_pane_key(&rt);
     assert!(rt.find("keybar").is_some());
@@ -411,55 +411,55 @@ fn the_ipad_key_bar_lights_its_modifiers_and_its_keyboard_button_puts_the_keyboa
 
     tap(&mut rt, "keybar-ctrl");
     assert!(matches!(
-        rt.state.ios().unwrap().keybar.hold(Modifier::Ctrl),
+        rt.state.mobile().unwrap().keybar.hold(Modifier::Ctrl),
         Hold::Once(_)
     ));
     tap(&mut rt, "keybar-opt");
     tap(&mut rt, "keybar-opt");
     assert_eq!(
-        rt.state.ios().unwrap().keybar.hold(Modifier::Option),
+        rt.state.mobile().unwrap().keybar.hold(Modifier::Option),
         Hold::Latched
     );
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     tap(&mut rt, "keybar-esc");
-    let requests = rt.state.take_ios_requests();
+    let requests = rt.state.take_mobile_requests();
     let [Request::Keys(presses)] = &requests[..] else {
         panic!("{requests:?}")
     };
     assert!(presses[0].event.mods.ctrl && presses[0].event.mods.alt);
     assert_eq!(
-        rt.state.ios().unwrap().keybar.hold(Modifier::Ctrl),
+        rt.state.mobile().unwrap().keybar.hold(Modifier::Ctrl),
         Hold::Off
     );
     assert_eq!(
-        rt.state.ios().unwrap().keybar.hold(Modifier::Option),
+        rt.state.mobile().unwrap().keybar.hold(Modifier::Option),
         Hold::Latched
     );
 
     tap(&mut rt, "keybar-paste");
     assert!(matches!(
-        &rt.state.take_ios_requests()[..],
+        &rt.state.take_mobile_requests()[..],
         [Request::Paste(_)]
     ));
     tap(&mut rt, "keybar-share");
     let pane = rt.state.model.focused_pane().unwrap();
     let address = rt.state.model.world().address_of(&pane).map(str::to_owned);
     assert_eq!(
-        rt.state.take_ios_requests(),
+        rt.state.take_mobile_requests(),
         [Request::Share(address.expect("its terminal"))]
     );
 
     let before = rt.presented(&key).unwrap().0;
     assert!(rt.find("keybar-hide").is_none(), "no Hide key of its own");
     tap(&mut rt, "keybar-keyboard");
-    assert!(!rt.state.ios().unwrap().keyboard);
+    assert!(!rt.state.mobile().unwrap().keyboard);
     rt.set_keyboard_inset(0.0);
     frames(&mut rt, 3);
     assert!(rt.presented(&key).unwrap().0[3] > before[3]);
     assert!(rt.find("keybar").is_some(), "the bar stays");
     assert_eq!(label(&rt, "keybar-keyboard"), "show keyboard");
     tap(&mut rt, "keybar-keyboard");
-    assert!(rt.state.ios().unwrap().keyboard);
+    assert!(rt.state.mobile().unwrap().keyboard);
     assert!(rt.state.wants_soft_keyboard(rt.presented_focus_key()));
 }
 
@@ -470,13 +470,13 @@ fn the_keyboard_put_away_by_the_system_stays_away() {
     tap(&mut rt, &key);
     assert!(rt.state.wants_soft_keyboard(rt.presented_focus_key()));
     rt.state
-        .ios_keyboard_dismissed(rt.presented_focus_key().map(str::to_owned).as_deref());
+        .mobile_keyboard_dismissed(rt.presented_focus_key().map(str::to_owned).as_deref());
     assert!(!rt.state.wants_soft_keyboard(rt.presented_focus_key()));
 }
 
 #[test]
 fn a_long_press_selects_with_handles_and_the_edit_menu_copies() {
-    use herdr_frontend::ios::Request;
+    use herdr_frontend::mobile::Request;
     let (mut rt, fake, _) = runtime_with_core("select");
     let key = focused_pane_key(&rt);
     let pane = rt.state.model.focused_pane().unwrap();
@@ -496,24 +496,24 @@ fn a_long_press_selects_with_handles_and_the_edit_menu_copies() {
     rt.touch(1, TouchPhase::Ended, x, y, 0.9);
     rt.state.settle();
     frames(&mut rt, 3);
-    let ios = rt.state.ios().unwrap();
-    assert!(ios.selection.is_some(), "the long press selected");
-    assert!(!ios.keyboard, "a long press isn't a tap");
-    assert!(rt.find("ios-edit-menu").is_some());
-    assert!(rt.find("ios-handle-start").is_some() && rt.find("ios-handle-end").is_some());
+    let mobile = rt.state.mobile().unwrap();
+    assert!(mobile.selection.is_some(), "the long press selected");
+    assert!(!mobile.keyboard, "a long press isn't a tap");
+    assert!(rt.find("mobile-edit-menu").is_some());
+    assert!(rt.find("mobile-handle-start").is_some() && rt.find("mobile-handle-end").is_some());
     assert!(rt.find("menu").is_none(), "no desktop right-click menu");
 
     let ends = rt
         .state
-        .ios_selection_ends(&pane_of(&key))
+        .mobile_selection_ends(&pane_of(&key))
         .expect("a selection");
     let pane_x = rt.presented(&key).unwrap().0[0];
     let bar_x = |k: &str| {
         let r = rt.presented(k).unwrap_or_else(|| panic!("no {k}")).0;
         r[0] + r[2] / 2.0
     };
-    let start = bar_x("ios-handle-start-bar");
-    let end = bar_x("ios-handle-end-bar");
+    let start = bar_x("mobile-handle-start-bar");
+    let end = bar_x("mobile-handle-end-bar");
     assert!(
         (start - (pane_x + ends.start.0)).abs() < 1.5,
         "start bar {start}, highlight {}",
@@ -525,19 +525,19 @@ fn a_long_press_selects_with_handles_and_the_edit_menu_copies() {
         pane_x + ends.end.0
     );
 
-    rt.state.take_ios_requests();
-    tap(&mut rt, "ios-edit-copy");
+    rt.state.take_mobile_requests();
+    tap(&mut rt, "mobile-edit-copy");
     rt.state.settle();
     frames(&mut rt, 2);
-    let requests = rt.state.take_ios_requests();
+    let requests = rt.state.take_mobile_requests();
     assert!(
         requests
             .iter()
             .any(|r| matches!(r, Request::Copy(t) if !t.is_empty() && t.chars().all(|c| c == 'w'))),
         "{requests:?}"
     );
-    assert!(rt.state.ios().unwrap().selection.is_none());
-    assert!(rt.find("ios-edit-menu").is_none());
+    assert!(rt.state.mobile().unwrap().selection.is_none());
+    assert!(rt.find("mobile-edit-menu").is_none());
 }
 
 #[cfg(unix)]
@@ -592,7 +592,7 @@ fn a_short_tap_on_a_terminal_tracking_the_mouse_is_a_click_at_that_cell() {
         .collect();
     assert_eq!(String::from_utf8(sent).unwrap(), "\x1b[<0;5;3M\x1b[<0;5;3m");
     assert!(
-        rt.state.ios().unwrap().keyboard,
+        rt.state.mobile().unwrap().keyboard,
         "the tap still brings up the keyboard"
     );
 
@@ -623,26 +623,26 @@ fn in_ipad_landscape_the_sidebar_button_pushes_the_terminal_aside_as_ctrl_b_does
     let key = focused_pane_key(&rt);
     assert!(rt.find("sidebar").is_some());
     assert!(
-        rt.find("ios-sidebar-button").is_some(),
+        rt.find("mobile-sidebar-button").is_some(),
         "the three-line button"
     );
     let beside = width(&rt, &key);
-    tap(&mut rt, "ios-sidebar-button");
+    tap(&mut rt, "mobile-sidebar-button");
     assert!(rt.find("sidebar").is_none());
     assert!(
         width(&rt, &key) > beside,
         "the terminal takes the sidebar's room back"
     );
-    tap(&mut rt, "ios-sidebar-button");
+    tap(&mut rt, "mobile-sidebar-button");
     assert!(rt.find("sidebar").is_some());
     assert!(
-        rt.find("ios-drawer").is_none(),
+        rt.find("mobile-drawer").is_none(),
         "pushed aside, not a drawer"
     );
-    rt.update(|s, tx| s.ios_swiped_left(900.0, tx));
+    rt.update(|s, tx| s.mobile_swiped_left(900.0, tx));
     frames(&mut rt, 2);
     assert!(rt.find("sidebar").is_some());
-    rt.update(|s, tx| s.ios_swiped_left(100.0, tx));
+    rt.update(|s, tx| s.mobile_swiped_left(100.0, tx));
     frames(&mut rt, 2);
     assert!(rt.find("sidebar").is_none());
 }
@@ -650,7 +650,7 @@ fn in_ipad_landscape_the_sidebar_button_pushes_the_terminal_aside_as_ctrl_b_does
 #[test]
 fn a_selection_handle_at_the_left_edge_drags_rather_than_opening_the_sidebar() {
     let (mut rt, fake, _) = runtime_at("edge-handle", PAD_PORTRAIT);
-    rt.update(|s, tx| s.ios_sidebar(false, tx));
+    rt.update(|s, tx| s.mobile_sidebar(false, tx));
     fake.output("t1", b"\x1bchello world");
     frames(&mut rt, 3);
     let key = focused_pane_key(&rt);
@@ -670,8 +670,8 @@ fn a_selection_handle_at_the_left_edge_drags_rather_than_opening_the_sidebar() {
     rt.state.settle();
     frames(&mut rt, 3);
     let pane = pane_of(&key);
-    let before = rt.state.ios_selection_ends(&pane).expect("a selection");
-    let (hx, hy) = rt.find("ios-handle-start").unwrap();
+    let before = rt.state.mobile_selection_ends(&pane).expect("a selection");
+    let (hx, hy) = rt.find("mobile-handle-start").unwrap();
     swipe(&mut rt, 7, (hx, hy), (3.0 * w, 0.0));
     rt.state.settle();
     frames(&mut rt, 3);
@@ -681,7 +681,7 @@ fn a_selection_handle_at_the_left_edge_drags_rather_than_opening_the_sidebar() {
     );
     let after = rt
         .state
-        .ios_selection_ends(&pane)
+        .mobile_selection_ends(&pane)
         .expect("still a selection");
     assert!(after.start.0 > before.start.0, "{before:?} -> {after:?}");
 }
@@ -690,20 +690,20 @@ fn a_selection_handle_at_the_left_edge_drags_rather_than_opening_the_sidebar() {
 fn in_ipad_portrait_the_sidebar_is_a_drawer_over_the_terminal_which_keeps_its_size() {
     let (mut rt, _, _) = runtime_at("drawer", PAD_PORTRAIT);
     let key = focused_pane_key(&rt);
-    rt.update(|s, tx| s.ios_sidebar(false, tx));
+    rt.update(|s, tx| s.mobile_sidebar(false, tx));
     frames(&mut rt, 2);
     assert!(rt.find("sidebar").is_none());
     let alone = width(&rt, &key);
 
-    tap(&mut rt, "ios-sidebar-button");
-    assert!(rt.find("ios-drawer").is_some() && rt.find("sidebar").is_some());
+    tap(&mut rt, "mobile-sidebar-button");
+    assert!(rt.find("mobile-drawer").is_some() && rt.find("sidebar").is_some());
     assert_eq!(
         width(&rt, &key),
         alone,
         "the terminal's size doesn't change"
     );
 
-    tap(&mut rt, "ios-drawer-beside");
+    tap(&mut rt, "mobile-drawer-beside");
     assert!(rt.find("sidebar").is_none());
     assert_eq!(width(&rt, &key), alone);
 
@@ -722,7 +722,7 @@ fn in_ipad_portrait_the_sidebar_is_a_drawer_over_the_terminal_which_keeps_its_si
     rt.touch(3, TouchPhase::Ended, 94.0, y, 0.2);
     frames(&mut rt, 2);
     assert!(rt.find("sidebar").is_some(), "the edge swipe opened it");
-    let (bx, by) = rt.find("ios-drawer-beside").unwrap();
+    let (bx, by) = rt.find("mobile-drawer-beside").unwrap();
     rt.touch(4, TouchPhase::Started, bx, by, 1.0);
     for i in 1..=6 {
         rt.touch(
@@ -759,22 +759,22 @@ fn swipe(rt: &mut Runtime<State>, id: u64, from: (f32, f32), by: (f32, f32)) {
 #[test]
 fn on_iphone_the_drawer_scrolls_and_opens_agents_and_a_swipe_across_it_closes_it() {
     let (mut rt, _, _) = runtime_on("drawer-list", (402.0, 520.0), fixtures::agents_core());
-    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 3);
-    assert!(rt.find("ios-drawer").is_some(), "a drawer on the iPhone");
+    assert!(rt.find("mobile-drawer").is_some(), "a drawer on the iPhone");
     let (x, y) = rt.find("ag-list").unwrap();
     swipe(&mut rt, 5, (x, y + 100.0), (0.0, -120.0));
     assert!(
         rt.find("sidebar").is_some(),
         "a vertical drag doesn't close it"
     );
-    rt.update(|s, tx| s.ios_swiped_left(120.0, tx));
+    rt.update(|s, tx| s.mobile_swiped_left(120.0, tx));
     frames(&mut rt, 2);
     assert!(rt.find("sidebar").is_none(), "the swipe across closed it");
-    rt.update(|s, tx| s.ios_swiped_left(120.0, tx));
+    rt.update(|s, tx| s.mobile_swiped_left(120.0, tx));
     assert!(rt.find("sidebar").is_none());
 
-    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 2);
     let row = rt
         .elements()
@@ -792,15 +792,15 @@ fn on_iphone_the_drawer_scrolls_and_opens_agents_and_a_swipe_across_it_closes_it
 #[test]
 fn the_drawer_closes_on_any_jump_pick_and_on_a_peek() {
     let (mut rt, _, _) = runtime_on("drawer-jump", (402.0, 520.0), fixtures::agents_core());
-    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 2);
-    assert!(rt.find("ios-drawer").is_some());
+    assert!(rt.find("mobile-drawer").is_some());
     rt.update(|s, tx| s.act(model::Action::Peek("t11".into()), tx));
     frames(&mut rt, 2);
     assert!(rt.find("sidebar").is_none(), "a peek closed it");
     rt.update(|s, tx| s.act(model::Action::ClosePeek, tx));
 
-    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 2);
     let ctrl = Mods {
         ctrl: true,
@@ -830,7 +830,7 @@ fn the_drawer_closes_on_any_jump_pick_and_on_a_peek() {
     frames(&mut rt, 2);
     assert!(rt.find("sidebar").is_none(), "the jump pick closed it");
 
-    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 2);
     for _ in 0..2 {
         rt.key_with(
@@ -855,7 +855,7 @@ fn the_drawer_closes_on_any_jump_pick_and_on_a_peek() {
 
 #[test]
 fn the_sidebar_header_has_no_title_and_opens_spaces_and_the_native_settings() {
-    use herdr_frontend::ios::Request;
+    use herdr_frontend::mobile::Request;
     let (mut rt, _, _) = runtime_at("header", PAD);
     assert!(rt.find("sidebar").is_some());
     assert!(
@@ -865,19 +865,19 @@ fn the_sidebar_header_has_no_title_and_opens_spaces_and_the_native_settings() {
     for key in [
         "ag-machines",
         "ag-sort",
-        "ios-spaces-button",
-        "ios-settings-button",
+        "mobile-spaces-button",
+        "mobile-settings-button",
     ] {
         let (rect, _) = rt.presented(key).unwrap_or_else(|| panic!("no {key}"));
         assert!(rect[2] >= 44.0, "{key} is a finger's target: {rect:?}");
     }
-    rt.state.take_ios_requests();
-    tap(&mut rt, "ios-settings-button");
+    rt.state.take_mobile_requests();
+    tap(&mut rt, "mobile-settings-button");
     assert!(matches!(
-        &rt.state.take_ios_requests()[..],
+        &rt.state.take_mobile_requests()[..],
         [Request::OpenSettings]
     ));
-    tap(&mut rt, "ios-spaces-button");
+    tap(&mut rt, "mobile-spaces-button");
     assert!(
         matches!(rt.state.model.mode(), model::Mode::Popup(_)),
         "the spaces open"
@@ -886,21 +886,21 @@ fn the_sidebar_header_has_no_title_and_opens_spaces_and_the_native_settings() {
 
 #[test]
 fn the_desktops_settings_and_machines_popups_open_the_native_settings_on_ios() {
-    use herdr_frontend::ios::Request;
+    use herdr_frontend::mobile::Request;
     let (mut rt, _, _) = runtime_at("native-popups", PAD);
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     rt.update(|s, tx| s.act(model::Action::Open(model::Popup::Settings), tx));
     frames(&mut rt, 2);
     assert!(!matches!(rt.state.model.mode(), model::Mode::Popup(_)));
     assert!(matches!(
-        &rt.state.take_ios_requests()[..],
+        &rt.state.take_mobile_requests()[..],
         [Request::OpenSettings]
     ));
     rt.update(|s, tx| s.act(model::Action::Open(model::Popup::Machines), tx));
     frames(&mut rt, 2);
     assert!(!matches!(rt.state.model.mode(), model::Mode::Popup(_)));
     assert!(matches!(
-        &rt.state.take_ios_requests()[..],
+        &rt.state.take_mobile_requests()[..],
         [Request::OpenMachines]
     ));
 }
@@ -954,7 +954,7 @@ fn spaces_float_in_the_middle_on_ipad_and_fill_the_iphone() {
 #[test]
 fn a_narrow_drawer_row_keeps_its_ticket_off_the_workers_chip() {
     let (mut rt, _, _) = runtime_on("drawer-chips", (300.0, 874.0), fixtures::agents_core());
-    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 3);
     let at = |rt: &Runtime<State>, end: &str| {
         rt.elements()
@@ -976,7 +976,7 @@ fn a_narrow_drawer_row_keeps_its_ticket_off_the_workers_chip() {
 fn on_iphone_and_ipad_an_orchestrator_asking_shows_its_chip_and_toasts() {
     for (name, size) in [("asking-phone", (402.0, 874.0)), ("asking-pad", PAD)] {
         let (mut rt, fake, _) = runtime_on(name, size, fixtures::agents_core());
-        rt.update(|s, tx| s.ios_sidebar(true, tx));
+        rt.update(|s, tx| s.mobile_sidebar(true, tx));
         frames(&mut rt, 3);
         let t12 = fake.core().terminals["t12"].clone();
         fake.update(fixtures::asking(&t12, &[("q1", "Merge #21 now?")]));
@@ -1023,12 +1023,12 @@ fn a_tap_outside_the_sidebars_menus_closes_them() {
 
 #[test]
 fn on_iphone_the_key_bar_scrolls_its_keys_and_pins_the_keyboard_button() {
-    use herdr_frontend::ios::{Hold, Modifier};
+    use herdr_frontend::mobile::{Hold, Modifier};
     let phone = (402.0, 874.0);
     let (mut rt, _, _) = runtime_at("keybar-phone", phone);
     rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
     frames(&mut rt, 2);
-    assert!(!rt.state.ios().unwrap().keyboard);
+    assert!(!rt.state.mobile().unwrap().keyboard);
     let bar = rt
         .presented("keybar")
         .expect("the key bar without the keyboard")
@@ -1046,7 +1046,7 @@ fn on_iphone_the_key_bar_scrolls_its_keys_and_pins_the_keyboard_button() {
     let tray = rt.presented("keybar-tray").unwrap().0;
     assert!((tray[1] + tray[3] - phone.1).abs() < 0.5, "{tray:?}");
     tap(&mut rt, "keybar-keyboard");
-    assert!(rt.state.ios().unwrap().keyboard);
+    assert!(rt.state.mobile().unwrap().keyboard);
     assert!(rt.state.wants_soft_keyboard(rt.presented_focus_key()));
 
     rt.set_keyboard_inset(336.0);
@@ -1066,7 +1066,7 @@ fn on_iphone_the_key_bar_scrolls_its_keys_and_pins_the_keyboard_button() {
         strip[0] + strip[2] <= fixed[0] + 0.5,
         "the strip stops at the pinned button"
     );
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     let y = strip[1] + strip[3] / 2.0;
     swipe(&mut rt, 7, (strip[0] + 240.0, y), (-220.0, 0.0));
     frames(&mut rt, 30);
@@ -1085,15 +1085,15 @@ fn on_iphone_the_key_bar_scrolls_its_keys_and_pins_the_keyboard_button() {
         "the button stays put"
     );
     assert!(
-        rt.state.take_ios_requests().is_empty(),
+        rt.state.take_mobile_requests().is_empty(),
         "the swipe sent no key"
     );
     for m in Modifier::ALL {
-        assert_eq!(rt.state.ios().unwrap().keybar.hold(m), Hold::Off);
+        assert_eq!(rt.state.mobile().unwrap().keybar.hold(m), Hold::Off);
     }
 
     tap(&mut rt, "keybar-keyboard");
-    assert!(!rt.state.ios().unwrap().keyboard);
+    assert!(!rt.state.mobile().unwrap().keyboard);
     rt.set_keyboard_inset(0.0);
     frames(&mut rt, 2);
     assert!(
@@ -1102,8 +1102,8 @@ fn on_iphone_the_key_bar_scrolls_its_keys_and_pins_the_keyboard_button() {
     );
     tap(&mut rt, "keybar-paste");
     assert!(matches!(
-        &rt.state.take_ios_requests()[..],
-        [herdr_frontend::ios::Request::Paste(_)]
+        &rt.state.take_mobile_requests()[..],
+        [herdr_frontend::mobile::Request::Paste(_)]
     ));
 }
 
@@ -1133,7 +1133,7 @@ fn with_the_keyboard_down_the_ipad_key_bar_runs_into_the_bottom_inset() {
     let (mut rt, _) = runtime("bottom-inset");
     rt.set_safe_area([24.0, 0.0, 20.0, 0.0]);
     frames(&mut rt, 2);
-    let content = rt.presented("ios-content").unwrap().0;
+    let content = rt.presented("mobile-content").unwrap().0;
     let bar = rt.presented("keybar").unwrap().0;
     let tray = rt.presented("keybar-tray").unwrap().0;
     assert!(
@@ -1159,7 +1159,7 @@ fn a_long_press_selection_leaves_the_keyboard_up() {
     tap(&mut rt, &key);
     rt.set_keyboard_inset(300.0);
     frames(&mut rt, 2);
-    assert!(rt.state.ios().unwrap().keyboard);
+    assert!(rt.state.mobile().unwrap().keyboard);
     let (x, y) = rt.find(&key).unwrap();
     rt.touch(1, TouchPhase::Started, x, y, 0.0);
     for _ in 0..50 {
@@ -1169,10 +1169,10 @@ fn a_long_press_selection_leaves_the_keyboard_up() {
     rt.touch(1, TouchPhase::Ended, x, y, 0.9);
     rt.state.settle();
     frames(&mut rt, 3);
-    let ios = rt.state.ios().unwrap();
-    assert!(ios.selection.is_some(), "the long press selected");
+    let mobile = rt.state.mobile().unwrap();
+    assert!(mobile.selection.is_some(), "the long press selected");
     assert!(
-        ios.keyboard,
+        mobile.keyboard,
         "the keyboard stays up: only the keyboard button puts it away"
     );
     assert!(rt.state.wants_soft_keyboard(rt.presented_focus_key()));
@@ -1249,10 +1249,10 @@ fn drag_still(rt: &mut Runtime<State>, from: (f32, f32), by: f32) {
 fn a_finger_swipe_scrolls_the_tab_strip_and_the_sidebar_button_stays() {
     for (name, size) in [("strip-pad", PAD), ("strip-phone", (402.0, 874.0))] {
         let (mut rt, _, _) = runtime_on(name, size, fixtures::many_tabs_core());
-        rt.update(|s, tx| s.ios_sidebar(false, tx));
+        rt.update(|s, tx| s.mobile_sidebar(false, tx));
         frames(&mut rt, 2);
-        assert!(rt.find("ios-drawer").is_none());
-        let button = rt.presented("ios-sidebar-button").expect("the button").0;
+        assert!(rt.find("mobile-drawer").is_none());
+        let button = rt.presented("mobile-sidebar-button").expect("the button").0;
         let strip = rt.presented("tab-scroll").expect("the strip").0;
         assert!(
             strip[0] >= button[0] + button[2],
@@ -1268,7 +1268,7 @@ fn a_finger_swipe_scrolls_the_tab_strip_and_the_sidebar_button_stays() {
             "{name}: and opens no menu"
         );
         assert_eq!(
-            rt.presented("ios-sidebar-button").unwrap().0,
+            rt.presented("mobile-sidebar-button").unwrap().0,
             button,
             "{name}: the button stays"
         );
@@ -1416,7 +1416,7 @@ fn the_ipad_pointer_drags_a_tab_to_another_place_as_on_the_desktop() {
     let (mut rt, fake, _) = runtime_on("pill-pointer", PAD, fixtures::many_tabs_core());
     let (x0, y0) = rt.find("tab-tb-02").unwrap();
     let (x1, y1) = rt.find("tab-tb-04").unwrap();
-    rt.state.ios_finger(false);
+    rt.state.mobile_finger(false);
     rt.pointer_move(x0, y0);
     rt.pointer_down(x0, y0);
     rt.frame(1.0 / 60.0);
@@ -1562,15 +1562,15 @@ fn every_terminal_is_on_another_machine_so_a_pasted_file_is_sent_there() {
 
 #[test]
 fn what_the_host_read_from_the_clipboard_is_sent_and_its_paths_pasted() {
-    use herdr_frontend::ios::Request;
     use herdr_frontend::link::Upload;
+    use herdr_frontend::mobile::Request;
     use model::{Action, TerminalAction};
     let (mut rt, fake, _) = runtime_with_core("ios-send");
     rt.update(|s: &mut State, tx| {
         s.step(tx.clock(), Action::Terminal(TerminalAction::PasteImage));
     });
     frames(&mut rt, 1);
-    let address = match &rt.state.take_ios_requests()[..] {
+    let address = match &rt.state.take_mobile_requests()[..] {
         [Request::PasteImage(address)] => address.clone(),
         other => panic!("{other:?}"),
     };
@@ -1578,7 +1578,7 @@ fn what_the_host_read_from_the_clipboard_is_sent_and_its_paths_pasted() {
         name: "IMG_0042.jpg".into(),
         data: vec![1, 2, 3].into(),
     };
-    rt.update(|s: &mut State, tx| s.ios_send(&address, vec![photo.clone()], tx));
+    rt.update(|s: &mut State, tx| s.mobile_send(&address, vec![photo.clone()], tx));
     frames(&mut rt, 3);
     assert_eq!(fake.core().puts, [(address.clone(), vec![photo])]);
     let typed: Vec<u8> = fake
@@ -1603,7 +1603,7 @@ fn going_to_the_background_ends_an_upload_under_way_and_says_so() {
         name: "shot.png".into(),
         data: vec![7u8; 2 << 20].into(),
     };
-    rt.update(|s: &mut State, tx| s.ios_send("t1", vec![upload], tx));
+    rt.update(|s: &mut State, tx| s.mobile_send("t1", vec![upload], tx));
     frames(&mut rt, 40);
     let titles = |rt: &Runtime<State>| -> Vec<(String, String)> {
         rt.state
@@ -1719,7 +1719,7 @@ fn an_upload_carries_on_through_a_quick_switch_and_its_paths_paste_once_back() {
         name: "shot.png".into(),
         data: vec![7u8; 2 << 20].into(),
     };
-    rt.update(|s: &mut State, tx| s.ios_send("t1", vec![upload], tx));
+    rt.update(|s: &mut State, tx| s.mobile_send("t1", vec![upload], tx));
     frames(&mut rt, 40);
     let from = fake.sent_to("t1").len();
     rt.state.pause();
@@ -1737,7 +1737,7 @@ fn an_upload_carries_on_through_a_quick_switch_and_its_paths_paste_once_back() {
         "{typed:?}"
     );
     let from = fake.sent_to("t1").len();
-    rt.update(|s: &mut State, tx| s.ios_pasted("t1", "later", tx));
+    rt.update(|s: &mut State, tx| s.mobile_pasted("t1", "later", tx));
     frames(&mut rt, 3);
     rt.state.settle();
     frames(&mut rt, 2);
@@ -1763,7 +1763,7 @@ fn the_background_task_running_out_lets_the_kept_core_go() {
         name: "shot.png".into(),
         data: vec![7u8; 2 << 20].into(),
     };
-    rt.update(|s: &mut State, tx| s.ios_send("t1", vec![upload], tx));
+    rt.update(|s: &mut State, tx| s.mobile_send("t1", vec![upload], tx));
     frames(&mut rt, 40);
     rt.state.pause();
     rt.state.disconnect("in the background");
@@ -1794,7 +1794,7 @@ fn a_network_change_goes_to_the_core_link() {
     assert_eq!(fake.core().network_changes, 1);
 }
 
-fn send_presses(rt: &mut Runtime<State>, presses: Vec<herdr_frontend::ios::Press>) {
+fn send_presses(rt: &mut Runtime<State>, presses: Vec<herdr_frontend::mobile::Press>) {
     use rune::PhysicalKeyCode as P;
     for press in presses {
         let physical = match (&press.event.key, press.base) {
@@ -1816,12 +1816,12 @@ fn send_presses(rt: &mut Runtime<State>, presses: Vec<herdr_frontend::ios::Press
 }
 
 fn tap_bar_key(rt: &mut Runtime<State>, key: &str) {
-    use herdr_frontend::ios::Request;
-    rt.state.take_ios_requests();
+    use herdr_frontend::mobile::Request;
+    rt.state.take_mobile_requests();
     tap(rt, key);
     let presses = rt
         .state
-        .take_ios_requests()
+        .take_mobile_requests()
         .into_iter()
         .flat_map(|r| match r {
             Request::Keys(presses) => presses,
@@ -1832,7 +1832,7 @@ fn tap_bar_key(rt: &mut Runtime<State>, key: &str) {
 }
 
 fn soft_type(rt: &mut Runtime<State>, key: Key) {
-    let presses = rt.state.ios_typed(KeyEvent {
+    let presses = rt.state.mobile_typed(KeyEvent {
         key,
         mods: Mods::default(),
     });
@@ -1841,7 +1841,7 @@ fn soft_type(rt: &mut Runtime<State>, key: Key) {
 
 #[test]
 fn the_key_bars_shift_and_end_send_what_the_desktop_does() {
-    use herdr_frontend::ios::{Hold, Modifier};
+    use herdr_frontend::mobile::{Hold, Modifier};
     let (mut rt, fake, _) = runtime_with_core("keybar-shift-end");
     let key = focused_pane_key(&rt);
     rt.set_keyboard_inset(300.0);
@@ -1884,7 +1884,7 @@ fn the_key_bars_shift_and_end_send_what_the_desktop_does() {
     assert_eq!(sent(&mut rt, &shifted("keybar-left")), "\x1b[1;2D");
     assert_eq!(sent(&mut rt, &shifted("keybar-tab")), "\x1b[Z");
     assert_eq!(
-        rt.state.ios().unwrap().keybar.hold(Modifier::Shift),
+        rt.state.mobile().unwrap().keybar.hold(Modifier::Shift),
         Hold::Off,
         "once is spent"
     );
@@ -1914,7 +1914,7 @@ fn the_key_bars_shift_and_end_send_what_the_desktop_does() {
     tap(&mut rt, "keybar-shift");
     tap(&mut rt, "keybar-shift");
     assert_eq!(
-        rt.state.ios().unwrap().keybar.hold(Modifier::Shift),
+        rt.state.mobile().unwrap().keybar.hold(Modifier::Shift),
         Hold::Latched
     );
     let latched = sent(&mut rt, &|rt| {
@@ -2009,19 +2009,19 @@ fn a_hardware_keyboard_hides_the_key_bar_until_it_goes_away() {
             assert!(rt.find("keybar").is_some(), "{name}: the bar");
             let with_bar = rt.presented(&key).unwrap().0;
 
-            rt.state.ios_hardware_keyboard(true);
+            rt.state.mobile_hardware_keyboard(true);
             frames(&mut rt, 2);
             assert!(rt.find("keybar").is_none(), "{name}: hidden");
             let without = rt.presented(&key).unwrap().0;
             let bottom = |r: [f32; 4]| r[1] + r[3];
             assert!(
-                (bottom(without) - bottom(with_bar) - herdr_frontend::ios::view::KEYBAR).abs()
+                (bottom(without) - bottom(with_bar) - herdr_frontend::mobile::view::KEYBAR).abs()
                     < 1.0,
                 "{name}: the terminal gets the bar's rows: {with_bar:?} → {without:?}"
             );
-            assert_eq!(rt.state.ios().unwrap().keyboard, keyboard, "{name}");
+            assert_eq!(rt.state.mobile().unwrap().keyboard, keyboard, "{name}");
 
-            rt.state.ios_hardware_keyboard(false);
+            rt.state.mobile_hardware_keyboard(false);
             frames(&mut rt, 2);
             assert!(rt.find("keybar").is_some(), "{name}: back");
             assert_eq!(
@@ -2096,19 +2096,19 @@ fn a_tap_on_a_hyperlink_opens_it_on_the_device_whatever_the_program_does_with_th
     assert_eq!(rt.take_url_requests(), ["https://example.com/pr"]);
     assert_eq!(sent, "", "Pi never hears the tap");
     assert!(
-        !rt.state.ios().unwrap().keyboard,
+        !rt.state.mobile().unwrap().keyboard,
         "a tap on a link leaves the keyboard down"
     );
 
     let sent = tap_at(&mut rt, &fake, (6, 0), 0.2);
     assert!(rt.take_url_requests().is_empty());
     assert_eq!(sent, "");
-    assert!(!rt.state.ios().unwrap().keyboard);
+    assert!(!rt.state.mobile().unwrap().keyboard);
 
     let sent = tap_at(&mut rt, &fake, (1, 0), 2.0);
     assert!(rt.take_url_requests().is_empty());
     assert_eq!(sent, "\x1b[<0;2;1M\x1b[<0;2;1m");
-    assert!(rt.state.ios().unwrap().keyboard);
+    assert!(rt.state.mobile().unwrap().keyboard);
 
     let (x, y) = t1_cell(&rt, 6, 0);
     rt.touch(10, TouchPhase::Started, x, y, 3.0);
@@ -2117,7 +2117,7 @@ fn a_tap_on_a_hyperlink_opens_it_on_the_device_whatever_the_program_does_with_th
     rt.state.settle();
     frames(&mut rt, 3);
     assert!(
-        rt.state.ios().unwrap().selection.is_some(),
+        rt.state.mobile().unwrap().selection.is_some(),
         "the hold selected"
     );
     assert!(rt.take_url_requests().is_empty());
@@ -2166,7 +2166,7 @@ fn a_tap_on_a_file_link_opens_neovim_in_a_new_tab_on_iphone_and_in_a_split_on_ip
         let sent = tap_at(&mut rt, &fake, (2, 0), 0.0);
         assert_eq!(sent, "", "{name}: the program never hears the tap");
         assert!(rt.take_url_requests().is_empty(), "{name}");
-        assert!(!rt.state.ios().unwrap().keyboard, "{name}");
+        assert!(!rt.state.mobile().unwrap().keyboard, "{name}");
         let runs = fake.core().runs();
         let run = runs.last().expect("Neovim runs");
         assert_eq!(run.argv, ["nvim", "--", "/srv/notes.md"], "{name}");
@@ -2191,11 +2191,11 @@ fn a_tap_on_a_url_in_the_text_opens_it_when_the_program_leaves_the_mouse() {
     let sent = tap_at(&mut rt, &fake, (8, 0), 0.0);
     assert_eq!(rt.take_url_requests(), ["https://example.com/x"]);
     assert_eq!(sent, "");
-    assert!(!rt.state.ios().unwrap().keyboard);
+    assert!(!rt.state.mobile().unwrap().keyboard);
 
     tap_at(&mut rt, &fake, (30, 0), 1.0);
     assert!(rt.take_url_requests().is_empty());
-    assert!(rt.state.ios().unwrap().keyboard);
+    assert!(rt.state.mobile().unwrap().keyboard);
 
     fake.output("t1", b"\x1b[?1000h\x1b[?1006h");
     frames(&mut rt, 3);
@@ -2224,7 +2224,7 @@ fn the_key_bar_s_ctrl_g_after_a_latched_ctrl_s_key_shows_its_popup_on_ctrl_s_tim
     rt.touch(9, TouchPhase::Ended, x, y, 0.03);
     frames(&mut rt, 31);
     assert_eq!(title(&rt).as_deref(), Some("ctrl"));
-    for press in rt.state.ios_typed(KeyEvent {
+    for press in rt.state.mobile_typed(KeyEvent {
         key: Key::Text("u".into()),
         mods: Mods::default(),
     }) {
@@ -2232,7 +2232,7 @@ fn the_key_bar_s_ctrl_g_after_a_latched_ctrl_s_key_shows_its_popup_on_ctrl_s_tim
     }
     rt.state.settle();
     frames(&mut rt, 31);
-    assert!(rt.state.ios().unwrap().keybar.active(), "still latched");
+    assert!(rt.state.mobile().unwrap().keybar.active(), "still latched");
     assert_eq!(title(&rt), None, "ctrl-u cancelled ctrl's popup");
     tap(&mut rt, "keybar-prefix");
     assert_eq!(

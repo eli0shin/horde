@@ -69,8 +69,8 @@ pub fn view(s: &State, list: &ListPopup) -> El {
             .h(20.0)
     });
     let fill = s
-        .ios()
-        .is_some_and(|ios| ios.device == crate::ios::Device::Phone);
+        .mobile()
+        .is_some_and(|mobile| mobile.device == crate::mobile::Device::Phone);
     let list = list::view(s, ROWS, items, (!fill).then_some(LIST_H));
     let body = col()
         .w_full()
@@ -81,8 +81,8 @@ pub fn view(s: &State, list: &ListPopup) -> El {
             s,
             "space-picker-title",
             "Spaces",
-            Some(match s.ios() {
-                Some(_) => crate::ios::view::close_button(s),
+            Some(match s.mobile() {
+                Some(_) => crate::mobile::view::close_button(s),
                 None => overlay::note(s, "↑/↓ · Enter · Esc"),
             }),
         ))

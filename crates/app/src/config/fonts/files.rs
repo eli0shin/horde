@@ -17,6 +17,12 @@ const SF_MONO: &[&str] = &[
 
 pub const SF_MONO_NAME: &str = "SF Mono";
 
+pub const DEFAULT_NAME: &str = if cfg!(target_os = "android") {
+    "JetBrains Mono"
+} else {
+    SF_MONO_NAME
+};
+
 pub fn add_folder(folder: impl Into<PathBuf>) {
     let folder = folder.into();
     let mut folders = FOLDERS.write().unwrap_or_else(PoisonError::into_inner);

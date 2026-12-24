@@ -1,5 +1,5 @@
-use herdr_frontend::ios::machines::{Machine, SSH_PORT};
-use herdr_frontend::ios::{Line, Settings};
+use herdr_frontend::mobile::machines::{Machine, SSH_PORT};
+use herdr_frontend::mobile::{Line, Settings};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -91,8 +91,8 @@ pub enum Page {
     Form(Option<Machine>),
 }
 
-pub const SIZE_MIN: f64 = herdr_frontend::ios::FONT_MIN as f64;
-pub const SIZE_MAX: f64 = herdr_frontend::ios::FONT_MAX as f64;
+pub const SIZE_MIN: f64 = herdr_frontend::mobile::FONT_MIN as f64;
+pub const SIZE_MAX: f64 = herdr_frontend::mobile::FONT_MAX as f64;
 pub const SIZE_STEP: f64 = 0.5;
 
 pub fn sections(page: &Page, s: &Settings) -> Vec<Section> {
@@ -309,7 +309,7 @@ pub fn destination(fields: &[String]) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use herdr_frontend::ios::{AppKey, MachineRow};
+    use herdr_frontend::mobile::{AppKey, MachineRow};
 
     fn settings() -> Settings {
         Settings {

@@ -6,7 +6,7 @@ use model::{Event, QuestionCopy};
 use rune_kit::markdown::Rendered;
 
 use super::State;
-use crate::ios::{Edit, Handle};
+use crate::mobile::{Edit, Handle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
@@ -518,7 +518,7 @@ impl State {
 
     pub fn reader_long_press(&mut self, spots: &[Spot], p: rune::PointerEvent, tx: &mut rune::Tx) {
         let copying = self.model.mode().copy_vim().is_some();
-        if copying || !self.ios.as_ref().is_some_and(|ios| ios.finger) {
+        if copying || !self.mobile.as_ref().is_some_and(|mobile| mobile.finger) {
             return;
         }
         let Some((key, mut page)) = self.reader_page() else {

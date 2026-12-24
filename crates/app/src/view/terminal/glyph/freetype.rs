@@ -16,6 +16,7 @@ use terminal::{DesiredSize, Metrics};
 use super::constraint::{self, Constraint, GlyphBox};
 use super::coverage::Coverage;
 use super::{NOTO_EMOJI, Presentation, SYMBOLS_NERD_FONT, ghostty_straight};
+#[cfg(target_os = "linux")]
 use crate::config::fonts::fontconfig::{Fontconfig, Query};
 use crate::view::terminal::font::JETBRAINS_MONO;
 use crate::view::terminal::font::{Face, FaceKey};
@@ -29,6 +30,7 @@ pub(super) struct Rendered {
     pub data: Vec<u8>,
 }
 
+#[cfg(target_os = "linux")]
 const DISCOVERED: usize = 16;
 
 static NERD: LazyLock<Arc<[u8]>> = LazyLock::new(|| Arc::from(SYMBOLS_NERD_FONT));
@@ -53,6 +55,7 @@ struct Font {
     index: u32,
     px: f64,
     color: bool,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     name: String,
     hinting: RefCell<Option<Option<HintingInstance>>>,
 }
@@ -135,7 +138,9 @@ enum Which {
 
 struct Faces {
     primary: Font,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     measured: Measured,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     ppem: f64,
     backup: Option<Font>,
     nerd: Font,
@@ -149,12 +154,18 @@ thread_local! {
     static FACES: RefCell<HashMap<FaceKey, Faces>> = RefCell::new(HashMap::new());
 }
 
-fn installed(family: &str) -> Option<(std::path::PathBuf, u32)> {
+#[cfg(target_os = "linux")]
+fn installed_emoji() -> Option<(PathBuf, u32)> {
     let fc = Fontconfig::system()?.lock().ok()?;
     fc.discover(&Query {
-        family,
+        family: "Noto Color Emoji",
         ..Query::default()
     })
+}
+
+#[cfg(target_os = "android")]
+fn installed_emoji() -> Option<(PathBuf, u32)> {
+    Some((PathBuf::from("/system/fonts/NotoColorEmoji.ttf"), 0))
 }
 
 impl Faces {
@@ -195,7 +206,7 @@ impl Faces {
             Which::Emoji => self
                 .emoji
                 .get_or_init(|| {
-                    installed("Noto Color Emoji")
+                    installed_emoji()
                         .and_then(|(path, index)| Font::open(&path, index, self.px))
                         .filter(|f| f.color)
                 })
@@ -240,6 +251,12 @@ impl Faces {
         self.in_order().find(|&w| has(self.get(w)))
     }
 
+    #[cfg(target_os = "android")]
+    fn discover(&mut self, _: &Face, _: char, _: bool) -> Option<Which> {
+        None
+    }
+
+    #[cfg(target_os = "linux")]
     fn discover(&mut self, face: &Face, c: char, emoji: bool) -> Option<Which> {
         let found = {
             let fc = Fontconfig::system()?.lock().ok()?;

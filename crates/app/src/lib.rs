@@ -5,12 +5,12 @@ pub mod detach;
 pub mod e2e;
 pub mod fixtures;
 pub mod home;
-pub mod ios;
 pub mod keyfile;
 pub mod keys;
 pub mod link;
 pub mod machines;
 pub mod migrate;
+pub mod mobile;
 pub mod over;
 pub mod owner;
 mod scenes;
@@ -38,7 +38,7 @@ pub const SIZE: (f32, f32) = (1200.0, 800.0);
 
 pub const SANS: &str = "Inter";
 
-pub const SMOOTHING: FontSmoothing = if cfg!(target_os = "linux") {
+pub const SMOOTHING: FontSmoothing = if cfg!(any(target_os = "linux", target_os = "android")) {
     FontSmoothing::Hinted
 } else {
     FontSmoothing::Off
@@ -169,8 +169,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.zoom(s.zoom());
     let content = if !s.panes.is_empty() {
         fixture_panes(s, cx)
-    } else if s.ios().is_some() {
-        ios::view::view(s, view::shell::view, cx)
+    } else if s.mobile().is_some() {
+        mobile::view::view(s, view::shell::view, cx)
     } else if !shows_shell(s) {
         hello(s, cx)
     } else {
@@ -180,7 +180,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .or_else(|| view::copy::view(s))
         .map(|e| e.mark(over::OVER));
     let peek = view::peek::view(s, cx).map(|e| e.mark(over::OVER));
-    let toasts = toast::view(s, ios::view::toast_insets(s, cx));
+    let toasts = toast::view(s, mobile::view::toast_insets(s, cx));
     let which_key = view::which_key::view(s, cx).map(|e| e.mark(over::OVER));
     let zoom = s.zoom();
     still(el().key("window").fill(s.background().alpha(0.0)))
@@ -206,7 +206,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 pub(crate) fn shows_shell(s: &State) -> bool {
     s.panes.is_empty()
-        && (s.ios().is_some()
+        && (s.mobile().is_some()
             || s.status != state::Status::Offline
             || s.model.shown_tab().is_some())
 }

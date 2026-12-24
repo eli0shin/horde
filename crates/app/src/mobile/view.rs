@@ -1,15 +1,15 @@
 use rune::{Cx, El, col, el};
 
 use crate::State;
-use crate::ios::Ios;
+use crate::mobile::Mobile;
 
 pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mut Cx<State>) -> El {
     let [top, right, bottom, left] = cx.safe_area();
     let keyboard = cx.keyboard_inset();
     let bar = s
-        .ios()
+        .mobile()
         .filter(|_| bar_shown(s))
-        .map(|ios| keybar(s, ios, keyboard > 0.0))
+        .map(|mobile| keybar(s, mobile, keyboard > 0.0))
         .map(|bar| {
             col()
                 .key("keybar-tray")
@@ -18,12 +18,12 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
                 .pb(if keyboard > 0.0 { 0.0 } else { bottom })
                 .child(bar)
         });
-    let root = col().key("ios-root").w_full().h_full();
-    let edge = s.sidebar.shown().is_none() && s.ios().is_some_and(|i| i.selection.is_none());
+    let root = col().key("mobile-root").w_full().h_full();
+    let edge = s.sidebar.shown().is_none() && s.mobile().is_some_and(|i| i.selection.is_none());
     let root = if edge {
         root.on_edge_drag(rune::SwipeEdge::Left, 24.0, |s: &mut State, d, tx| {
             if d.phase == rune::Phase::Move && d.dx > SWIPE && s.sidebar.shown().is_none() {
-                s.ios_sidebar(true, tx);
+                s.mobile_sidebar(true, tx);
             }
         })
     } else {
@@ -39,7 +39,7 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
             0.0
         })
         .child(
-            el().key("ios-content")
+            el().key("mobile-content")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -49,7 +49,7 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
 }
 
 pub(crate) fn bar_shown(s: &State) -> bool {
-    s.ios().is_some_and(|ios| !ios.hardware_keyboard) && s.keyboard_surface().is_some()
+    s.mobile().is_some_and(|mobile| !mobile.hardware_keyboard) && s.keyboard_surface().is_some()
 }
 
 pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
@@ -58,7 +58,7 @@ pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
     } else {
         0.0
     };
-    if s.ios().is_none() {
+    if s.mobile().is_none() {
         return [header, 0.0, 0.0];
     }
     let [top, right, _, _] = cx.safe_area();
@@ -72,7 +72,7 @@ pub fn below(s: &State, cx: &Cx<State>) -> f32 {
 }
 
 pub fn which_key_lift(s: &State, cx: &Cx<State>) -> (f32, f32, f32) {
-    if s.ios().is_none() {
+    if s.mobile().is_none() {
         return (0.0, 0.0, 0.0);
     }
     let [top, right, _, _] = cx.safe_area();
@@ -92,7 +92,7 @@ fn blue() -> rune::Color {
     crate::view::sidebar::hex("#0A84FF")
 }
 
-pub fn keybar(s: &State, ios: &Ios, keyboard_shown: bool) -> El {
+pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
     use rune::{Key, row, text};
 
     use super::{Hold, Modifier};
@@ -121,11 +121,11 @@ pub fn keybar(s: &State, ios: &Ios, keyboard_shown: bool) -> El {
         )
     };
     let named = |k: &str, label: &str, which: Key| {
-        word(k, label, Hold::Off).on_press(move |s: &mut State| s.ios_key_bar_key(which.clone()))
+        word(k, label, Hold::Off).on_press(move |s: &mut State| s.mobile_key_bar_key(which.clone()))
     };
     let [ctrl, opt, cmd, prefix, shift] = Modifier::ALL.map(|m| {
-        word(m.key(), m.label(), ios.keybar.hold(m))
-            .on_press_tx(move |s: &mut State, tx| s.ios_tap_modifier(m, tx.clock()))
+        word(m.key(), m.label(), mobile.keybar.hold(m))
+            .on_press_tx(move |s: &mut State, tx| s.mobile_tap_modifier(m, tx.clock()))
     });
     let keys = || {
         row()
@@ -148,19 +148,19 @@ pub fn keybar(s: &State, ios: &Ios, keyboard_shown: bool) -> El {
     };
     let paste = || {
         icon("keybar-paste", "paste", &icons::PASTE)
-            .on_press_tx(|s: &mut State, tx| s.ios_paste(tx.focused()))
+            .on_press_tx(|s: &mut State, tx| s.mobile_paste(tx.focused()))
     };
     let share = (!matches!(s.model.mode(), model::Mode::Popup(_))).then(|| {
         icon("keybar-share", "send a photo or file", &icons::SHARE)
-            .on_press(|s: &mut State| s.ios_share())
+            .on_press(|s: &mut State| s.mobile_share())
     });
-    let up = ios.keyboard || keyboard_shown;
+    let up = mobile.keyboard || keyboard_shown;
     let toggle = if up {
         icon("keybar-keyboard", "hide keyboard", &icons::CHEVRON_DOWN)
     } else {
         icon("keybar-keyboard", "show keyboard", &icons::KEYBOARD)
     }
-    .on_press_tx(move |s: &mut State, tx| s.ios_keyboard_button(!up, tx.focused()));
+    .on_press_tx(move |s: &mut State, tx| s.mobile_keyboard_button(!up, tx.focused()));
     row()
         .key("keybar")
         .w_full()
@@ -188,26 +188,26 @@ pub fn keybar(s: &State, ios: &Ios, keyboard_shown: bool) -> El {
 
 pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
     use super::Edit;
-    let ios = s.ios()?;
-    if ios.selection.as_deref() != Some(pane) {
+    let mobile = s.mobile()?;
+    if mobile.selection.as_deref() != Some(pane) {
         return None;
     }
-    let ends = s.ios_selection_ends(pane);
+    let ends = s.mobile_selection_ends(pane);
     let pane = pane.to_owned();
     let drag = move |s: &mut State, which, d: &rune::Drag, tx: &mut rune::Tx| {
-        s.ios_handle_drag(&pane, which, d, tx)
+        s.mobile_handle_drag(&pane, which, d, tx)
     };
-    let edit = |s: &mut State, edit, tx: &mut rune::Tx| s.ios_edit(edit, tx);
+    let edit = |s: &mut State, edit, tx: &mut rune::Tx| s.mobile_edit(edit, tx);
     Some(edit_layer(
         s,
         ends,
         w,
         drag,
         &[
-            ("ios-edit-copy", "Copy", Edit::Copy),
-            ("ios-edit-paste", "Paste", Edit::Paste),
-            ("ios-edit-all", "Select All", Edit::SelectAll),
-            ("ios-edit-more", "More…", Edit::More),
+            ("mobile-edit-copy", "Copy", Edit::Copy),
+            ("mobile-edit-paste", "Paste", Edit::Paste),
+            ("mobile-edit-all", "Select All", Edit::SelectAll),
+            ("mobile-edit-more", "More…", Edit::More),
         ],
         edit,
     ))
@@ -235,14 +235,14 @@ pub fn edit_layer(
         };
         let knob = el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(blue());
         let bar = el()
-            .key(format!("ios-handle-{name}-bar"))
+            .key(format!("mobile-handle-{name}-bar"))
             .size(2.0, h)
             .fill(blue());
         let (top, column) = match which {
             Handle::Start => (y - KNOB, rune::col().items_center().child(knob).child(bar)),
             Handle::End => (y, rune::col().items_center().child(bar).child(knob)),
         };
-        el().key(format!("ios-handle-{name}"))
+        el().key(format!("mobile-handle-{name}"))
             .absolute(x - HIT / 2.0, top)
             .size(HIT, h + KNOB)
             .center()
@@ -282,7 +282,7 @@ pub fn edit_layer(
         None => ((w - menu_w) / 2.0, 8.0),
     };
     let mut menu = row()
-        .key("ios-edit-menu")
+        .key("mobile-edit-menu")
         .absolute(
             menu_x.clamp(4.0, (w - menu_w - 4.0).max(4.0)),
             menu_y.max(4.0),
@@ -302,7 +302,7 @@ pub fn edit_layer(
         menu = menu.child(item(key, label, *which));
     }
     let mut layer = el()
-        .key("ios-selection")
+        .key("mobile-selection")
         .w_full()
         .h_full()
         .absolute(0.0, 0.0);
@@ -318,14 +318,14 @@ pub fn sidebar_button(s: &State) -> El {
     use rune::col;
     let blue = s.chrome.working;
     let line = |w: f32| el().size(w, 2.0).radius(1.0).fill(blue);
-    el().key("ios-sidebar-button")
+    el().key("mobile-sidebar-button")
         .min_w(44.0)
         .h_full()
         .center()
         .label("Agents sidebar")
         .on_press_tx(|s: &mut State, tx| {
             let shown = s.sidebar.shown().is_some();
-            s.ios_sidebar(!shown, tx);
+            s.mobile_sidebar(!shown, tx);
         })
         .child(
             col()
@@ -346,15 +346,15 @@ pub const SWIPE: f32 = 40.0;
 pub fn drawer(s: &State, w: f32, cx: &mut Cx<State>) -> El {
     use rune::row;
     let w = drawer_width(s, w);
-    let close = |s: &mut State, tx: &mut rune::Tx| s.ios_sidebar(false, tx);
+    let close = |s: &mut State, tx: &mut rune::Tx| s.mobile_sidebar(false, tx);
     row()
-        .key("ios-drawer")
+        .key("mobile-drawer")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .child(crate::view::sidebar::view(s, w, cx))
         .child(
-            el().key("ios-drawer-beside")
+            el().key("mobile-drawer-beside")
                 .grow(1.0)
                 .h_full()
                 .fill(rune::Color::BLACK.alpha(0.3))
@@ -397,13 +397,13 @@ pub fn sidebar_header(
         .child(target(sorter))
         .child(el().grow(1.0))
         .child(
-            button("ios-spaces-button", &GRID, "Spaces").on_press_tx(|s: &mut State, tx| {
+            button("mobile-spaces-button", &GRID, "Spaces").on_press_tx(|s: &mut State, tx| {
                 s.act(model::Action::Open(model::Popup::SpacePicker), tx)
             }),
         )
         .child(
-            button("ios-settings-button", &GEAR, "Settings")
-                .on_press(|s: &mut State| s.ios_request(super::Request::OpenSettings)),
+            button("mobile-settings-button", &GEAR, "Settings")
+                .on_press(|s: &mut State| s.mobile_request(super::Request::OpenSettings)),
         )
 }
 
@@ -413,9 +413,9 @@ pub fn window_place(
     keyboard: f32,
 ) -> Option<crate::view::overlay::Place> {
     use crate::view::overlay::Place;
-    let ios = s.ios()?;
+    let mobile = s.mobile()?;
     let (vw, vh) = s.view_size();
-    Some(match ios.device {
+    Some(match mobile.device {
         super::Device::Pad => Place::Dialog {
             width: 560.0,
             height: Some(0.7),

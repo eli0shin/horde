@@ -11,6 +11,8 @@ members = [
     "crates/app",
     "crates/font-shift",
     "crates/ios",
+    "crates/mobile",
+    "crates/android",
 ]
 
 [workspace.package]

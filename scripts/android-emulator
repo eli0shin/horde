@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+usage() { echo 'usage: scripts/android-emulator APK OUT  (HERDR_TEST_HC names herdr-core)' >&2; exit 2; }
+(($# == 2)) || usage
+[[ $(uname -s)-$(uname -m) == Linux-x86_64 && -w /dev/kvm ]] ||
+    { echo 'android-emulator needs x86_64 Linux with a writable /dev/kvm.' >&2; exit 1; }
+sdk=${ANDROID_HOME:?ANDROID_HOME names the Android SDK}
+cd "$(dirname "$0")/.." || exit 1
+apk=$(realpath "$1") || usage
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+hc=${HERDR_TEST_HC:?HERDR_TEST_HC names herdr-core}
+image='system-images;android-36;default;x86_64'
+app=com.eli0shin.horde
+want='horde-42'
+
+# shellcheck source=scripts/phone-core.bash
+source scripts/phone-core.bash
+
+start=$SECONDS
+: >"$out/times.tsv"
+mark() { printf '%s\t%s\n' "$1" "$((SECONDS - start))" >>"$out/times.tsv"; echo "== $1 at $((SECONDS - start)) s"; }
+failures=()
+fail() { failures+=("$1"); echo "FAIL: $1" >&2; }
+adb() { "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
+shot() {
+    adb exec-out screencap -p >"$out/$1.png" || echo "no screenshot $1" >&2
+    tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
+}
+cleanup() {
+    adb logcat -d >"$out/logcat.txt" 2>&1
+    adb emu kill >/dev/null 2>&1
+    [[ -n ${emulator:-} ]] && { timeout 20 tail --pid="$emulator" -f /dev/null || kill -9 "$emulator"; } 2>/dev/null
+    phone_core_stop
+}
+trap cleanup EXIT
+
+phone_core_start android 2222 || exit 1
+phone_core_sshd || exit 1
+phone_app_files "$scratch/app/horde" 10.0.2.2
+mark core
+
+tools=$sdk/cmdline-tools/latest/bin
+yes 2>/dev/null | "$tools/sdkmanager" --install emulator platform-tools "$image" >"$out/sdkmanager.log" 2>&1 ||
+    { tail -20 "$out/sdkmanager.log" >&2; exit 1; }
+mark installed
+export ANDROID_AVD_HOME=$scratch/avd
+mkdir -p "$ANDROID_AVD_HOME"
+"$tools/avdmanager" create avd --name horde --package "$image" --device pixel_7 </dev/null >"$out/avd.log" 2>&1 ||
+    { cat "$out/avd.log" >&2; exit 1; }
+"$sdk/emulator/emulator" -avd horde -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+    -gpu swiftshader_indirect -memory 4096 >"$out/emulator.log" 2>&1 &
+emulator=$!
+booted() { [[ $(adb shell getprop sys.boot_completed 2>/dev/null) == 1* ]]; }
+for _ in $(seq 300); do
+    booted && break
+    kill -0 "$emulator" 2>/dev/null || break
+    sleep 1
+done
+booted || { tail -30 "$out/emulator.log" >&2; echo 'android-emulator: the emulator did not boot' >&2; exit 1; }
+adb shell settings put global window_animation_scale 0
+adb shell settings put secure show_ime_with_hard_keyboard 1
+mark booted
+
+adb install -r "$apk" >"$out/install.log" 2>&1 || { cat "$out/install.log" >&2; exit 1; }
+adb push "$scratch/app/horde" /data/local/tmp/ >/dev/null || exit 1
+adb shell "run-as $app sh -c 'mkdir -p files && cp -r /data/local/tmp/horde files/ && chmod 600 files/horde/state/ssh/id_ed25519'" ||
+    { echo 'android-emulator: seeding the app failed' >&2; exit 1; }
+adb logcat -c
+mark app
+
+launch() {
+    adb shell am start -W -n "$app/.MainActivity" >"$out/$1.txt"
+    for _ in $(seq 120); do
+        drawn=$(adb logcat -d -s Horde | sed -n 's/.*first terminal drawn \([0-9]*\) ms.*/\1/p' | tail -1)
+        [[ -n $drawn ]] && { echo "== $1: first terminal drawn $drawn ms after launch"; return 0; }
+        adb shell pidof "$app" >/dev/null || return 1
+        sleep 1
+    done
+    return 1
+}
+launch launch-1 || { shot 01-no-terminal; fail 'the app never drew the terminal'; adb logcat -d -s Horde AndroidRuntime DEBUG | tail -60 >&2; exit 1; }
+printf 'first launch to terminal (ms)\t%s\n' "$drawn" >>"$out/times.tsv"
+phone_core_attached || fail 'the app never sized the terminal'
+sleep 2
+shot 01-launched
+
+read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p')
+tap() { adb shell input tap $((width * $1 / 100)) $((height * $2 / 100)); }
+# The Agents drawer opens over the terminal; a tap beside it closes it.
+tap 96 50
+sleep 1
+shot 02-attached
+tap 50 35
+keyboard_up() { [[ $(adb shell dumpsys input_method) == *mInputShown=true* ]]; }
+for _ in $(seq 20); do
+    keyboard_up && break
+    sleep 1
+done
+sleep 2
+keyboard_up || fail 'the on-screen keyboard never came up'
+shot 03-keyboard
+adb shell dumpsys window InputMethod >"$out/keyboard-window.txt"
+adb shell input text "'echo horde-\$((6*7))'"
+adb shell input keyevent ENTER
+phone_core_printed "$want" || fail "the core's terminal never printed $want"
+sleep 2
+shot 04-typed
+grep -q "$want" "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show $want"
+grep -q 'bash-' "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the shell's prompt"
+mark typed
+
+adb shell am force-stop "$app"
+adb logcat -d >"$out/logcat-1.txt"
+adb logcat -c
+launch launch-2 || fail 'the app never drew the terminal again'
+printf 'second launch to terminal (ms)\t%s\n' "$drawn" >>"$out/times.tsv"
+mark finished
+
+((${#failures[@]} == 0))

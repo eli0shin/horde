@@ -33,11 +33,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_layout_tx(|s: &mut State, rect, tx| s.laid_out(rect, tx))
         .child(super::tabs::view(s, cx))
         .child(main(s, cx));
-    if s.ios_drawer() {
+    if s.mobile_drawer() {
         let drawer = s
             .sidebar
             .shown()
-            .map(|w| crate::ios::view::drawer(s, w, cx));
+            .map(|w| crate::mobile::view::drawer(s, w, cx));
         return row()
             .key("root")
             .w_full()
@@ -165,7 +165,7 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
             .child(pane_input(body, &pane))
             .children(scrollbar)
             .children(find)
-            .children(crate::ios::view::selection(s, &pane, rect.w))
+            .children(crate::mobile::view::selection(s, &pane, rect.w))
     });
     let rects = &laid.panes;
     let grips = rects

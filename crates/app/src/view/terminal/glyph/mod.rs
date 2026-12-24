@@ -1,11 +1,11 @@
 pub mod constraint;
 #[cfg(target_vendor = "apple")]
 mod coretext;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod coverage;
 #[cfg(target_vendor = "apple")]
 pub mod discovery;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod freetype;
 mod tables;
 
@@ -18,7 +18,7 @@ use terminal::Rgb;
 
 use super::font::Face;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub const NOTO_EMOJI: &[u8] =
     include_bytes!("../../../../../../assets/fonts/NotoEmoji-Regular.ttf");
 
@@ -145,7 +145,7 @@ fn rasterize(face: &Face, text: &str, constraint_width: u32) -> Option<GlyphImag
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn rasterize(face: &Face, text: &str, constraint_width: u32) -> Option<GlyphImage> {
     let (c, presentation) = single(text)?;
     let r = freetype::render(face, c, presentation, constraint_width)?;
@@ -160,12 +160,12 @@ fn rasterize(face: &Face, text: &str, constraint_width: u32) -> Option<GlyphImag
     })
 }
 
-#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
 fn rasterize(_: &Face, _: &str, _: u32) -> Option<GlyphImage> {
     None
 }
 
-#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
 fn ghostty_straight(v: u8, a: u8) -> u8 {
     if a == 0 {
         return 0;
@@ -203,7 +203,12 @@ pub fn is_emoji_presentation(c: char) -> bool {
         .is_some_and(|&(lo, _)| lo <= cp)
 }
 
-#[cfg(any(target_vendor = "apple", target_os = "linux", test))]
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    test
+))]
 fn single(text: &str) -> Option<(char, Presentation)> {
     let mut chars = text.chars();
     let c = chars.next()?;

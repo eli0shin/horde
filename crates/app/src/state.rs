@@ -43,7 +43,7 @@ use crate::view::top_bar::TopBar;
 use crate::window::Keeper;
 use crate::{chord, keys};
 
-mod ios;
+mod mobile;
 pub mod reader;
 mod send;
 
@@ -379,7 +379,7 @@ pub struct State {
     pub native_spinners: bool,
     pub over_layer: bool,
     rings_held: std::cell::Cell<bool>,
-    pub ios: Option<Box<crate::ios::Ios>>,
+    pub mobile: Option<Box<crate::mobile::Mobile>>,
     ui: Ui,
     tick_at: Option<f64>,
     now: f64,
@@ -566,7 +566,7 @@ impl State {
             native_spinners: false,
             over_layer: true,
             rings_held: std::cell::Cell::new(false),
-            ios: None,
+            mobile: None,
             ui: Ui::default(),
             tick_at: None,
             now: 0.0,
@@ -840,7 +840,7 @@ impl State {
     }
 
     fn window_sized_points(&mut self, w: f32, h: f32, k: f32) {
-        let beside = if self.ios_drawer() {
+        let beside = if self.mobile_drawer() {
             0.0
         } else {
             self.sidebar.shown().unwrap_or(0.0)
@@ -988,7 +988,7 @@ impl State {
         self.answer = TextEdit::new(draft);
         self.answer.set_selection(end, end);
         self.answer.focused = focused;
-        if shown.is_some() && (self.answer_for.is_none() || self.ios.is_some()) {
+        if shown.is_some() && (self.answer_for.is_none() || self.mobile.is_some()) {
             self.ui.focus = Some(Focus::Popup);
         }
         if let Some(key) = &shown {
@@ -1701,7 +1701,7 @@ impl State {
     }
 
     fn apply_ui(&mut self, tx: &mut Tx) {
-        self.ios_native_popups();
+        self.mobile_native_popups();
         let mono = self.font.families();
         if self.mono_family != Some(mono) {
             tx.set_font_families(crate::SANS, mono);
@@ -1732,15 +1732,17 @@ impl State {
                 _ => {}
             }
         }
-        if let Some(ios) = self.ios.as_mut() {
+        if let Some(mobile) = self.mobile.as_mut() {
             if let Some(text) = self.ui.copy.take() {
-                ios.requests.push(crate::ios::Request::Copy(text));
+                mobile.requests.push(crate::mobile::Request::Copy(text));
             }
             for address in std::mem::take(&mut self.ui.paste_image) {
-                ios.requests.push(crate::ios::Request::PasteImage(address));
+                mobile
+                    .requests
+                    .push(crate::mobile::Request::PasteImage(address));
             }
             for address in std::mem::take(&mut self.ui.paste) {
-                ios.requests.push(crate::ios::Request::Paste(address));
+                mobile.requests.push(crate::mobile::Request::Paste(address));
             }
         }
         if let Some(text) = self.ui.copy.take() {
@@ -1795,8 +1797,8 @@ impl State {
         }
         let shown = self.model.shown_tab().map(|t| t.id.clone());
         if shown != self.tab_revealed {
-            if let Some(ios) = self.ios.as_mut() {
-                ios.strip_coast = None;
+            if let Some(mobile) = self.mobile.as_mut() {
+                mobile.strip_coast = None;
             }
             if let Some(tab) = &shown {
                 tx.scroll_into_view_in(crate::view::tabs::SCROLL, tab_key(tab));
@@ -2031,7 +2033,7 @@ impl State {
 
     fn serve(&mut self, waker: rune::Waker) {
         let Some(home) = &self.home else { return };
-        if self.control.is_some() || self.ios.is_some() {
+        if self.control.is_some() || self.mobile.is_some() {
             return;
         }
         match Control::listen(home.state().join(control::SOCKET), move || waker()) {
@@ -2599,7 +2601,7 @@ impl State {
             }
         }
         for (address, took) in tapped {
-            self.ios_tap_answered(&address, took);
+            self.mobile_tap_answered(&address, took);
         }
         for (address, link, events) in links {
             let click = (!events.is_empty() && model::links::is_path(&link)).then(|| {
@@ -2741,12 +2743,18 @@ impl State {
 
     pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let mut changed = s.pump(now);
-        if s.ios.as_ref().is_some_and(|ios| ios.coast.is_some()) {
-            s.ios_coast(tx);
+        if s.mobile
+            .as_ref()
+            .is_some_and(|mobile| mobile.coast.is_some())
+        {
+            s.mobile_coast(tx);
             changed = true;
         }
-        if s.ios.as_ref().is_some_and(|ios| ios.strip_coast.is_some()) {
-            s.ios_strip_coast(tx);
+        if s.mobile
+            .as_ref()
+            .is_some_and(|mobile| mobile.strip_coast.is_some())
+        {
+            s.mobile_strip_coast(tx);
         }
         s.apply_ui(tx);
         changed
@@ -2756,7 +2764,7 @@ impl State {
         s.window_active = active;
         s.step(tx.clock(), Event::WindowActive(active));
         if active {
-            s.ios_refocus_answer();
+            s.mobile_refocus_answer();
         } else {
             for viewer in s.viewers.values_mut() {
                 viewer.set_preedit(None);
@@ -2772,7 +2780,7 @@ impl State {
     }
 
     fn sidebar_resized(&mut self, before: Option<f32>) {
-        if self.ios_drawer() {
+        if self.mobile_drawer() {
             return;
         }
         let after = self.sidebar.shown();
@@ -3182,7 +3190,7 @@ impl State {
         self.step(tx.clock(), action);
         self.pump(tx.clock());
         if opened {
-            self.ios_opened();
+            self.mobile_opened();
         }
         self.apply_ui(tx);
     }
@@ -3209,7 +3217,7 @@ impl State {
         let picked =
             jumping && !matches!(self.model.mode(), model::Mode::Popup(PopupState::Jump(_)));
         if after != before || picked {
-            self.ios_opened();
+            self.mobile_opened();
         }
         self.apply_ui(tx);
         handled
@@ -3233,7 +3241,7 @@ impl State {
             return false;
         }
         tx.focus(target, false);
-        if !in_field && s.ios_answering() {
+        if !in_field && s.mobile_answering() {
             tx.send_key(ev.clone());
         }
         true
@@ -3248,7 +3256,7 @@ impl State {
             return true;
         }
         if s.model.mode().holds_keyboard() {
-            if !s.ios_answering() {
+            if !s.mobile_answering() {
                 return false;
             }
             tx.focus(crate::view::overlay::FIELD, false);
@@ -3509,7 +3517,7 @@ impl State {
             self.hover_link(&was, None);
         }
         self.pointer = Some((address.clone(), p.x, p.y));
-        if self.ios.is_none() && self.take_back(&address) {
+        if self.mobile.is_none() && self.take_back(&address) {
             self.pump(tx.clock());
         }
         if mods.cmd || self.viewers.get(&address).is_some_and(|v| v.hovering_link) {
@@ -3681,7 +3689,7 @@ impl State {
     }
 
     pub fn pane_right_click(&mut self, pane: &str, p: PointerEvent, tx: &mut Tx) {
-        if self.ios_long_press(pane, p) {
+        if self.mobile_long_press(pane, p) {
             self.after_input(tx);
             return;
         }

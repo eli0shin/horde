@@ -6,17 +6,13 @@ use herdr_client::ssh::{Identity, Target};
 use herdr_frontend::State;
 use herdr_frontend::config::fonts::files;
 use herdr_frontend::home::Home;
-use herdr_frontend::ios::{AppKey, Device, Ios, Machine, Machines, machines};
 use herdr_frontend::link::{Link, Live, Offline};
-use rune::{AppSpec, Runtime};
+use herdr_frontend::mobile::{AppKey, Device, Machine, Machines, Mobile, machines};
+use rune::AppSpec;
 
 const KEY_FILE: &str = "ssh/id_ed25519";
 
-pub fn home() -> Home {
-    let base = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("Library/Application Support/horde");
+pub fn home(base: &Path) -> Home {
     let home = Home::split(base.join("config"), base.join("state"));
     let _ = std::fs::create_dir_all(home.config());
     let _ = std::fs::create_dir_all(home.state());
@@ -41,7 +37,7 @@ pub fn identity(home: &Home, device_name: &str) -> Identity {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Err(e) = write_private(&path, &identity.to_openssh()) {
-        eprintln!("herdr-frontend-ios: can't save the SSH key: {e}");
+        eprintln!("horde: can't save the SSH key: {e}");
     }
     identity
 }
@@ -68,7 +64,7 @@ fn seed_settings(home: &Home, device: Device) {
         Device::Phone => 12.5,
     };
     let settings = serde_json::json!({
-        "font": files::SF_MONO_NAME,
+        "font": files::DEFAULT_NAME,
         "font_size": size,
         "zoom": 1.0,
     });
@@ -97,10 +93,10 @@ pub struct Boot {
 }
 
 impl Boot {
-    pub fn new(device: Device, device_name: &str) -> Boot {
-        let home = home();
+    pub fn new(base: &Path, device: Device, device_name: &str) -> Boot {
+        let home = home(base);
         seed_settings(&home, device);
-        herdr_frontend::ios::fix_default_keys(home.config());
+        herdr_frontend::mobile::fix_default_keys(home.config());
         files::add_folder(fonts(&home));
         let identity = identity(&home, device_name);
         Boot {
@@ -113,10 +109,10 @@ impl Boot {
     pub fn state(
         &self,
         machine: Option<Machine>,
-        ios: Option<Ios>,
+        mobile: Option<Mobile>,
     ) -> (AppSpec<State>, State, Option<Connection>) {
-        let machines = match &ios {
-            Some(ios) => ios.machines.clone(),
+        let machines = match &mobile {
+            Some(mobile) => mobile.machines.clone(),
             None => Machines::from_json(&self.home.read(machines::FILE).unwrap_or_default()),
         };
         let machine = machine.or_else(|| {
@@ -147,8 +143,8 @@ impl Boot {
             .as_ref()
             .map_or_else(|| Box::new(Offline) as Box<dyn Link>, Connection::link);
         let (spec, mut state) = herdr_frontend::embedded(link, Some(self.home.clone()));
-        let mut ios = ios.unwrap_or_else(|| {
-            Ios::new(
+        let mut mobile = mobile.unwrap_or_else(|| {
+            Mobile::new(
                 self.device,
                 machines.clone(),
                 AppKey {
@@ -157,12 +153,8 @@ impl Boot {
                 },
             )
         });
-        ios.connected = connection.as_ref().map(|c| c.machine.name.clone());
-        state.set_ios(ios);
+        mobile.connected = connection.as_ref().map(|c| c.machine.name.clone());
+        state.set_mobile(mobile);
         (spec, state, connection)
     }
-}
-
-pub fn started(rt: &mut Runtime<State>) {
-    herdr_frontend::embedded_runtime(rt);
 }

@@ -1,0 +1,8 @@
+#[cfg(target_os = "android")]
+mod host;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod keys;
+#[cfg(target_os = "android")]
+mod logcat;
+#[cfg(target_os = "android")]
+mod native;

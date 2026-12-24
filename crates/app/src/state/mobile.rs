@@ -1,9 +1,11 @@
 use rune::{Key, KeyEvent};
 
 use super::{Attach, State};
-use crate::config::fonts::files::SF_MONO_NAME;
+use crate::config::fonts::files::DEFAULT_NAME;
 use crate::config::{Config, SETTINGS};
-use crate::ios::{Device, Edit, Ends, Handle, Ios, Machine, Modifier, Press, Request, machines};
+use crate::mobile::{
+    Device, Edit, Ends, Handle, Machine, Mobile, Modifier, Press, Request, machines,
+};
 use terminal::{MouseAction, MouseButton, MouseEvent, SelectAction, SelectEvent};
 
 use super::TerminalCommand;
@@ -12,56 +14,58 @@ use crate::link::{Offline, Out};
 pub const NO_MACHINE: &str = "No machine";
 
 impl State {
-    pub fn ios(&self) -> Option<&Ios> {
-        self.ios.as_deref()
+    pub fn mobile(&self) -> Option<&Mobile> {
+        self.mobile.as_deref()
     }
 
-    pub fn set_ios(&mut self, ios: Ios) {
-        let name = ios
+    pub fn set_mobile(&mut self, mobile: Mobile) {
+        let name = mobile
             .connected
             .clone()
             .unwrap_or_else(|| NO_MACHINE.to_owned());
         self.model.set_local_name(Some(name));
-        let device = match ios.device {
+        let device = match mobile.device {
+            _ if cfg!(target_os = "android") => "android",
             Device::Pad => "ipad",
             Device::Phone => "iphone",
         };
         self.model
             .set_window_id(crate::owner::window_id(Some(device)));
-        self.model.set_links_open_tabs(ios.device == Device::Phone);
-        self.ios = Some(Box::new(ios));
+        self.model
+            .set_links_open_tabs(mobile.device == Device::Phone);
+        self.mobile = Some(Box::new(mobile));
     }
 
-    pub fn ios_add_machine(&mut self, name: &str, destination: &str) -> Result<Machine, String> {
-        let Some(ios) = self.ios.as_mut() else {
-            return Err("not the iOS app".into());
+    pub fn mobile_add_machine(&mut self, name: &str, destination: &str) -> Result<Machine, String> {
+        let Some(mobile) = self.mobile.as_mut() else {
+            return Err("not the phone app".into());
         };
-        let added = ios.machines.add(name, destination)?.clone();
-        self.ios_save_machines();
+        let added = mobile.machines.add(name, destination)?.clone();
+        self.mobile_save_machines();
         Ok(added)
     }
 
-    pub fn ios_edit_machine(
+    pub fn mobile_edit_machine(
         &mut self,
         old: &str,
         name: &str,
         destination: &str,
     ) -> Result<Machine, String> {
-        let Some(ios) = self.ios.as_mut() else {
-            return Err("not the iOS app".into());
+        let Some(mobile) = self.mobile.as_mut() else {
+            return Err("not the phone app".into());
         };
-        let edited = ios.machines.edit(old, name, destination)?.clone();
-        if ios.connected.as_deref() == Some(old) {
-            ios.connected = Some(edited.name.clone());
+        let edited = mobile.machines.edit(old, name, destination)?.clone();
+        if mobile.connected.as_deref() == Some(old) {
+            mobile.connected = Some(edited.name.clone());
             self.model.set_local_name(Some(edited.name.clone()));
         }
-        self.ios_save_machines();
+        self.mobile_save_machines();
         Ok(edited)
     }
 
-    pub fn ios_settings(&self) -> Option<crate::ios::Settings> {
-        let ios = self.ios.as_ref()?;
-        use crate::ios::Line;
+    pub fn mobile_settings(&self) -> Option<crate::mobile::Settings> {
+        let mobile = self.mobile.as_ref()?;
+        use crate::mobile::Line;
         let (status, line) = match &self.status {
             super::Status::Connected => ("Connected".to_owned(), Line::Up),
             super::Status::Connecting => ("Connecting…".to_owned(), Line::Connecting),
@@ -69,20 +73,20 @@ impl State {
             super::Status::Offline => ("Not connected".to_owned(), Line::Down),
         };
         let mut fonts = crate::config::fonts::files::families();
-        if !fonts.iter().any(|f| f == SF_MONO_NAME) {
-            fonts.insert(0, SF_MONO_NAME.to_owned());
+        if !fonts.iter().any(|f| f == DEFAULT_NAME) {
+            fonts.insert(0, DEFAULT_NAME.to_owned());
         }
-        Some(crate::ios::Settings {
+        Some(crate::mobile::Settings {
             font: self.config.settings.font.clone(),
             size: self.config.settings.font_size,
             fonts,
-            machines: ios
+            machines: mobile
                 .machines
                 .list
                 .iter()
                 .map(|m| {
-                    let connected = ios.connected.as_deref() == Some(m.name.as_str());
-                    crate::ios::MachineRow {
+                    let connected = mobile.connected.as_deref() == Some(m.name.as_str());
+                    crate::mobile::MachineRow {
                         name: m.name.clone(),
                         destination: m.destination(),
                         connected,
@@ -95,56 +99,56 @@ impl State {
                     }
                 })
                 .collect(),
-            connected: ios.connected.clone(),
+            connected: mobile.connected.clone(),
             relayed: self
                 .model
                 .world()
                 .machines()
                 .filter_map(|(key, m)| Some((key.clone()?, m.reachable())))
                 .collect(),
-            key: ios.key.clone(),
+            key: mobile.key.clone(),
         })
     }
 
-    pub fn ios_remove_machine(&mut self, name: &str) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.machines.remove(name);
+    pub fn mobile_remove_machine(&mut self, name: &str) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.machines.remove(name);
         }
-        self.ios_save_machines();
+        self.mobile_save_machines();
     }
 
-    pub fn ios_pinned(&mut self, name: &str, host_key: &str) {
+    pub fn mobile_pinned(&mut self, name: &str, host_key: &str) {
         let changed = self
-            .ios
+            .mobile
             .as_mut()
-            .is_some_and(|ios| ios.machines.pin(name, host_key));
+            .is_some_and(|mobile| mobile.machines.pin(name, host_key));
         if changed {
-            self.ios_save_machines();
+            self.mobile_save_machines();
         }
     }
 
-    pub fn ios_save_machines(&self) {
-        if let (Some(ios), Some(home)) = (self.ios.as_ref(), self.home.as_ref()) {
-            home.save(machines::FILE, ios.machines.to_json());
+    pub fn mobile_save_machines(&self) {
+        if let (Some(mobile), Some(home)) = (self.mobile.as_ref(), self.home.as_ref()) {
+            home.save(machines::FILE, mobile.machines.to_json());
         }
     }
 
-    pub fn ios_font_size(&mut self, size: f32) {
+    pub fn mobile_font_size(&mut self, size: f32) {
         let size = (size * 2.0).round() / 2.0;
-        let size = size.clamp(crate::ios::FONT_MIN, crate::ios::FONT_MAX);
+        let size = size.clamp(crate::mobile::FONT_MIN, crate::mobile::FONT_MAX);
         if size != self.config.settings.font_size {
             self.write_settings(&[("font_size", serde_json::json!(size))]);
         }
     }
 
-    pub fn ios_pinch(&mut self, scale: f32) {
+    pub fn mobile_pinch(&mut self, scale: f32) {
         if scale.is_finite() && scale > 0.0 {
-            self.ios_font_size(self.config.settings.font_size * scale);
+            self.mobile_font_size(self.config.settings.font_size * scale);
         }
     }
 
-    pub fn ios_font(&mut self, family: Option<String>) {
-        let family = family.unwrap_or_else(|| SF_MONO_NAME.to_owned());
+    pub fn mobile_font(&mut self, family: Option<String>) {
+        let family = family.unwrap_or_else(|| DEFAULT_NAME.to_owned());
         let none = serde_json::Value::Null;
         self.write_settings(&[
             ("font", serde_json::json!(family)),
@@ -184,15 +188,15 @@ impl State {
         self.configure(config);
     }
 
-    pub fn ios_key_bar_key(&mut self, key: Key) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.key_bar_key(key);
+    pub fn mobile_key_bar_key(&mut self, key: Key) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.key_bar_key(key);
         }
     }
 
-    pub fn ios_tap_modifier(&mut self, m: Modifier, now: f64) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.keybar.tap(m, now);
+    pub fn mobile_tap_modifier(&mut self, m: Modifier, now: f64) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.keybar.tap(m, now);
         }
         self.now = self.now.max(now);
         self.arm_which_key();
@@ -200,19 +204,19 @@ impl State {
 
     pub(crate) fn rearm_which_key(&mut self) {
         let spent = self
-            .ios
+            .mobile
             .as_ref()
-            .is_some_and(|ios| ios.keybar.armed() == (model::Mods::NONE, false));
-        if !spent || !crate::ios::view::bar_shown(self) {
+            .is_some_and(|mobile| mobile.keybar.armed() == (model::Mods::NONE, false));
+        if !spent || !crate::mobile::view::bar_shown(self) {
             self.arm_which_key();
         }
     }
 
     pub(crate) fn arm_which_key(&mut self) {
-        let Some(armed) = self.ios.as_ref().map(|ios| ios.keybar.armed()) else {
+        let Some(armed) = self.mobile.as_ref().map(|mobile| mobile.keybar.armed()) else {
             return;
         };
-        let (mods, prefix) = match crate::ios::view::bar_shown(self) {
+        let (mods, prefix) = match crate::mobile::view::bar_shown(self) {
             true => armed,
             false => (model::Mods::NONE, false),
         };
@@ -227,42 +231,42 @@ impl State {
         }
     }
 
-    pub fn ios_typed(&mut self, event: KeyEvent) -> Vec<Press> {
-        match self.ios.as_mut() {
-            Some(ios) => ios.typed(event),
+    pub fn mobile_typed(&mut self, event: KeyEvent) -> Vec<Press> {
+        match self.mobile.as_mut() {
+            Some(mobile) => mobile.typed(event),
             None => vec![Press::of(event.key.clone(), event.mods)],
         }
     }
 
-    pub fn ios_keyboard(&mut self, on: bool) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.keyboard = on;
+    pub fn mobile_keyboard(&mut self, on: bool) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.keyboard = on;
         }
     }
 
-    pub fn ios_keyboard_button(&mut self, on: bool, focused: Option<&str>) {
+    pub fn mobile_keyboard_button(&mut self, on: bool, focused: Option<&str>) {
         match focused.filter(|f| crate::view::overlay::is_text_field(f)) {
-            Some(field) if !on => self.ios_keyboard_dismissed(Some(field)),
+            Some(field) if !on => self.mobile_keyboard_dismissed(Some(field)),
             _ => {
-                self.ios_tapped();
-                self.ios_keyboard(on);
+                self.mobile_tapped();
+                self.mobile_keyboard(on);
                 if on {
-                    self.ios_refocus_answer();
+                    self.mobile_refocus_answer();
                 }
             }
         }
     }
 
-    pub fn ios_hardware_keyboard(&mut self, connected: bool) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.hardware_keyboard = connected;
+    pub fn mobile_hardware_keyboard(&mut self, connected: bool) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.hardware_keyboard = connected;
         }
-        self.ios_refocus_answer();
+        self.mobile_refocus_answer();
         self.arm_which_key();
     }
 
-    pub(crate) fn ios_answering(&self) -> bool {
-        self.ios.is_some()
+    pub(crate) fn mobile_answering(&self) -> bool {
+        self.mobile.is_some()
             && self
                 .model
                 .mode()
@@ -272,53 +276,53 @@ impl State {
             && self.model.questions().shown().is_some()
     }
 
-    pub(crate) fn ios_refocus_answer(&mut self) {
-        if self.ios_answering() {
-            self.ios_tapped();
+    pub(crate) fn mobile_refocus_answer(&mut self) {
+        if self.mobile_answering() {
+            self.mobile_tapped();
             self.ui.focus = Some(model::Focus::Popup);
         }
     }
 
-    pub fn ios_finger(&mut self, finger: bool) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.finger = finger;
-            ios.strip_coast = None;
+    pub fn mobile_finger(&mut self, finger: bool) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.finger = finger;
+            mobile.strip_coast = None;
         }
     }
 
-    pub(crate) fn ios_strip_fling(&mut self, coast: Option<crate::ios::StripCoast>) {
-        let Some(ios) = self.ios.as_mut() else {
+    pub(crate) fn mobile_strip_fling(&mut self, coast: Option<crate::mobile::StripCoast>) {
+        let Some(mobile) = self.mobile.as_mut() else {
             return;
         };
-        ios.strip_coast = coast;
-        if let Some(at) = ios.strip_coast.as_ref().map(|c| c.at) {
+        mobile.strip_coast = coast;
+        if let Some(at) = mobile.strip_coast.as_ref().map(|c| c.at) {
             self.wake_at(at);
         }
     }
 
-    pub(crate) fn ios_strip_coast(&mut self, tx: &mut rune::Tx) {
+    pub(crate) fn mobile_strip_coast(&mut self, tx: &mut rune::Tx) {
         use crate::view::{tabs::SCROLL, wheel::Axis};
         let now = tx.clock();
-        let Some(ios) = self.ios.as_mut() else {
+        let Some(mobile) = self.mobile.as_mut() else {
             return;
         };
-        let step = ios.strip_coast.as_mut().and_then(|c| c.step(now));
+        let step = mobile.strip_coast.as_mut().and_then(|c| c.step(now));
         let at = self.wheel.offset(SCROLL, Axis::X);
         let (Some(d), Some(at)) = (step, at) else {
-            ios.strip_coast = None;
+            mobile.strip_coast = None;
             return;
         };
         self.wheel.scroll_to(SCROLL, Axis::X, at + d, tx);
         if self.wheel.offset(SCROLL, Axis::X) != Some(at + d) {
-            ios.strip_coast = None;
+            mobile.strip_coast = None;
             return;
         }
         self.wake_at(now + 1.0 / 120.0);
     }
 
-    pub fn ios_tapped(&mut self) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.dismissed = None;
+    pub fn mobile_tapped(&mut self) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.dismissed = None;
         }
     }
 
@@ -326,11 +330,11 @@ impl State {
         const SLOP: f32 = 8.0;
         let now = tx.clock();
         if d.phase == rune::Phase::Down
-            && let Some(ios) = self.ios.as_mut()
+            && let Some(mobile) = self.mobile.as_mut()
         {
-            ios.tapped_link = None;
+            mobile.tapped_link = None;
         }
-        let Some(ios) = self.ios.as_mut().filter(|ios| ios.finger) else {
+        let Some(mobile) = self.mobile.as_mut().filter(|mobile| mobile.finger) else {
             return false;
         };
         let mut wheel = rune::WheelEvent::default();
@@ -339,36 +343,36 @@ impl State {
         wheel.precise = true;
         match d.phase {
             rune::Phase::Down => {
-                ios.dragged = 0.0;
-                ios.moved = false;
-                ios.velocity = 0.0;
-                ios.moved_at = now;
-                ios.caught = ios.coast.take().map(|c| c.velocity);
+                mobile.dragged = 0.0;
+                mobile.moved = false;
+                mobile.velocity = 0.0;
+                mobile.moved_at = now;
+                mobile.caught = mobile.coast.take().map(|c| c.velocity);
                 return true;
             }
             rune::Phase::Move => {
-                if !ios.moved && d.dy.abs() < SLOP && d.dx.abs() < SLOP {
+                if !mobile.moved && d.dy.abs() < SLOP && d.dx.abs() < SLOP {
                     return true;
                 }
-                ios.moved = true;
-                wheel.dy = d.dy - ios.dragged;
-                ios.dragged = d.dy;
-                ios.track(wheel.dy, now);
+                mobile.moved = true;
+                wheel.dy = d.dy - mobile.dragged;
+                mobile.dragged = d.dy;
+                mobile.track(wheel.dy, now);
                 wheel.phase = rune::GesturePhase::Moved;
             }
             _ if d.cancelled() => {
-                ios.moved = false;
-                ios.caught = None;
+                mobile.moved = false;
+                mobile.caught = None;
                 return true;
             }
             _ => {
-                if !ios.moved {
-                    ios.caught = None;
-                    if ios.selection.is_some() {
-                        self.ios_clear_selection();
+                if !mobile.moved {
+                    mobile.caught = None;
+                    if mobile.selection.is_some() {
+                        self.mobile_clear_selection();
                     } else if !self.tap_link(pane, d) {
-                        if let Some(ios) = self.ios.as_mut() {
-                            ios.keyboard = true;
+                        if let Some(mobile) = self.mobile.as_mut() {
+                            mobile.keyboard = true;
                         }
                         self.tap_click(pane, d);
                     }
@@ -376,8 +380,8 @@ impl State {
                     return true;
                 }
                 wheel.phase = rune::GesturePhase::Ended;
-                if let Some(coast) = ios.flick(pane, now) {
-                    ios.coast = Some(coast);
+                if let Some(coast) = mobile.flick(pane, now) {
+                    mobile.coast = Some(coast);
                     self.wake_at(now);
                 }
             }
@@ -428,33 +432,33 @@ impl State {
             .terminal
             .click_link(x, y, move |link| takes.link(link), d.clicks > 1, events);
         viewer.terminal.handled(super::ENCODE_WAIT);
-        if let Some(ios) = self.ios.as_mut() {
-            ios.tapped_link = Some(address);
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.tapped_link = Some(address);
         }
         true
     }
 
-    pub(crate) fn ios_tap_answered(&mut self, address: &str, took: bool) {
-        let Some(ios) = self
-            .ios
+    pub(crate) fn mobile_tap_answered(&mut self, address: &str, took: bool) {
+        let Some(mobile) = self
+            .mobile
             .as_mut()
-            .filter(|ios| ios.tapped_link.as_deref() == Some(address))
+            .filter(|mobile| mobile.tapped_link.as_deref() == Some(address))
         else {
             return;
         };
-        ios.tapped_link = None;
+        mobile.tapped_link = None;
         if !took {
-            ios.keyboard = true;
+            mobile.keyboard = true;
         }
     }
 
-    pub(crate) fn ios_coast(&mut self, tx: &mut rune::Tx) {
+    pub(crate) fn mobile_coast(&mut self, tx: &mut rune::Tx) {
         let now = tx.clock();
-        let Some(ios) = self.ios.as_mut() else {
+        let Some(mobile) = self.mobile.as_mut() else {
             return;
         };
-        let Some((pane, dy)) = ios.coast.as_mut().and_then(|c| c.step(now)) else {
-            ios.coast = None;
+        let Some((pane, dy)) = mobile.coast.as_mut().and_then(|c| c.step(now)) else {
+            mobile.coast = None;
             return;
         };
         let mut wheel = rune::WheelEvent::default();
@@ -465,8 +469,8 @@ impl State {
         self.wake_at(now + 1.0 / 120.0);
     }
 
-    pub(crate) fn ios_long_press(&mut self, pane: &str, p: rune::PointerEvent) -> bool {
-        if pane == super::PEEK || !self.ios.as_ref().is_some_and(|ios| ios.finger) {
+    pub(crate) fn mobile_long_press(&mut self, pane: &str, p: rune::PointerEvent) -> bool {
+        if pane == super::PEEK || !self.mobile.as_ref().is_some_and(|mobile| mobile.finger) {
             return false;
         }
         let Some(address) = self.surface_address(pane) else {
@@ -481,13 +485,13 @@ impl State {
                 });
             }
         }
-        if let Some(ios) = self.ios.as_mut() {
-            ios.selection = Some(pane.to_owned());
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.selection = Some(pane.to_owned());
         }
         true
     }
 
-    pub fn ios_selection_ends(&self, pane: &str) -> Option<Ends> {
+    pub fn mobile_selection_ends(&self, pane: &str) -> Option<Ends> {
         let address = self.surface_address(pane)?;
         let viewer = self.viewers.get(&address)?;
         let shown = viewer.pane.as_ref()?;
@@ -518,7 +522,7 @@ impl State {
         })
     }
 
-    pub fn ios_handle_drag(
+    pub fn mobile_handle_drag(
         &mut self,
         pane: &str,
         which: Handle,
@@ -528,7 +532,7 @@ impl State {
         let Some(address) = self.surface_address(pane) else {
             return;
         };
-        let Some(ends) = self.ios_selection_ends(pane) else {
+        let Some(ends) = self.mobile_selection_ends(pane) else {
             return;
         };
         let mid = ends.height / 2.0;
@@ -542,15 +546,15 @@ impl State {
                 (ends.start.0 + 0.5, ends.start.1 + mid),
             ),
         };
-        let Some(ios) = self.ios.as_mut() else {
+        let Some(mobile) = self.mobile.as_mut() else {
             return;
         };
         let from = match d.phase {
             rune::Phase::Down => {
-                ios.handle = Some((which, tip));
+                mobile.handle = Some((which, tip));
                 tip
             }
-            _ => match ios.handle {
+            _ => match mobile.handle {
                 Some((_, from)) => from,
                 None => return,
             },
@@ -579,16 +583,20 @@ impl State {
                 viewer
                     .terminal
                     .select(SelectEvent::new(SelectAction::Release, fx, fy));
-                if let Some(ios) = self.ios.as_mut() {
-                    ios.handle = None;
+                if let Some(mobile) = self.mobile.as_mut() {
+                    mobile.handle = None;
                 }
             }
         }
         self.after_input(tx);
     }
 
-    pub fn ios_edit(&mut self, edit: Edit, tx: &mut rune::Tx) {
-        let Some(pane) = self.ios.as_ref().and_then(|ios| ios.selection.clone()) else {
+    pub fn mobile_edit(&mut self, edit: Edit, tx: &mut rune::Tx) {
+        let Some(pane) = self
+            .mobile
+            .as_ref()
+            .and_then(|mobile| mobile.selection.clone())
+        else {
             return;
         };
         let address = self.surface_address(&pane);
@@ -598,11 +606,11 @@ impl State {
                     viewer.terminal.copy(None);
                     viewer.terminal.clear_selection();
                 }
-                self.ios_end_selection();
+                self.mobile_end_selection();
             }
             Edit::Paste => {
-                self.ios_clear_selection();
-                self.ios_paste(None);
+                self.mobile_clear_selection();
+                self.mobile_paste(None);
             }
             Edit::SelectAll => {
                 if let Some(address) = address {
@@ -613,82 +621,85 @@ impl State {
                 }
             }
             Edit::More => {
-                self.ios_clear_selection();
+                self.mobile_clear_selection();
                 self.step(tx.clock(), model::Action::TerminalMenu(pane));
             }
         }
         self.after_input(tx);
     }
 
-    pub(crate) fn ios_clear_selection(&mut self) {
-        let pane = self.ios.as_ref().and_then(|ios| ios.selection.clone());
+    pub(crate) fn mobile_clear_selection(&mut self) {
+        let pane = self
+            .mobile
+            .as_ref()
+            .and_then(|mobile| mobile.selection.clone());
         if let Some(viewer) = pane
             .and_then(|p| self.surface_address(&p))
             .and_then(|a| self.viewers.get(&a))
         {
             viewer.terminal.clear_selection();
         }
-        self.ios_end_selection();
+        self.mobile_end_selection();
     }
 
-    fn ios_end_selection(&mut self) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.selection = None;
-            ios.handle = None;
+    fn mobile_end_selection(&mut self) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.selection = None;
+            mobile.handle = None;
         }
     }
 
-    pub fn ios_keyboard_dismissed(&mut self, focused: Option<&str>) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.keyboard = false;
-            ios.dismissed = Some(focused.unwrap_or_default().to_owned());
+    pub fn mobile_keyboard_dismissed(&mut self, focused: Option<&str>) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.keyboard = false;
+            mobile.dismissed = Some(focused.unwrap_or_default().to_owned());
         }
     }
 
     pub fn wants_soft_keyboard(&self, focused: Option<&str>) -> bool {
-        let Some(ios) = self.ios.as_ref() else {
+        let Some(mobile) = self.mobile.as_ref() else {
             return false;
         };
-        let put_away = ios.dismissed.as_deref() == Some(focused.unwrap_or_default());
+        let put_away = mobile.dismissed.as_deref() == Some(focused.unwrap_or_default());
         let field = !put_away && focused.is_some_and(crate::view::overlay::is_text_field);
-        let terminal = ios.keyboard && self.keyboard_surface().is_some();
+        let terminal = mobile.keyboard && self.keyboard_surface().is_some();
         field || terminal
     }
 
-    pub fn ios_drawer(&self) -> bool {
-        self.ios
+    pub fn mobile_drawer(&self) -> bool {
+        self.mobile
             .as_ref()
-            .is_some_and(|ios| crate::ios::drawer(ios.device, self.window_points))
+            .is_some_and(|mobile| crate::mobile::drawer(mobile.device, self.window_points))
     }
 
-    pub fn ios_sidebar(&mut self, shown: bool, tx: &mut rune::Tx) {
+    pub fn mobile_sidebar(&mut self, shown: bool, tx: &mut rune::Tx) {
         if self.sidebar.shown().is_some() != shown {
             self.act(model::Action::App(model::AppCommand::ToggleSidebar), tx);
         }
     }
 
-    pub fn ios_swiped_left(&mut self, x: f32, tx: &mut rune::Tx) {
+    pub fn mobile_swiped_left(&mut self, x: f32, tx: &mut rune::Tx) {
         let Some(w) = self.sidebar.shown() else {
             return;
         };
-        let wide = if self.ios_drawer() {
-            crate::ios::view::drawer_width(self, w)
+        let wide = if self.mobile_drawer() {
+            crate::mobile::view::drawer_width(self, w)
         } else {
             w
         };
         if x / self.zoom() <= wide {
-            self.ios_sidebar(false, tx);
+            self.mobile_sidebar(false, tx);
         }
     }
 
-    pub(crate) fn ios_opened(&mut self) {
-        if self.ios_drawer() && self.sidebar.shown().is_some() {
+    pub(crate) fn mobile_opened(&mut self) {
+        if self.mobile_drawer() && self.sidebar.shown().is_some() {
             self.app_command(model::AppCommand::ToggleSidebar);
         }
     }
 
-    pub(crate) fn ios_native_popups(&mut self) {
-        if self.ios.is_none() {
+    pub(crate) fn mobile_native_popups(&mut self) {
+        if self.mobile.is_none() {
             return;
         }
         let popup = self
@@ -702,18 +713,18 @@ impl State {
             _ => return,
         };
         self.step(self.now, model::Action::Popup(model::PopupAction::Close));
-        self.ios_request(page);
+        self.mobile_request(page);
     }
 
-    pub fn ios_request(&mut self, request: Request) {
-        if let Some(ios) = self.ios.as_mut() {
-            ios.requests.push(request);
+    pub fn mobile_request(&mut self, request: Request) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.requests.push(request);
         }
     }
 
-    pub fn ios_paste(&mut self, focused: Option<&str>) {
+    pub fn mobile_paste(&mut self, focused: Option<&str>) {
         if focused.is_some_and(crate::view::overlay::is_text_field) {
-            self.ios_request(Request::PasteField);
+            self.mobile_request(Request::PasteField);
             return;
         }
         if matches!(self.model.mode(), model::Mode::Popup(_)) {
@@ -725,27 +736,27 @@ impl State {
         else {
             return;
         };
-        if let Some(ios) = self.ios.as_mut() {
-            ios.requests.push(Request::Paste(address));
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.requests.push(Request::Paste(address));
         }
     }
 
-    pub fn ios_share(&mut self) {
+    pub fn mobile_share(&mut self) {
         let Some(address) = self
             .keyboard_surface()
             .and_then(|pane| self.surface_address(&pane))
         else {
             return;
         };
-        self.ios_request(Request::Share(address));
+        self.mobile_request(Request::Share(address));
     }
 
-    pub fn ios_pasted(&mut self, address: &str, text: &str, tx: &mut rune::Tx) {
+    pub fn mobile_pasted(&mut self, address: &str, text: &str, tx: &mut rune::Tx) {
         self.paste_text(address, text);
         self.after_input(tx);
     }
 
-    pub fn ios_send(
+    pub fn mobile_send(
         &mut self,
         address: &str,
         uploads: Vec<crate::link::Upload>,
@@ -755,14 +766,14 @@ impl State {
         self.after_input(tx);
     }
 
-    pub fn ios_error(&mut self, title: &str, body: &str) {
+    pub fn mobile_error(&mut self, title: &str, body: &str) {
         self.toast(model::Toast::new(model::Level::Error, title, body));
     }
 
-    pub fn take_ios_requests(&mut self) -> Vec<Request> {
-        self.ios
+    pub fn take_mobile_requests(&mut self) -> Vec<Request> {
+        self.mobile
             .as_mut()
-            .map(|ios| std::mem::take(&mut ios.requests))
+            .map(|mobile| std::mem::take(&mut mobile.requests))
             .unwrap_or_default()
     }
 
@@ -822,14 +833,14 @@ fn left_click(x: f32, y: f32) -> [MouseEvent; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ios::{AppKey, Device, Machines};
+    use crate::mobile::{AppKey, Device, Machines};
 
     fn state() -> State {
         let mut s = State::default();
         let mut machines = Machines::default();
         machines.add("MacBook", "eli@macbook.local").unwrap();
         machines.last = Some("MacBook".into());
-        s.set_ios(Ios::new(Device::Pad, machines, AppKey::default()));
+        s.set_mobile(Mobile::new(Device::Pad, machines, AppKey::default()));
         s
     }
 
@@ -838,7 +849,7 @@ mod tests {
         assert_eq!(state().model.local_name(), "MacBook");
         assert_eq!(State::default().model.local_name(), "This computer");
         let mut s = State::default();
-        s.set_ios(Ios::new(
+        s.set_mobile(Mobile::new(
             Device::Pad,
             Machines::default(),
             AppKey::default(),
@@ -851,15 +862,15 @@ mod tests {
         let mut s = state();
         let field = Some(crate::view::overlay::FIELD);
         assert!(s.wants_soft_keyboard(field));
-        s.ios_keyboard_dismissed(field);
+        s.mobile_keyboard_dismissed(field);
         assert!(!s.wants_soft_keyboard(field));
         assert!(s.wants_soft_keyboard(Some("find-pane-1")));
-        s.ios_finger(true);
+        s.mobile_finger(true);
         assert!(!s.wants_soft_keyboard(field));
-        s.ios_tapped();
+        s.mobile_tapped();
         assert!(s.wants_soft_keyboard(field));
         assert!(!s.wants_soft_keyboard(Some("pane-1")));
-        s.ios_keyboard(true);
+        s.mobile_keyboard(true);
         assert!(!s.wants_soft_keyboard(Some("pane-1")));
         assert!(!State::default().wants_soft_keyboard(field));
     }
@@ -867,27 +878,27 @@ mod tests {
     #[test]
     fn a_machine_is_added_or_refused_with_why() {
         let mut s = state();
-        assert!(s.ios_add_machine("", "devbox").is_err());
+        assert!(s.mobile_add_machine("", "devbox").is_err());
         assert_eq!(
-            s.ios_add_machine("", "eli@devbox.local").unwrap().name,
+            s.mobile_add_machine("", "eli@devbox.local").unwrap().name,
             "devbox"
         );
-        assert!(s.ios_add_machine("devbox", "eli@other").is_err());
-        assert!(State::default().ios_add_machine("", "eli@x").is_err());
+        assert!(s.mobile_add_machine("devbox", "eli@other").is_err());
+        assert!(State::default().mobile_add_machine("", "eli@x").is_err());
     }
 
     #[test]
     fn the_settings_show_the_font_the_machines_and_an_edit_renames_the_connected_one() {
         let mut s = state();
-        let settings = s.ios_settings().unwrap();
-        assert!(settings.fonts.iter().any(|f| f == SF_MONO_NAME));
+        let settings = s.mobile_settings().unwrap();
+        assert!(settings.fonts.iter().any(|f| f == DEFAULT_NAME));
         assert_eq!(settings.machines.len(), 1);
         assert!(settings.machines[0].connected);
         assert_eq!(settings.machines[0].destination, "eli@macbook.local");
-        s.ios_edit_machine("MacBook", "Laptop", "eli@laptop.local")
+        s.mobile_edit_machine("MacBook", "Laptop", "eli@laptop.local")
             .unwrap();
         assert_eq!(s.model.local_name(), "Laptop");
-        let settings = s.ios_settings().unwrap();
+        let settings = s.mobile_settings().unwrap();
         assert_eq!(settings.connected.as_deref(), Some("Laptop"));
         assert_eq!(settings.machines[0].destination, "eli@laptop.local");
     }
@@ -895,12 +906,12 @@ mod tests {
     #[test]
     fn connecting_and_the_key_bar_ask_the_host_once() {
         let mut s = state();
-        s.ios_key_bar_key(Key::Escape);
-        s.ios.as_mut().unwrap().connect("MacBook");
-        let requests = s.take_ios_requests();
+        s.mobile_key_bar_key(Key::Escape);
+        s.mobile.as_mut().unwrap().connect("MacBook");
+        let requests = s.take_mobile_requests();
         assert!(
             matches!(&requests[..], [Request::Keys(_), Request::Connect(m)] if m.name == "MacBook")
         );
-        assert!(s.take_ios_requests().is_empty());
+        assert!(s.take_mobile_requests().is_empty());
     }
 }

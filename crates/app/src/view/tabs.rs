@@ -4,7 +4,7 @@ use rune::{Cx, Drag, El, Phase, Tx, WheelEvent, el, icon, row, text};
 
 use crate::State;
 use crate::config::programs::Program;
-use crate::ios::{TabGesture, TabTouch};
+use crate::mobile::{TabGesture, TabTouch};
 use crate::state::tab_key;
 use crate::view::icons::{CLOSE, MONITOR, SERVER};
 use crate::view::shell::{program_icon, top_bar};
@@ -66,14 +66,14 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         .gap(3.0)
         .items_center()
         .fill(c.chrome);
-    let strip = if s.ios().is_some() {
+    let strip = if s.mobile().is_some() {
         strip
     } else {
         strip.window_drag()
     };
     strip
         .on_wheel(wheel)
-        .children(s.ios().map(|_| crate::ios::view::sidebar_button(s)))
+        .children(s.mobile().map(|_| crate::mobile::view::sidebar_button(s)))
         .child(wheel::notches_at_once(
             row()
                 .key(SCROLL)
@@ -156,7 +156,7 @@ fn pill(s: &State, tab: &Tab, p: TabPill, cx: &Cx<State>) -> El {
         .hover(c.hover);
     let drag = p.tab.clone();
     let pill = pill.on_drag(move |s: &mut State, d: &mut Drag, tx| pressed(s, &drag, d, tx));
-    let pill = if s.ios().is_some() {
+    let pill = if s.mobile().is_some() {
         pill.touch_drags_at_once()
     } else {
         pill
@@ -170,7 +170,7 @@ fn pill(s: &State, tab: &Tab, p: TabPill, cx: &Cx<State>) -> El {
 }
 
 fn pressed(s: &mut State, tab: &str, d: &mut Drag, tx: &mut Tx) {
-    if s.ios().is_some_and(|ios| ios.finger) {
+    if s.mobile().is_some_and(|mobile| mobile.finger) {
         fingered(s, tab, d, tx);
         return;
     }
@@ -206,19 +206,19 @@ fn dropped(tab: &str, d: &Drag, tx: &mut Tx) {
 fn fingered(s: &mut State, tab: &str, d: &mut Drag, tx: &mut Tx) {
     let now = tx.clock();
     let from = s.wheel.offset(SCROLL, Axis::X).unwrap_or(0.0);
-    let Some(ios) = s.ios.as_mut() else {
+    let Some(mobile) = s.mobile.as_mut() else {
         return;
     };
     match d.phase {
         Phase::Down => {
-            ios.strip_coast = None;
-            ios.tab_touch = (d.clicks < 2).then(|| TabTouch::new(tab, now, from));
+            mobile.strip_coast = None;
+            mobile.tab_touch = (d.clicks < 2).then(|| TabTouch::new(tab, now, from));
             if d.clicks == 2 {
                 s.act(Action::RenameTabOf(tab.to_owned()), tx);
             }
         }
         Phase::Move => {
-            let Some(touch) = ios.tab_touch.as_mut() else {
+            let Some(touch) = mobile.tab_touch.as_mut() else {
                 return;
             };
             if touch.moved(d.dx, d.dy, now) == TabGesture::Scroll {
@@ -227,12 +227,12 @@ fn fingered(s: &mut State, tab: &str, d: &mut Drag, tx: &mut Tx) {
             }
         }
         Phase::Up => {
-            let Some(touch) = ios.tab_touch.take() else {
+            let Some(touch) = mobile.tab_touch.take() else {
                 return;
             };
             match touch.gesture {
                 _ if d.cancelled() => {}
-                TabGesture::Scroll => s.ios_strip_fling(touch.fling(now)),
+                TabGesture::Scroll => s.mobile_strip_fling(touch.fling(now)),
                 TabGesture::Drag => dropped(tab, d, tx),
                 TabGesture::Pending if touch.held(now) => {
                     let [x, y] = d.window_point();

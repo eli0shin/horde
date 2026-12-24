@@ -105,8 +105,8 @@ fn brand(s: &State, bar: TopBar) -> El {
         .help(format!("Sort agents: {}", sort.label()))
         .on_press_tx(|s: &mut State, tx| s.act(Action::Open(Popup::SortMenu), tx))
         .child(glyph(sort_icon(sort), 14.0, c.dim));
-    if s.ios().is_some() {
-        return crate::ios::view::sidebar_header(s, bar, machines, sorter);
+    if s.mobile().is_some() {
+        return crate::mobile::view::sidebar_header(s, bar, machines, sorter);
     }
     row()
         .key("brand")
