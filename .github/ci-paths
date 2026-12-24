@@ -32,6 +32,7 @@ scripts/ios-frostline                               ios
 scripts/phone_seed_core.py                          ios android
 scripts/phone-core.bash                             ios android
 scripts/bundle-android                              android
+scripts/android-apk-artifact                        android
 scripts/android-env                                 android
 scripts/android-emulator                            android
 scripts/ios-sdk                                     ios

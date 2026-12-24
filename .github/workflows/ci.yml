@@ -172,11 +172,24 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && (needs.changes.result != 'success' || needs.changes.outputs.android == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - id: setup
-        uses: ./.github/actions/setup
+      - id: emulator-apk
+        name: an earlier emulator APK
+        run: scripts/android-apk-artifact x86_64
+      - id: phone-apk
+        name: an earlier phone APK
+        run: scripts/android-apk-artifact arm64-v8a
+      - uses: ./.github/actions/herdr-core
+        if: steps.emulator-apk.outputs.found == 'true' && steps.phone-apk.outputs.found == 'true'
+      - uses: ./.github/actions/setup
+        if: steps.emulator-apk.outputs.found != 'true' || steps.phone-apk.outputs.found != 'true'
         with:
           cache: android
       - name: packages
@@ -184,24 +197,41 @@ jobs:
         with:
           packages: tesseract-ocr openssh-server
       - name: just android-apk x86_64
+        if: steps.emulator-apk.outputs.found != 'true'
         run: just android-apk x86_64
-      - name: kvm
-        run: sudo chmod 666 /dev/kvm
-      - name: just android-emulator
-        timeout-minutes: 20
-        run: just android-emulator
-      - name: just android-check
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: just android-check
+      - name: keep the emulator APK
+        if: steps.emulator-apk.outputs.found != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.emulator-apk.outputs.name }}
+          path: ${{ steps.emulator-apk.outputs.apk }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: android-emulator
+        timeout-minutes: 10
+        run: |
+          sudo chmod 666 /dev/kvm
+          scripts/android-emulator "${{ steps.emulator-apk.outputs.apk }}" target/android-emulator
       - name: report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android
-          path: |
-            target/android-emulator/
-            target/android/horde-*.apk
+          name: android-emulator
+          path: target/android-emulator/
           if-no-files-found: ignore
+          retention-days: 14
+      - name: just android-check
+        if: steps.phone-apk.outputs.found != 'true'
+        run: just android-check
+      - name: keep the phone APK
+        if: steps.phone-apk.outputs.found != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.phone-apk.outputs.name }}
+          path: ${{ steps.phone-apk.outputs.apk }}
+          if-no-files-found: error
+          overwrite: true
           retention-days: 14
 
   e2e:
