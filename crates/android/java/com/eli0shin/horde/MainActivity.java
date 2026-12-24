@@ -23,8 +23,9 @@ public final class MainActivity extends Activity {
         setContentView(view);
         view.requestFocus();
         networks = new Networks(this);
+        // The on-screen keyboard takes Back at the default priority while it's up.
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-            OnBackInvokedDispatcher.PRIORITY_DEFAULT, view::backPressed);
+            OnBackInvokedDispatcher.PRIORITY_OVERLAY, view::backPressed);
     }
 
     @Override
