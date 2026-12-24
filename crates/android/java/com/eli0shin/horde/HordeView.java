@@ -290,7 +290,6 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
             return null;
         }
         info.inputType = InputType.TYPE_CLASS_TEXT
-            | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
             | EditorInfo.IME_FLAG_NO_FULLSCREEN
