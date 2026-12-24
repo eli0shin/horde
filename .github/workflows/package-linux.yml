@@ -29,6 +29,10 @@ jobs:
     if: github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      # LTO takes most of a release build and this checks the packaging; the release itself keeps it.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
       - name: packages
