@@ -49,6 +49,10 @@ if [[ ! -f $xcode/Contents/version.plist ]]; then
     mkdir -p "$dir/xcode-$XCODE.part"
     cat "$dir/xcode-sdk/$XCODE"/Xcode.tar.zst.part-* | zstd -d -q | tar -xf - -C "$dir/xcode-$XCODE.part"
     rm -rf "$dir/xcode-sdk"
+    # LLD (18 and 23 tried) doesn't know arm64e.x1, and one unknown architecture makes it refuse the whole stub.
+    # Horde is arm64, so the stubs lose nothing it links against.
+    find "$dir/xcode-$XCODE.part/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform" -name '*.tbd' -type f -print0 |
+        LC_ALL=C xargs -0 sed -i 's/, arm64e\.x1-ios\b//g'
     mv "$dir/xcode-$XCODE.part" "$dir/xcode-$XCODE"
     echo "ios-sdk: Xcode $XCODE fetched and unpacked in $((SECONDS - start)) s" >&2
 fi
