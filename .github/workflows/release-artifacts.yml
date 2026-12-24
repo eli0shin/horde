@@ -237,8 +237,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag }}
-      - name: build and sign
-        id: package
+      - name: source
+        id: source
         env:
           TAG: ${{ inputs.tag }}
           ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
@@ -255,8 +255,21 @@ jobs:
             echo "$TAG has no Android build: the upload key's secrets are missing." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          rustup toolchain install
-          scripts/release-android target/dist
+          echo "build=true" >> "$GITHUB_OUTPUT"
+      - if: steps.source.outputs.build == 'true'
+        uses: ./.github/actions/rust
+        with:
+          cache: release-android
+      - name: build and sign
+        id: package
+        if: steps.source.outputs.build == 'true'
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: scripts/release-android target/dist
+      - name: everything compiled
+        if: steps.package.outputs.aab != ''
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: keep the APK and the bundle
         if: steps.package.outputs.aab != ''
         uses: actions/upload-artifact@v4

@@ -2,13 +2,14 @@ name: package android
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - scripts/release-android
       - scripts/bundle-android
       - scripts/android-bundletool
       - scripts/android-env
       - scripts/android-upload-key
       - justfile
+      - .github/actions/rust/**
       - .github/workflows/package-android.yml
       - .github/workflows/release-artifacts.yml
       - Cargo.toml
@@ -22,18 +23,21 @@ on:
       - assets/**
       - THIRD-PARTY-NOTICES.md
       - LICENSE
+  push:
+    branches: [main]
+    paths: *paths
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   dry-run:
-    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+    if: github.event_name != 'workflow_dispatch' && github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -42,10 +46,9 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/rust
+        with:
+          cache: package-android
       - name: package, signed with a throwaway key
         run: scripts/release-android --dry-run target/dist
       - uses: actions/upload-artifact@v4
@@ -62,10 +65,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/rust
+        with:
+          cache: release-android
       - name: build and sign
         env:
           ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
