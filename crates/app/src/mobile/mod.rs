@@ -108,10 +108,23 @@ pub enum Request {
     PasteField,
     PasteImage(String),
     Share(String),
+    Open(Link),
     ImportFont,
     Keys(Vec<Press>),
     OpenSettings,
     OpenMachines,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub url: String,
+    pub asked: Option<Asked>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub terminal: String,
+    pub nonce: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -142,6 +155,7 @@ pub struct Mobile {
     pub handle: Option<(Handle, (f32, f32))>,
     pub tab_touch: Option<TabTouch>,
     pub strip_coast: Option<StripCoast>,
+    pub host_opens_links: bool,
     pub requests: Vec<Request>,
 }
 
@@ -260,6 +274,7 @@ impl Mobile {
             handle: None,
             tab_touch: None,
             strip_coast: None,
+            host_opens_links: false,
             requests: Vec::new(),
         }
     }

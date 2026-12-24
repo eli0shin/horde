@@ -5,25 +5,41 @@ use std::path::Path;
 use std::time::Instant;
 
 use herdr_frontend::State;
-use herdr_frontend::mobile::{Device, Request};
+use herdr_frontend::mobile::{Device, Link, Request};
 use herdr_frontend::state::{Attach, Status};
 use herdr_frontend_mobile::boot::Boot;
 use herdr_frontend_mobile::keys::Raw;
+use herdr_frontend_mobile::network::{self, Path as NetworkPath};
+use herdr_frontend_mobile::session::{Core, Waiting};
 use herdr_frontend_mobile::settings::Page;
 use herdr_frontend_mobile::{Session, keys, session};
 use ndk::native_window::NativeWindow;
 use rune::embed::LayerHost;
 use rune::{AppSpec, TouchPhase, Waker};
 
+use crate::keep;
+
 pub enum Effect {
     Frame,
     WakeAfter(f64),
     Keyboard(bool),
     Copy(String),
-    Paste(Option<String>),
     OpenSettings(Vec<Page>),
     SettingsChanged,
     PickFonts,
+    PasteField,
+    Paste(Target),
+    PasteImage(Target),
+    Share { address: String, at: (f32, f32) },
+    Open(Link),
+    Keep(i64),
+    StopKeeping,
+}
+
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub address: String,
+    pub era: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,6 +61,7 @@ pub struct Host {
     layer: Option<LayerHost<State>>,
     window: Option<NativeWindow>,
     size: (f32, f32),
+    scale: f32,
     waker: Waker,
     insets: Insets,
     keyboard: bool,
@@ -52,19 +69,36 @@ pub struct Host {
     focused: bool,
     launched: Option<Instant>,
     seen: (Status, Vec<bool>),
+    left: i64,
+    network: Option<NetworkPath>,
+    picking: Option<u64>,
     effects: Vec<Effect>,
+}
+
+fn state_of<'a>(
+    layer: &'a mut Option<LayerHost<State>>,
+    start: &'a mut Option<(AppSpec<State>, State)>,
+) -> Option<&'a mut State> {
+    match layer {
+        Some(layer) => Some(&mut layer.runtime_mut().state),
+        None => start.as_mut().map(|(_, state)| state),
+    }
 }
 
 impl Host {
     pub fn new(folder: &Path, device_name: &str, launched: Instant, waker: Waker) -> Host {
         let boot = Boot::new(folder, Device::Phone, device_name);
-        let (session, spec, state) = Session::start(boot);
+        let (session, spec, mut state) = Session::start(boot);
+        if let Some(mobile) = state.mobile.as_mut() {
+            mobile.host_opens_links = true;
+        }
         Host {
             session,
             start: Some((spec, state)),
             layer: None,
             window: None,
             size: (0.0, 0.0),
+            scale: 1.0,
             waker,
             insets: Insets::default(),
             keyboard: false,
@@ -72,6 +106,9 @@ impl Host {
             focused: false,
             launched: Some(launched),
             seen: (Status::Offline, Vec::new()),
+            left: 0,
+            network: None,
+            picking: None,
             effects: Vec::new(),
         }
     }
@@ -140,6 +177,7 @@ impl Host {
 
     pub fn resize(&mut self, size: (f32, f32), scale: f32) {
         self.size = size;
+        self.scale = scale;
         if let Some(layer) = &mut self.layer {
             layer.resize(size, scale);
             layer.runtime_mut().state.window_sized(size.0, size.1);
@@ -151,6 +189,7 @@ impl Host {
         let hidden = self.insets.keyboard > 0.0 && insets.keyboard <= 0.0;
         self.insets = insets;
         if hidden
+            && self.focused
             && self.keyboard
             && !self.hardware_keyboard
             && let Some(layer) = &mut self.layer
@@ -202,7 +241,78 @@ impl Host {
 
     pub fn focus(&mut self, focused: bool) {
         self.focused = focused;
+        if focused && self.insets.keyboard <= 0.0 {
+            self.keyboard = false;
+        }
         self.apply_focus();
+    }
+
+    pub fn leave(&mut self, now: i64) {
+        if self.session.away() {
+            return;
+        }
+        let Some(state) = state_of(&mut self.layer, &mut self.start) else {
+            return;
+        };
+        self.left = now;
+        if self.session.leave(state) == Core::Kept {
+            self.effects.push(Effect::Keep(keep::KEEP_MS));
+        }
+    }
+
+    pub fn let_go(&mut self) {
+        if let Some(state) = state_of(&mut self.layer, &mut self.start) {
+            self.session.let_go(state);
+        }
+        self.effects.push(Effect::StopKeeping);
+    }
+
+    pub fn back(&mut self, now: i64) {
+        if !self.session.away() {
+            return;
+        }
+        if let Some(state) = state_of(&mut self.layer, &mut self.start) {
+            if keep::over(self.left, now) {
+                self.session.let_go(state);
+            }
+            self.session.back(state);
+        }
+        self.effects.push(Effect::StopKeeping);
+        self.wake();
+    }
+
+    pub fn network(&mut self, path: NetworkPath) {
+        let before = self.network.replace(path.clone());
+        if network::matters(before.as_ref(), &path)
+            && let Some(layer) = &mut self.layer
+        {
+            layer.runtime_mut().state.network_changed();
+            self.wake();
+        }
+    }
+
+    pub fn picked(&mut self, address: String) -> Target {
+        let era = self.picking.take().unwrap_or(self.session.era);
+        Target { address, era }
+    }
+
+    pub fn read(&mut self, read: Vec<Waiting>) {
+        for waiting in read {
+            self.session.wait(waiting);
+        }
+        self.wake();
+    }
+
+    pub fn opened(&mut self, link: &Link, opened: bool) {
+        if let Some(layer) = &mut self.layer {
+            layer.runtime_mut().state.mobile_opened_link(link, opened);
+        }
+        self.wake();
+    }
+
+    pub fn failed(&mut self, title: String, body: String) {
+        let era = self.session.era;
+        self.read(vec![Waiting::Toast { era, title, body }]);
     }
 
     fn apply_focus(&mut self) {
@@ -266,13 +376,14 @@ impl Host {
             return;
         };
         let frame = layer.frame();
-        let asked = self.serve();
+        let mut asked = self.serve();
         self.see_connections();
         let Some(layer) = &mut self.layer else {
             return;
         };
         let rt = layer.runtime_mut();
         self.session.pinned(rt);
+        asked |= self.session.unwait(rt);
         let want = rt.state.wants_soft_keyboard(rt.presented_focus_key());
         if want != self.keyboard {
             self.keyboard = want;
@@ -295,6 +406,7 @@ impl Host {
     }
 
     fn serve(&mut self) -> bool {
+        let era = self.session.era;
         let requests = self
             .state_mut()
             .map(State::take_mobile_requests)
@@ -304,21 +416,31 @@ impl Host {
             match request {
                 Request::Connect(machine) => self.switch(Some(machine)),
                 Request::Copy(text) => self.effects.push(Effect::Copy(text)),
-                Request::Paste(address) => self.effects.push(Effect::Paste(Some(address))),
-                Request::PasteField => self.effects.push(Effect::Paste(None)),
+                Request::Open(link) => self.effects.push(Effect::Open(link)),
+                Request::Paste(address) => {
+                    self.effects.push(Effect::Paste(Target { address, era }));
+                }
+                Request::PasteImage(address) => {
+                    self.effects
+                        .push(Effect::PasteImage(Target { address, era }));
+                }
+                Request::PasteField => self.effects.push(Effect::PasteField),
+                Request::Share(address) => {
+                    self.picking = Some(era);
+                    let key = self
+                        .layer
+                        .as_ref()
+                        .and_then(|layer| layer.runtime().presented("keybar-share"));
+                    let [x, y, w, _] =
+                        key.map_or([0.0, self.size.1, self.size.0, 0.0], |key| key.0);
+                    let at = ((x + w / 2.0) * self.scale, y * self.scale);
+                    self.effects.push(Effect::Share { address, at });
+                }
                 Request::Keys(presses) => {
                     if let Some(layer) = &mut self.layer {
                         for press in presses {
                             session::send(layer.runtime_mut(), press);
                         }
-                    }
-                }
-                Request::PasteImage(_) | Request::Share(_) => {
-                    if let Some(s) = self.state_mut() {
-                        s.mobile_error(
-                            "Not on Android yet",
-                            "Horde can't send photos and files from Android yet.",
-                        );
                     }
                 }
                 Request::OpenSettings => {

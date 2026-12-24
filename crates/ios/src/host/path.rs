@@ -5,7 +5,7 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::runtime::Bool;
 
-use crate::network::{self, Path};
+use herdr_frontend_mobile::network::{self, Path};
 
 const SATISFIED: c_int = 1;
 

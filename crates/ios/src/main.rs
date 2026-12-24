@@ -2,8 +2,6 @@
 mod files;
 #[cfg(target_os = "ios")]
 mod host;
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod network;
 
 #[cfg(target_os = "ios")]
 fn main() {

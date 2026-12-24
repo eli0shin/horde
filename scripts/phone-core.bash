@@ -5,7 +5,7 @@
 for var in $(compgen -e); do [[ $var == HC_* ]] && unset "$var"; done
 
 phone_core_start() {
-    local name=$1
+    local name=$1 seeded
     port=$2
     scratch=$(mktemp -d "/tmp/horde-$name.XXXXXX")
     core_env=(
@@ -16,8 +16,9 @@ phone_core_start() {
     mkdir -p "$scratch"/core/{state,config,run,data,cache} "$scratch/home/.local/bin" "$scratch/ssh"
     ln -s "$(realpath "$hc")" "$scratch/home/.local/bin/hc"
     chmod 700 "$scratch/core/run"
-    terminal=$(timeout 60 env "${core_env[@]}" python3 -I scripts/phone_seed_core.py "$hc" "$scratch/home") ||
+    seeded=$(timeout 60 env "${core_env[@]}" python3 -I scripts/phone_seed_core.py "$hc" "$scratch/home") ||
         { echo "$name: seeding the core failed" >&2; return 1; }
+    read -r terminal space <<<"$seeded"
 }
 
 hcx() { timeout 20 env "${core_env[@]}" "$hc" "$@"; }
@@ -65,6 +66,24 @@ phone_core_attached() {
 
 phone_core_cols() {
     hcx get "$terminal" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("cols") or 0)'
+}
+
+phone_core_detached() {
+    hcx get "$terminal" --json >"$out/terminal.json" 2>/dev/null
+    python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("cols") != 200)' "$out/terminal.json"
+}
+
+phone_core_label() {
+    hcx get "$terminal" --json >"$out/terminal.json" 2>/dev/null
+    python3 -I -c 'import json,sys; print((json.load(open(sys.argv[1])).get("labels") or {}).get(sys.argv[2], ""))' \
+        "$out/terminal.json" "$1"
+}
+
+phone_core_second_tab() {
+    hcx run --bg --keep --no-parent --cwd "$scratch/home" --label "herdr.space=$space" \
+        --label "herdr.tab=tb$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" --label "herdr.focus_from=$terminal" \
+        -- /bin/bash --norc -c "echo $1; exec /bin/bash --norc -i" >"$out/second-tab.json" || return 1
+    terminal=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["address"])' "$out/second-tab.json")
 }
 
 phone_core_printed() {

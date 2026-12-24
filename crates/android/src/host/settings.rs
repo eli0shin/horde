@@ -8,7 +8,7 @@ use herdr_frontend_mobile::settings::{
 };
 use serde::Serialize;
 
-use super::{Effect, Host};
+use super::{Effect, Host, state_of};
 
 #[derive(Serialize)]
 pub struct Screen {
@@ -37,11 +37,7 @@ impl Host {
     }
 
     pub(super) fn state_mut(&mut self) -> Option<&mut State> {
-        match (&mut self.layer, &mut self.start) {
-            (Some(layer), _) => Some(&mut layer.runtime_mut().state),
-            (None, Some((_, state))) => Some(state),
-            (None, None) => None,
-        }
+        state_of(&mut self.layer, &mut self.start)
     }
 
     pub fn settings_screen(&self, page: &Page) -> Option<Screen> {

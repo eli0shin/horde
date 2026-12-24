@@ -174,6 +174,41 @@ fn only_the_owner_opens_a_link() {
     assert_eq!(fake_label(&fake, "t1", OPENED).as_deref(), Some("n2"));
 }
 
+#[test]
+fn a_host_that_opens_links_itself_is_asked_and_answers_only_once_it_did() {
+    use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Request};
+    let (mut rt, fake) = runtime();
+    let mut mobile = Mobile::new(Device::Phone, Machines::default(), AppKey::default());
+    mobile.host_opens_links = true;
+    rt.state.set_mobile(mobile);
+    let id = rt.state.model.window_id().to_owned();
+    label_elsewhere(&fake, "t1", OWNER, &id);
+    frames(&mut rt, 3);
+    let mut ask = |nonce: &str, opened: bool| {
+        label_elsewhere(&fake, "t1", OPEN_URL, &format!("{nonce} {URL}"));
+        frames(&mut rt, 3);
+        assert!(rt.take_url_requests().is_empty());
+        let links: Vec<_> = rt
+            .state
+            .take_mobile_requests()
+            .into_iter()
+            .filter_map(|r| match r {
+                Request::Open(link) => Some(link),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].url, URL);
+        let before = rt.state.toasts.shown.len();
+        rt.state.mobile_opened_link(&links[0], opened);
+        frames(&mut rt, 3);
+        let told = rt.state.toasts.shown.len() > before;
+        (fake_label(&fake, "t1", OPENED), told)
+    };
+    assert_eq!(ask("n1", false), (None, true));
+    assert_eq!(ask("n2", true), (Some("n2".into()), false));
+}
+
 fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bin/horde-open")
 }

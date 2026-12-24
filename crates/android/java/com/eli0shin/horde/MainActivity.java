@@ -7,15 +7,53 @@ import android.os.Bundle;
 
 public final class MainActivity extends Activity {
     private HordeView view;
+    private Picker picker;
+    private Networks networks;
 
     @Override
     @SuppressWarnings("deprecation")
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
-        view = new HordeView(this);
+        picker = new Picker(this, saved);
+        view = new HordeView(this, picker);
         setContentView(view);
         view.requestFocus();
+        networks = new Networks(this);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        view.back();
+    }
+
+    @Override
+    protected void onStop() {
+        if (!isChangingConfigurations()) {
+            view.leave();
+        }
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        networks.stop();
+        view.settings.close();
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        picker.save(state);
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        picker.picked(request, result, data);
+        view.settings.result(request, result, data);
     }
 
     @Override
@@ -28,17 +66,5 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         view.windowFocused(focused);
-    }
-
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        view.settings.result(request, result, data);
-    }
-
-    @Override
-    protected void onDestroy() {
-        view.settings.close();
-        super.onDestroy();
     }
 }

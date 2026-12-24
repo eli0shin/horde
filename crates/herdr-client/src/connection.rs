@@ -111,7 +111,7 @@ pub(crate) struct Inner {
     closer: Mutex<Option<Box<dyn Closer>>>,
     closing: AtomicBool,
     stderr: Option<StderrLog>,
-    local: Option<std::net::IpAddr>,
+    route: Option<crate::net::Route>,
 }
 
 #[derive(Default)]
@@ -177,7 +177,7 @@ impl Connection {
             mut write,
             closer,
             stderr,
-            local,
+            route,
         } = opened;
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
         let inner = Arc::new(Inner {
@@ -195,7 +195,7 @@ impl Connection {
             closer: Mutex::new(Some(closer)),
             closing: AtomicBool::new(false),
             stderr,
-            local,
+            route,
         });
         let connection = Connection {
             handle: Arc::new(Handle {
@@ -295,7 +295,11 @@ impl Connection {
     }
 
     pub fn local_ip(&self) -> Option<std::net::IpAddr> {
-        self.inner().local
+        self.route().map(|route| route.local)
+    }
+
+    pub(crate) fn route(&self) -> Option<crate::net::Route> {
+        self.inner().route
     }
 
     pub fn stderr(&self) -> String {
@@ -835,7 +839,7 @@ mod tests {
             write: Box::new(client_write),
             closer: Box::new(FakeCloser(write.clone())),
             stderr: None,
-            local: None,
+            route: None,
         };
         let core = FakeCore {
             read: core_read,

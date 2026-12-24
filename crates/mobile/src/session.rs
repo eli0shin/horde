@@ -1,5 +1,7 @@
 use herdr_frontend::State;
+use herdr_frontend::link::Upload;
 use herdr_frontend::mobile::{Machine, Press};
+use herdr_frontend::state::Status;
 use rune::{AppSpec, Runtime, TouchPhase, Waker};
 
 use crate::boot::{Boot, Connection};
@@ -10,6 +12,27 @@ pub struct Session {
     pub connection: Option<Connection>,
     pub era: u64,
     landed: Option<(u64, f32, f32)>,
+    away: Option<Core>,
+    waiting: Vec<Waiting>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Core {
+    Kept,
+    LetGo,
+}
+
+pub enum Waiting {
+    Files {
+        era: u64,
+        address: String,
+        uploads: Vec<Upload>,
+    },
+    Toast {
+        era: u64,
+        title: String,
+        body: String,
+    },
 }
 
 impl Session {
@@ -20,6 +43,8 @@ impl Session {
             connection,
             era: 0,
             landed: None,
+            away: None,
+            waiting: Vec::new(),
         };
         (session, spec, state)
     }
@@ -33,6 +58,62 @@ impl Session {
         State::setup(&mut rt.state, waker);
         self.connection = connection;
         self.era += 1;
+    }
+
+    pub fn away(&self) -> bool {
+        self.away.is_some()
+    }
+
+    pub fn leave(&mut self, state: &mut State) -> Core {
+        state.pause();
+        self.away = Some(Core::Kept);
+        if self.connection.is_none() {
+            self.let_go(state);
+        }
+        self.away.unwrap_or(Core::LetGo)
+    }
+
+    pub fn let_go(&mut self, state: &mut State) -> bool {
+        if self.away != Some(Core::Kept) {
+            return false;
+        }
+        self.away = Some(Core::LetGo);
+        state.disconnect("in the background");
+        true
+    }
+
+    pub fn back(&mut self, state: &mut State) -> Option<Core> {
+        let core = self.away.take()?;
+        if core == Core::LetGo
+            && let Some(connection) = &self.connection
+        {
+            state.connect(connection.link());
+        }
+        state.resume();
+        Some(core)
+    }
+
+    pub fn wait(&mut self, waiting: Waiting) {
+        self.waiting.push(waiting);
+    }
+
+    pub fn unwait(&mut self, rt: &mut Runtime<State>) -> bool {
+        if self.waiting.is_empty() || self.away() {
+            return false;
+        }
+        let waited = self.waiting.len();
+        let can_send = matches!(rt.state.status, Status::Connected | Status::Down(_));
+        for waiting in std::mem::take(&mut self.waiting) {
+            match waiting {
+                Waiting::Files { era, .. } | Waiting::Toast { era, .. } if era != self.era => {}
+                Waiting::Files {
+                    address, uploads, ..
+                } if can_send => rt.update(|s, tx| s.mobile_send(&address, uploads, tx)),
+                Waiting::Files { .. } => self.waiting.push(waiting),
+                Waiting::Toast { title, body, .. } => rt.state.mobile_error(&title, &body),
+            }
+        }
+        self.waiting.len() < waited
     }
 
     pub fn pinned(&mut self, rt: &mut Runtime<State>) {
@@ -128,7 +209,7 @@ pub fn deliver(rt: &mut Runtime<State>, press: keys::Press, down: bool, repeat: 
 mod tests {
     use std::sync::Arc;
 
-    use herdr_frontend::link::Out;
+    use herdr_frontend::link::{Fake, Out};
     use herdr_frontend::mobile::{Device, Machines};
     use herdr_frontend::{app, fixtures};
     use rune::Env;
@@ -173,5 +254,127 @@ mod tests {
 
         assert!(!first.is_empty());
         assert_eq!(second.last(), first.last());
+    }
+
+    const MACHINES: &str = r#"{
+        "list": [{"name": "MacBook", "host": "127.0.0.1", "port": 1, "user": "eli"}],
+        "last": "MacBook"
+    }"#;
+
+    fn session(name: &str, machines: &str) -> (Session, Runtime<State>, Fake) {
+        let dir = std::env::temp_dir().join(format!("horde-session-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        std::fs::write(dir.join("state/machines.json"), machines).unwrap();
+        let (session, _, state) = Session::start(Boot::new(&dir, Device::Phone, "a test"));
+        let mut rt = app().headless_runtime((412.0, 915.0), Env::new(true, 2.0));
+        rt.state = state;
+        let fake = fixtures::demo_core();
+        rt.state.connect(Box::new(fake.clone()));
+        State::setup(&mut rt.state, Arc::new(|| {}));
+        rt.state.window_sized(412.0, 915.0);
+        rt.state.settle();
+        frames(&mut rt);
+        (session, rt, fake)
+    }
+
+    fn frames(rt: &mut Runtime<State>) {
+        for _ in 0..3 {
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn file(era: u64) -> Waiting {
+        Waiting::Files {
+            era,
+            address: "t1".into(),
+            uploads: vec![Upload::Bytes {
+                name: "shot.png".into(),
+                data: vec![1].into(),
+            }],
+        }
+    }
+
+    fn toasts(rt: &Runtime<State>) -> Vec<String> {
+        let shown = &rt.state.toasts.shown;
+        shown.iter().map(|t| t.toast.title.clone()).collect()
+    }
+
+    #[test]
+    fn back_in_time_the_core_is_the_same_one() {
+        let (mut session, mut rt, fake) = session("in-time", MACHINES);
+        let attached = fake.core().attaches.len();
+        assert!(attached > 0);
+        assert_eq!(session.leave(&mut rt.state), Core::Kept);
+        assert!(session.away());
+        assert_eq!(
+            fake.core().detached.len(),
+            attached,
+            "every pane detaches as the app leaves"
+        );
+        assert_eq!(session.back(&mut rt.state), Some(Core::Kept));
+        assert_eq!(rt.state.status, Status::Connected);
+        frames(&mut rt);
+        assert_eq!(fake.core().attaches.len(), 2 * attached);
+        assert!(!session.let_go(&mut rt.state), "a timer that fires late");
+        assert_eq!(rt.state.status, Status::Connected);
+        assert_eq!(session.back(&mut rt.state), None);
+    }
+
+    #[test]
+    fn once_let_go_coming_back_connects_again() {
+        let (mut session, mut rt, fake) = session("let-go", MACHINES);
+        session.leave(&mut rt.state);
+        assert!(session.let_go(&mut rt.state));
+        assert_eq!(rt.state.status, Status::Down("in the background".into()));
+        assert!(!session.let_go(&mut rt.state));
+        let attached = fake.core().attaches.len();
+        assert_eq!(session.back(&mut rt.state), Some(Core::LetGo));
+        assert_eq!(rt.state.status, Status::Connecting);
+        assert_eq!(fake.core().attaches.len(), attached);
+    }
+
+    #[test]
+    fn with_no_machine_theres_nothing_to_keep() {
+        let (mut session, mut rt, _) = session("no-machine", "{}");
+        assert_eq!(session.leave(&mut rt.state), Core::LetGo);
+        assert_eq!(session.back(&mut rt.state), Some(Core::LetGo));
+        assert!(!session.away());
+    }
+
+    #[test]
+    fn files_read_while_away_go_once_the_app_is_back_and_connected() {
+        let (mut session, mut rt, fake) = session("files", MACHINES);
+        session.leave(&mut rt.state);
+        session.wait(file(session.era));
+        session.wait(Waiting::Toast {
+            era: session.era,
+            title: "Couldn't send a.heic".into(),
+            body: "It can't be read".into(),
+        });
+        session.unwait(&mut rt);
+        assert!(fake.core().puts.is_empty());
+        assert!(toasts(&rt).is_empty());
+        session.back(&mut rt.state);
+        rt.state.status = Status::Connecting;
+        session.unwait(&mut rt);
+        assert!(fake.core().puts.is_empty());
+        assert_eq!(toasts(&rt), ["Couldn't send a.heic"]);
+        rt.state.status = Status::Connected;
+        assert!(session.unwait(&mut rt));
+        assert!(!session.unwait(&mut rt));
+        assert_eq!(fake.core().puts.len(), 1);
+    }
+
+    #[test]
+    fn files_picked_for_another_machine_are_dropped() {
+        let (mut session, mut rt, fake) = session("other-machine", MACHINES);
+        let era = session.era;
+        session.era += 1;
+        session.wait(file(era));
+        session.unwait(&mut rt);
+        assert!(fake.core().puts.is_empty());
+        assert!(session.waiting.is_empty());
     }
 }
