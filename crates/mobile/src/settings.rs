@@ -342,6 +342,7 @@ pub fn carry_out(act: &Act, s: &mut State) -> Option<String> {
             if let Some(mobile) = s.mobile.as_mut() {
                 mobile.connect(name);
             }
+            s.mobile_save_machines();
         }
         _ => {}
     }
@@ -643,6 +644,32 @@ mod tests {
         assert!(!session.delete_machine(&mut state, "devbox"));
         assert!(session.delete_machine(&mut state, "Laptop"));
         assert!(state.mobile().unwrap().machines.list.is_empty());
+    }
+
+    #[test]
+    fn a_machine_picked_again_is_the_one_connected_to_at_the_next_launch() {
+        use herdr_frontend::mobile::{Device, Machines, machines};
+
+        let folder = Folder::new("picked");
+        let mut saved = Machines::default();
+        for name in ["devbox", "MacBook"] {
+            saved.add(name, "eli@127.0.0.1:1").unwrap();
+            saved.pin(name, "ssh-ed25519 AAAA");
+        }
+        saved.last = Some("MacBook".into());
+        std::fs::create_dir_all(folder.0.join("state")).unwrap();
+        std::fs::write(folder.0.join("state/machines.json"), saved.to_json()).unwrap();
+        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+        let home = boot.home.clone();
+        let (_session, _, mut state) = Session::start(boot);
+
+        carry_out(&Act::Connect("devbox".into()), &mut state);
+        let last = || Machines::from_json(&home.read(machines::FILE).unwrap()).last;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while last().as_deref() != Some("devbox") && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(last().as_deref(), Some("devbox"));
     }
 
     #[test]

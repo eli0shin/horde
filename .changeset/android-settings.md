@@ -1,4 +1,5 @@
 ---
+"Horde": patch
 ---
 
-Horde on Android has its settings, font and machine screens; nothing ships yet.
+On iPhone and iPad, Horde opens on the machine you last tapped in Machines, even one you had connected to before.
