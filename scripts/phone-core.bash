@@ -15,11 +15,11 @@ phone_core_start() {
     )
     mkdir -p "$scratch"/core/{state,config,run,data,cache} "$scratch/home" "$scratch/ssh"
     chmod 700 "$scratch/core/run"
-    terminal=$(env "${core_env[@]}" python3 -I scripts/phone_seed_core.py "$hc" "$scratch/home") ||
+    terminal=$(timeout 60 env "${core_env[@]}" python3 -I scripts/phone_seed_core.py "$hc" "$scratch/home") ||
         { echo "$name: seeding the core failed" >&2; return 1; }
 }
 
-hcx() { env "${core_env[@]}" "$hc" "$@"; }
+hcx() { timeout 20 env "${core_env[@]}" "$hc" "$@"; }
 
 phone_core_sshd() {
     ssh-keygen -q -t ed25519 -N '' -f "$scratch/ssh/host_key"
@@ -38,7 +38,7 @@ StrictModes no
 AllowUsers $(id -un)
 CONFIG
     /usr/sbin/sshd -f "$scratch/ssh/sshd_config" -E "$out/sshd.log" || { echo 'sshd did not start' >&2; return 1; }
-    ssh -i "$scratch/ssh/app_key" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes \
+    timeout 30 ssh -i "$scratch/ssh/app_key" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes \
         127.0.0.1 "$(printf '%q ' env "${core_env[@]}" "$hc" ls --json)" >/dev/null ||
         { echo 'ssh to the private sshd failed' >&2; return 1; }
 }
@@ -62,12 +62,8 @@ phone_core_attached() {
 }
 
 phone_core_printed() {
-    for _ in $(seq 30); do
-        hcx read "$terminal" >"$out/terminal.txt" 2>/dev/null
-        grep -qx "$1" "$out/terminal.txt" && return 0
-        sleep 1
-    done
-    return 1
+    hcx read "$terminal" >"$out/terminal.txt" 2>/dev/null
+    grep -qx "$1" "$out/terminal.txt"
 }
 
 phone_core_stop() {

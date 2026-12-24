@@ -7,7 +7,7 @@ usage() { echo 'usage: scripts/android-emulator APK OUT  (HERDR_TEST_HC names he
     { echo 'android-emulator needs x86_64 Linux with a writable /dev/kvm.' >&2; exit 1; }
 sdk=${ANDROID_HOME:?ANDROID_HOME names the Android SDK}
 cd "$(dirname "$0")/.." || exit 1
-apk=$(realpath "$1") || usage
+apk=$(realpath -e "$1") || usage
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 hc=${HERDR_TEST_HC:?HERDR_TEST_HC names herdr-core}
@@ -20,106 +20,155 @@ source scripts/phone-core.bash
 
 start=$SECONDS
 : >"$out/times.tsv"
-mark() { printf '%s\t%s\n' "$1" "$((SECONDS - start))" >>"$out/times.tsv"; echo "== $1 at $((SECONDS - start)) s"; }
+say() { printf '[%3d s] %s\n' "$((SECONDS - start))" "$*"; }
+mark() { printf '%s\t%s\n' "$1" "$((SECONDS - start))" >>"$out/times.tsv"; }
 failures=()
-fail() { failures+=("$1"); echo "FAIL: $1" >&2; }
-# Without a device adb waits for one forever.
-adb() { timeout 120 "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
+fail() { failures+=("$1"); say "FAIL: $1"; }
+die() { fail "$1"; exit 1; }
+last_line() { tr '\r' '\n' <"$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-150; }
+
+# Every wait goes through one of these two: a limit in seconds, a line every 5 s, and the reason.
+step() {
+    local what=$1 limit=$2 log=$3 began=$SECONDS pid code
+    shift 3
+    say "$what (at most $limit s)"
+    "$@" >"$log" 2>&1 </dev/null &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if ((SECONDS - began >= limit)); then
+            pkill -P "$pid" 2>/dev/null
+            kill "$pid" 2>/dev/null
+            tail -c 2000 "$log"
+            fail "$what: not done after $limit s"
+            return 1
+        fi
+        sleep 1
+        (((SECONDS - began) % 5 == 0)) && say "  still $what: $(last_line "$log")"
+    done
+    wait "$pid"
+    code=$?
+    ((code == 0)) && return 0
+    tail -c 2000 "$log"
+    fail "$what: exit $code"
+    return 1
+}
+wait_for() {
+    local what=$1 limit=$2 began=$SECONDS
+    shift 2
+    say "waiting for $what (at most $limit s)"
+    until "$@"; do
+        ((SECONDS - began >= limit)) && { fail "$what: not there after $limit s"; return 1; }
+        sleep 1
+        (((SECONDS - began) % 5 == 0)) && say "  still waiting for $what"
+    done
+    return 0
+}
+
+adb() { timeout 20 "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
 shot() {
-    adb exec-out screencap -p >"$out/$1.png" || echo "no screenshot $1" >&2
-    tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
+    adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"
+    timeout 30 tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
 }
 cleanup() {
-    if [[ -n ${emulator:-} ]]; then
+    if [[ -n ${emulator:-} ]] && kill -0 "$emulator" 2>/dev/null; then
         adb logcat -d >"$out/logcat.txt" 2>&1
-        adb emu kill >/dev/null 2>&1
-        timeout 20 tail --pid="$emulator" -f /dev/null || kill -9 "$emulator" 2>/dev/null
-        "$sdk/platform-tools/adb" kill-server >/dev/null 2>&1
+        if ((${#failures[@]})); then
+            say "the app's log:"
+            grep -E ' (Horde|AndroidRuntime|DEBUG|libc) *:' "$out/logcat.txt" | tail -60
+        fi
+        kill "$emulator" 2>/dev/null
+        sleep 2
+        kill -9 "$emulator" 2>/dev/null
+        timeout 5 "$sdk/platform-tools/adb" kill-server >/dev/null 2>&1
     fi
     phone_core_stop
+    say "times: $(tr '\t\n' ' ;' <"$out/times.tsv")"
+    if ((${#failures[@]})); then printf 'android-emulator failed: %s\n' "${failures[@]}"; fi
 }
 trap cleanup EXIT
 
-phone_core_start android 2222 || exit 1
-phone_core_sshd || exit 1
+say 'starting an isolated core behind a private sshd'
+phone_core_start android 2222 || die 'the isolated core did not start'
+phone_core_sshd || die 'the private sshd does not answer'
+# shellcheck disable=SC2154
 phone_app_files "$scratch/app/horde" 10.0.2.2
 mark core
 
 tools=$sdk/cmdline-tools/latest/bin
-"$tools/sdkmanager" --install emulator platform-tools "$image" < <(yes 2>/dev/null) >"$out/sdkmanager.log" 2>&1 ||
-    { tail -c 2000 "$out/sdkmanager.log" >&2; exit 1; }
+install_sdk() { "$tools/sdkmanager" --install emulator platform-tools "$image" < <(yes 2>/dev/null); }
+step 'installing the emulator and its system image' 180 "$out/sdkmanager.log" install_sdk || exit 1
 mark installed
 export ANDROID_AVD_HOME=$scratch/avd
 mkdir -p "$ANDROID_AVD_HOME"
-"$tools/avdmanager" create avd --name horde --package "$image" --device pixel_7 </dev/null >"$out/avd.log" 2>&1 ||
-    { cat "$out/avd.log" >&2; exit 1; }
+step 'creating the device' 30 "$out/avd.log" \
+    "$tools/avdmanager" create avd --name horde --package "$image" --device pixel_7 || exit 1
+
 "$sdk/emulator/emulator" -avd horde -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
-    -gpu swiftshader_indirect -memory 4096 >"$out/emulator.log" 2>&1 &
+    -gpu swiftshader_indirect -memory 4096 >"$out/emulator.log" 2>&1 </dev/null &
 emulator=$!
-booted() { [[ $(timeout 5 "$sdk/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null) == 1* ]]; }
-for _ in $(seq 300); do
-    booted && break
-    kill -0 "$emulator" 2>/dev/null || break
-    sleep 1
-done
-booted || { tail -30 "$out/emulator.log" >&2; echo 'android-emulator: the emulator did not boot' >&2; exit 1; }
+booted() {
+    kill -0 "$emulator" 2>/dev/null || { tail -30 "$out/emulator.log"; die 'the emulator exited while booting'; }
+    [[ $(timeout 5 "$sdk/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null) == 1* ]]
+}
+wait_for 'the emulator to boot' 180 booted || { tail -30 "$out/emulator.log"; exit 1; }
+mark booted
 adb shell settings put global window_animation_scale 0
 adb shell settings put secure show_ime_with_hard_keyboard 1
-mark booted
 
-adb install -r "$apk" >"$out/install.log" 2>&1 || { cat "$out/install.log" >&2; exit 1; }
-adb push "$scratch/app/horde" /data/local/tmp/ >/dev/null && adb shell chmod -R a+rX /data/local/tmp/horde || exit 1
+step 'installing the app' 60 "$out/install.log" \
+    "$sdk/platform-tools/adb" -s emulator-5554 install -r "$apk" || exit 1
+say "seeding the app's machine and key"
+adb push "$scratch/app/horde" /data/local/tmp/ >/dev/null && adb shell chmod -R a+rX /data/local/tmp/horde ||
+    die "pushing the app's files failed"
 adb shell "run-as $app sh -c 'mkdir -p files && cp -r /data/local/tmp/horde files/ && chmod 600 files/horde/state/ssh/id_ed25519'" ||
-    { echo 'android-emulator: seeding the app failed' >&2; exit 1; }
-adb logcat -c
+    die "seeding the app's files failed"
 mark app
 
-launch() {
-    adb shell am start -W -n "$app/.MainActivity" >"$out/$1.txt"
-    for _ in $(seq 120); do
-        drawn=$(adb logcat -d -s Horde | sed -n 's/.*first terminal drawn \([0-9]*\) ms.*/\1/p' | tail -1)
-        [[ -n $drawn ]] && { echo "== $1: first terminal drawn $drawn ms after launch"; return 0; }
-        adb shell pidof "$app" >/dev/null || return 1
-        sleep 1
-    done
+terminal_drawn() {
+    drawn=$(adb logcat -d -s Horde | sed -n 's/.*first terminal drawn \([0-9]*\) ms.*/\1/p' | tail -1)
+    [[ -n $drawn ]] && return 0
+    [[ -n $(adb shell pidof "$app") ]] || { shot crashed; die 'the app is no longer running'; }
     return 1
 }
-launch launch-1 || { shot 01-no-terminal; fail 'the app never drew the terminal'; adb logcat -d -s Horde AndroidRuntime DEBUG | tail -60 >&2; exit 1; }
-printf 'first launch to terminal (ms)\t%s\n' "$drawn" >>"$out/times.tsv"
-phone_core_attached || fail 'the app never sized the terminal'
-sleep 2
+launch() {
+    adb logcat -c
+    say 'launching the app'
+    adb shell am start -W -n "$app/.MainActivity" >"$out/launch-$1.txt" || die 'the app did not start'
+    wait_for 'the app to draw the terminal' 60 terminal_drawn || { shot no-terminal; exit 1; }
+    say "the terminal was drawn $drawn ms after launch"
+    printf 'launch %s to a drawn terminal (ms)\t%s\n' "$1" "$drawn" >>"$out/times.tsv"
+}
+launch 1
+wait_for 'the core to take the size of the app'"'"'s terminal' 10 phone_core_attached
+sleep 1
 shot 01-launched
 
 read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p')
+[[ -n ${height:-} ]] || die 'the emulator has no screen size'
 tap() { adb shell input tap $((width * $1 / 100)) $((height * $2 / 100)); }
 # The Agents drawer opens over the terminal; a tap beside it closes it.
+say 'closing the drawer, then tapping the terminal'
 tap 96 50
 sleep 1
 shot 02-attached
 tap 50 35
 keyboard_up() { [[ $(adb shell dumpsys input_method) == *mInputShown=true* ]]; }
-for _ in $(seq 20); do
-    keyboard_up && break
-    sleep 1
-done
-sleep 2
-keyboard_up || fail 'the on-screen keyboard never came up'
+wait_for 'the on-screen keyboard' 20 keyboard_up
+sleep 1
 shot 03-keyboard
-adb shell dumpsys window InputMethod >"$out/keyboard-window.txt"
+say 'typing a command'
 adb shell input text "'echo horde-\$((6*7))'"
 adb shell input keyevent ENTER
-phone_core_printed "$want" || fail "the core's terminal never printed $want"
-sleep 2
+wait_for "$want in the core's terminal" 20 phone_core_printed "$want"
+sleep 1
 shot 04-typed
 grep -q "$want" "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show $want"
 grep -q 'bash-' "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the shell's prompt"
 mark typed
 
-adb shell am force-stop "$app"
 adb logcat -d >"$out/logcat-1.txt"
-adb logcat -c
-launch launch-2 || fail 'the app never drew the terminal again'
-printf 'second launch to terminal (ms)\t%s\n' "$drawn" >>"$out/times.tsv"
+adb shell am force-stop "$app"
+launch 2
 mark finished
 
 ((${#failures[@]} == 0))
