@@ -352,6 +352,15 @@ pub fn drawer(s: &State, w: f32, cx: &mut Cx<State>) -> El {
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
+        .child(
+            // Rune hands a touch the sidebar doesn't take to whatever is behind it.
+            el().key("mobile-drawer-behind")
+                .absolute(0.0, 0.0)
+                .w(w)
+                .h_full()
+                .on_background_press(|_: &mut State| {})
+                .preserve_focus_on_press(true),
+        )
         .child(crate::view::sidebar::view(s, w, cx))
         .child(
             el().key("mobile-drawer-beside")
