@@ -12,27 +12,16 @@ inputs:
     required: true
   save-cache:
     description: >
-      Whether this job saves the Cargo cache. Only runs on main ever save it: a PR restores main's
-      and saves nothing (docs/ci.md "Caches").
+      Whether this job saves the Cargo cache (.github/actions/rust).
     default: "true"
 
 runs:
   using: composite
   steps:
-    - name: toolchain
-      shell: bash
-      run: |
-        rustup toolchain install
-        pinned=$(rustup show active-toolchain | cut -d' ' -f1)
-        rustup default "$pinned"
-        for toolchain in $(rustup toolchain list --quiet); do
-          [[ $toolchain == "$pinned" ]] || rustup toolchain uninstall "$toolchain"
-        done
-        rustup show
-    - uses: Swatinem/rust-cache@v2
+    - uses: ./.github/actions/rust
       with:
-        shared-key: ${{ inputs.cache }}
-        save-if: ${{ inputs.save-cache == 'true' && github.ref == 'refs/heads/main' }}
+        cache: ${{ inputs.cache }}
+        save-cache: ${{ inputs.save-cache }}
     - name: libghostty-vt cache
       uses: actions/cache@v6
       with:

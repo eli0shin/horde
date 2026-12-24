@@ -17,7 +17,7 @@ before and after ticket 083.
 | `changes` | `ubuntu-latest` | Which of the jobs below this change can affect ([Work avoidance](#work-avoidance)) | none |
 | `check` | `ubuntu-latest` | `just test`: pins, fmt, clippy, the tests, the bindings check | `linux`, saved |
 | `e2e (linux)` | `ubuntu-latest` | `just e2e --app frontend` on a headless sway (`docs/e2e.md`) | `linux`, restored only |
-| `darwin` | `ubuntu-24.04-arm` | `just darwin-check`: clippy for `aarch64-apple-darwin` and a release build of the app, linked against Apple's macOS SDK ([Compiling for macOS on Linux](#compiling-for-macos-on-linux)) | `darwin`, saved |
+| `darwin` | `ubuntu-24.04-arm` | `just darwin-check`: clippy for `aarch64-apple-darwin` and an unoptimized build of the app, linked against Apple's macOS SDK ([Compiling for macOS on Linux](#compiling-for-macos-on-linux)) | `darwin-check`, saved |
 | `macos` (advisory) | `xcode-27` | `just test-build`, `just test`, `just ios-check` (clippy for an iPhone and the simulator, the simulator bundle), then `just e2e --app frontend` in the runner's desktop, alone | `macos-ios`, saved |
 | `ios (simulator)` (advisory) | `ubuntu-24.04-arm` | `just ios-sim-app`, the simulator bundle built on Linux, then `just ios-frostline`: that bundle in [Frostline](https://github.com/Crowd-Volt/frostline), driven against an isolated core ([The iOS simulator on Linux](#the-ios-simulator-on-linux)) | `ios-sim`, saved |
 | `changeset` | `ubuntu-latest` | `changeset status` | none |
@@ -82,7 +82,7 @@ runs it too) and checks the core's terminal and the screen's text (tesseract) fo
 
 `darwin` catches on a Linux runner what only `macos` caught before: code that doesn't compile or
 link for macOS. It runs clippy with warnings as errors for every crate and target, as `just test`
-does on a Mac, then builds the release `horde` binary, so the link against the SDK's framework stubs
+does on a Mac, then builds the `horde` binary, so the link against the SDK's framework stubs
 is checked too. It runs nothing it builds.
 
 - **The SDK** is Apple's, from the Command Line Tools package on Apple's software-update CDN,
@@ -286,13 +286,10 @@ Its three steps each paid for a full compile (25+ minutes on PR #159's run 46794
 
 ## Caches
 
-- **Only `main` saves the Cargo caches.** A PR restores main's and saves nothing, so PRs can't evict
-  main's caches and the total stays around 3 GB: `macos-ios` 1.2 GB (the macOS build and both iOS
-  targets'), `linux` 0.86 GB,
-  plus `darwin` (the `darwin` job's clippy and release build), `ios-sim`
-  (the simulator build on Linux), the libghostty-vt and apt caches. The macOS SDK, the Xcode subset
-  and xtool are never cached. A PR that changes `Cargo.lock`
-  restores main's cache by its prefix and builds only the dependencies that changed.
+- **`main` and each PR save the dependencies they built.** A PR restores its own, else `main`'s, and
+  a release restores and saves them too. Only a run that compiled everything saves, since a cache is
+  saved once per `Cargo.lock`. The packaging checks run on `main` too, to save theirs for every PR:
+  they build without LTO, so they can't share a release's. The macOS SDK, the Xcode subset and xtool are never cached.
 - **Jobs that build the same thing share one cache.** `check` and `e2e (linux)` both use `linux`,
   and `macos` holds both macOS builds and the iOS targets' in `macos-ios`: `just e2e`'s build is a
   subset of `just test`'s, so only `check` and `macos` save them.
@@ -337,7 +334,7 @@ then again with the caches the first run saved, as a PR restores main's.
 | --- | --- | --- |
 | One feature set for `just test` and `just e2e` | macOS e2e build: 4 m 22 s → 1.5 s cold | yes |
 | `ios` as its own job | 9 min out of the macOS job's critical path | until ticket 088 |
-| Caches saved on `main` only, only the pinned rustc in the key | PRs restore main's cache instead of starting cold | yes |
+| Caches saved on `main` only, only the pinned rustc in the key | PRs restore main's cache instead of starting cold | until ticket 152 |
 | apt cache | "Need to get 0 B/21.3 MB": `packages` 10–15 s, and a slow mirror no longer costs minutes | yes |
 | `[profile.test] debug = "line-tables-only"` | warm `cargo test` build: Linux 1 m 17 s → 44 s, macOS 1 m 44 s → 1 m 38 s | yes, in `[profile.dev]` |
 | cargo-nextest | test run: Linux 2 m 02 s → 1 m 28 s, macOS 2 m 19 s → 1 m 51 s | no |

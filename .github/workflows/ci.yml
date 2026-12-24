@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          cache: darwin
+          cache: darwin-check
       - uses: ./.github/actions/darwin-sdk
       - name: just darwin-check
         run: just darwin-check
@@ -97,12 +97,14 @@ jobs:
         uses: ./.github/actions/setup
         with:
           cache: macos-ios
+          save-cache: ${{ env.RUN_MACOS_TESTS == 'true' && env.RUN_IOS == 'true' }}
       - id: build
         name: build (just test-build)
         if: env.RUN_MACOS_TESTS == 'true' || env.RUN_MACOS_E2E == 'true'
         timeout-minutes: 30
         run: just test-build
-      - name: macos (just test)
+      - id: test
+        name: macos (just test)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && env.RUN_MACOS_TESTS == 'true' }}
         timeout-minutes: 45
         run: just test
@@ -113,10 +115,14 @@ jobs:
           name: frames-failures-macos
           path: target/tmp/frames-failures
           if-no-files-found: ignore
-      - name: ios (just ios-check)
+      - id: ios
+        name: ios (just ios-check)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && env.RUN_IOS == 'true' }}
         timeout-minutes: 30
         run: just ios-check
+      - name: everything compiled
+        if: ${{ !cancelled() && steps.test.outcome == 'success' && steps.ios.outcome == 'success' }}
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: e2e (just e2e)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.RUN_MACOS_E2E == 'true' }}
         timeout-minutes: 30
@@ -148,6 +154,8 @@ jobs:
       - name: just ios-sim-app
         timeout-minutes: 30
         run: just ios-sim-app
+      - name: everything compiled
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: frostline
         uses: crowd-volt/frostline@ab05b1d1733e867c6fcd86085d229babbe95edae # v0.2.0
         with:
@@ -183,15 +191,12 @@ jobs:
       - id: emulator-apk
         name: an earlier emulator APK
         run: scripts/android-apk-artifact x86_64
-      - id: phone-apk
-        name: an earlier phone APK
-        run: scripts/android-apk-artifact arm64-v8a
       - uses: ./.github/actions/herdr-core
-        if: steps.emulator-apk.outputs.found == 'true' && steps.phone-apk.outputs.found == 'true'
+        if: steps.emulator-apk.outputs.found == 'true'
       - uses: ./.github/actions/setup
-        if: steps.emulator-apk.outputs.found != 'true' || steps.phone-apk.outputs.found != 'true'
+        if: steps.emulator-apk.outputs.found != 'true'
         with:
-          cache: android
+          cache: android-x86_64
       - name: packages
         uses: ./.github/actions/packages
         with:
@@ -199,6 +204,8 @@ jobs:
       - name: just android-apk x86_64
         if: steps.emulator-apk.outputs.found != 'true'
         run: just android-apk x86_64
+      - name: everything compiled
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: keep the emulator APK
         if: steps.emulator-apk.outputs.found != 'true'
         uses: actions/upload-artifact@v4
@@ -221,6 +228,27 @@ jobs:
           path: target/android-emulator/
           if-no-files-found: ignore
           retention-days: 14
+
+  android-phone:
+    name: android (phone)
+    needs: android
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: phone-apk
+        name: an earlier phone APK
+        run: scripts/android-apk-artifact arm64-v8a
+      - uses: ./.github/actions/setup
+        if: steps.phone-apk.outputs.found != 'true'
+        with:
+          cache: android-arm64
       - name: just android-check
         if: steps.phone-apk.outputs.found != 'true'
         run: just android-check
