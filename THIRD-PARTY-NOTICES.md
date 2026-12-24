@@ -136,8 +136,9 @@ Ported, and modified for Rust and Rune:
 
 ## libghostty-vt and what it links (statically linked into every build)
 
-`crates/ghostty-vt-sys/build.rs` downloads Ghostty's prebuilt libghostty-vt 1.0.2 xcframework and
-links its static library into the binary. The library is Ghostty (MIT, above), plus the
+`crates/ghostty-vt-sys/build.rs` links the static library of libghostty-vt 1.0.2 into the binary:
+from Ghostty's prebuilt xcframework on macOS and iOS, and on Linux and Android from this
+repository's `libghostty-vt-1.0.2-1` release, built from Ghostty's source with Zig 0.17.1. The library is Ghostty (MIT, above), plus the
 third-party code Ghostty lists as linked into it
 ([`deps/libghostty-vt-third-party.json`](https://github.com/ghostty-org/ghostty/blob/573c4a21e02311ae87844af26b6a7a179f82858e/deps/libghostty-vt-third-party.json))
 and Zig's compiler runtime:

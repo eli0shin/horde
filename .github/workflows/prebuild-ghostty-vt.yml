@@ -1,0 +1,49 @@
+name: prebuild ghostty-vt
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The pre-release to publish to, such as libghostty-vt-1.0.2-1 (PREBUILT_RELEASE in crates/ghostty-vt-sys/build.rs).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        target: [x86_64-linux-gnu, aarch64-linux-gnu, x86_64-linux-android.33, aarch64-linux-android.33]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: build
+        run: |
+          export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724
+          scripts/prebuild-ghostty-vt ${{ matrix.target }} target/prebuilt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghostty-vt-${{ matrix.target }}
+          path: target/prebuilt/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: prebuilt
+          merge-multiple: true
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release create "$TAG" prebuilt/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "$TAG" --notes "libghostty-vt's static library for Horde's Linux and Android builds, built from Ghostty's source by scripts/prebuild-ghostty-vt. Not a Horde release."

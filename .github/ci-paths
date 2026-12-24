@@ -8,6 +8,7 @@ scripts/ci-affected                                 all
 .github/workflows/changeset-check.yml               none
 .github/workflows/package-linux.yml                 none
 .github/workflows/package-macos.yml                 none
+.github/workflows/prebuild-ghostty-vt.yml           none
 .github/workflows/release-artifacts.yml             none
 .github/workflows/rerun-unacquired.yml              none
 .github/workflows/version-check.yml                 none
@@ -20,12 +21,11 @@ rust-toolchain.toml                                 all
 justfile                                            all
 crates/*/Cargo.toml                                 all
 crates/*/build.rs                                   all
-.gitignore                                          tagged-build
+.gitignore                                          none
 
 scripts/check-rune-pins                             linux macos
 scripts/check_rune_pins.py                          linux macos
 scripts/sync-version                                linux macos
-scripts/check-tagged-build                          tagged-build
 scripts/headless-wayland                            linux-e2e
 scripts/bundle-ios                                  ios
 scripts/ios-frostline                               ios

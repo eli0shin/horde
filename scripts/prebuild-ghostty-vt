@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage='usage: scripts/prebuild-ghostty-vt x86_64-linux-gnu|aarch64-linux-gnu|x86_64-linux-android.33|aarch64-linux-android.33 <out-dir>  (on x86_64 Linux; Android needs ANDROID_NDK_HOME)'
+(($# == 2)) || { echo "$usage" >&2; exit 2; }
+[[ $(uname -s)-$(uname -m) == Linux-x86_64 ]] || { echo "$usage" >&2; exit 2; }
+target=$1
+[[ $target != *android* || -d ${ANDROID_NDK_HOME:-} ]] || { echo "$usage" >&2; exit 2; }
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+
+version=1.0.2
+zig=zig-x86_64-linux-0.17.1
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fetch() {
+    curl -fsSL --retry 3 "$1/$2" -o "$tmp/$2"
+    echo "$3  $tmp/$2" | sha256sum -c - >&2
+    tar -xf "$tmp/$2" -C "$tmp"
+}
+ghostty=https://release.files.ghostty.org/libghostty-vt/$version
+fetch "$ghostty" "libghostty-vt-$version.tar.gz" 1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e
+fetch "$ghostty" "libghostty-vt-$version-deps.tar.gz" c56156dbea82fdf71f13bf0d704cdf4393b6a04208d7f9691e0d7f60c7f9ca4d
+fetch https://ziglang.org/download/0.17.1 "$zig.tar.xz" 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+
+(cd "$tmp/libghostty-vt-$version" &&
+    GIT_DIR="$tmp/no-git-repository" ZIG_GLOBAL_CACHE_DIR="$tmp/zig-cache" "$tmp/$zig/zig" build \
+        --prefix "$tmp/built" --system "$tmp/libghostty-vt-$version-deps" \
+        -Doptimize=ReleaseFast -Dcpu=baseline "-Dtarget=$target")
+
+name=libghostty-vt-$version-$target
+stage=$tmp/stage
+mkdir -p "$stage/lib" "$stage/licenses"
+cp "$tmp/built/lib/libghostty-vt.a" "$stage/lib/"
+cp -R "$tmp/built/include" "$stage/"
+cp licenses/{Ghostty-MIT,highway-,simdutf-,translate-c-MIT,uucode-,wuffs-,Zig-MIT,musl-COPYRIGHT}* "$stage/licenses/"
+
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$stage" -cf - include lib licenses |
+    xz -9e >"$out/$name.tar.xz"
+(cd "$out" && sha256sum "$name.tar.xz" | tee "$name.tar.xz.sha256")

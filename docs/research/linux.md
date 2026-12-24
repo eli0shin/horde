@@ -691,7 +691,7 @@ fc-list 'Operator Mono' style   # Operator Mono is already in ~/.local/share/fon
 # Each branch.
 git clone https://github.com/eli0shin/horde && cd horde   # or git fetch
 git switch <branch>
-just test          # the first build also builds libghostty-vt with the pinned Zig, once
+just test          # the first build also downloads our prebuilt libghostty-vt, once
 just run           # the window, on the default core
 ln -sfn "$PWD/target/debug/horde" ~/.local/bin/horde            # for the CLI
 ln -sfn "$PWD/target/debug/horde" ~/.local/bin/herdr-frontend   # and the tools

@@ -188,9 +188,10 @@ the generated `bindings.rs` for each pinned release, and have CI regenerate it a
 diff. That keeps libclang out of normal builds. At startup, check `ghostty_build_info()` against
 the header version (`stability.md` "Checking the Version").
 
-**Linux: build from source with Zig.** CI runs on Linux (`AGENTS.md` "Scope"), and the release
-has no prebuilt Linux library, so `ghostty-vt-sys` builds one there from the source tarball and
-the deps tarball of the same version (checksums above), with Zig 0.17.1. Major and minor must
+**Linux and Android: our own prebuilt copy.** The release has no prebuilt library for either, so
+`scripts/prebuild-ghostty-vt` builds one for each target, once per version, from the source tarball
+and the deps tarball (checksums above), with Zig 0.17.1. Every build downloads those copies from
+this repository's `libghostty-vt-1.0.2-1` pre-release. Major and minor must
 match the release's `minimum_zig_version` (0.17.0) exactly, and any 0.17 patch works. Zig comes
 from `ziglang.org/download/0.17.1`, checked against the SHA-256 in Zig's `download/index.json`.
 The build is the one `ghostty:PACKAGING-LIBGHOSTTY.md` "Building libghostty-vt" gives:
@@ -212,12 +213,17 @@ out everywhere (nothing uses it).
 not a git submodule. Move to later 1.x releases on purpose. They only add API.
 
 The pins (version, URLs, SHA-256s, and Zig's) are fixed, and the downloads cache outside
-`target/`. The macOS slice is thinned to the target architecture; on Linux the source builds once
-into that cache. Zig runs with no git repository: the library's version always comes from
+`target/`. The macOS slice is thinned to the target architecture. Zig runs with no git repository: the library's version always comes from
 `LIB_VERSION`, but with a repository around the source the build also checks any `vX.Y.Z` tag at
 HEAD against Ghostty's app version in `build.zig.zon` and stops when they differ, which stopped it
-at one of our release tags. CI's `tagged-build` job builds it in a copy of the tree tagged
-`v9.9.9`. To bump, change the pins, run `just bindings`, and commit both.
+at one of our release tags. To bump:
+
+1. Change the version and pins in `scripts/prebuild-ghostty-vt`, and push the branch.
+2. Run the `prebuild ghostty-vt` workflow on it with a new tag (`gh workflow run
+   prebuild-ghostty-vt.yml --ref <branch> -f tag=libghostty-vt-<version>-1`).
+3. Change the version and pins in `crates/ghostty-vt-sys/build.rs`, with the new pre-release's
+   SHA-256s.
+4. Run `just bindings`, and commit it all.
 
 Don't copy either reference pin:
 

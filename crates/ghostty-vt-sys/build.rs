@@ -18,50 +18,41 @@ const XCFRAMEWORK: Download = Download {
     base: RELEASE,
     sha256: "15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6",
 };
-const SOURCE: Download = Download {
-    file: "libghostty-vt-1.0.2.tar.gz",
-    base: RELEASE,
-    sha256: "1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e",
-};
-const DEPS: Download = Download {
-    file: "libghostty-vt-1.0.2-deps.tar.gz",
-    base: RELEASE,
-    sha256: "c56156dbea82fdf71f13bf0d704cdf4393b6a04208d7f9691e0d7f60c7f9ca4d",
-};
+const ANDROID_API: u32 = 33;
 
-const ZIG_VERSION: &str = "0.17.1";
-const ZIG_BASE: &str = "https://ziglang.org/download/0.17.1";
-const ZIG: &[(&str, Download)] = &[
+const PREBUILT_RELEASE: &str =
+    "https://github.com/eli0shin/horde/releases/download/libghostty-vt-1.0.2-1";
+const PREBUILT: &[(&str, Download)] = &[
     (
-        "x86_64-linux",
+        "x86_64-linux-gnu",
         Download {
-            file: "zig-x86_64-linux-0.17.1.tar.xz",
-            base: ZIG_BASE,
-            sha256: "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+            file: "libghostty-vt-1.0.2-x86_64-linux-gnu.tar.xz",
+            base: PREBUILT_RELEASE,
+            sha256: "97784d63a25ab8e9edefc0e975185b49c839546da042043f7a3b8d21efc353ae",
         },
     ),
     (
-        "aarch64-linux",
+        "aarch64-linux-gnu",
         Download {
-            file: "zig-aarch64-linux-0.17.1.tar.xz",
-            base: ZIG_BASE,
-            sha256: "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+            file: "libghostty-vt-1.0.2-aarch64-linux-gnu.tar.xz",
+            base: PREBUILT_RELEASE,
+            sha256: "5336aa5ed36a11328536df74f4f1b81c495e6f7c92d3e75b4e2cd5e827c644f5",
         },
     ),
     (
-        "aarch64-macos",
+        "x86_64-linux-android.33",
         Download {
-            file: "zig-aarch64-macos-0.17.1.tar.xz",
-            base: ZIG_BASE,
-            sha256: "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
+            file: "libghostty-vt-1.0.2-x86_64-linux-android.33.tar.xz",
+            base: PREBUILT_RELEASE,
+            sha256: "2d0cafd76bd1e55350f5588275af5ef4f521bbf3ee58ff847001ab802745677b",
         },
     ),
     (
-        "x86_64-macos",
+        "aarch64-linux-android.33",
         Download {
-            file: "zig-x86_64-macos-0.17.1.tar.xz",
-            base: ZIG_BASE,
-            sha256: "9af07b20319fbd0c92ee46ad23e81d6a782b1aaea2cfb8dcbff35f1d2c7ddbb7",
+            file: "libghostty-vt-1.0.2-aarch64-linux-android.33.tar.xz",
+            base: PREBUILT_RELEASE,
+            sha256: "13471d277c33e7b10deec9b3401523ada5c15478a9e219647a0dafa13454b226",
         },
     ),
 ];
@@ -83,9 +74,11 @@ fn main() {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let headers = match os.as_str() {
         "macos" => link_xcframework(&cache, &out, &lib),
-        "linux" => link_source_build(&cache, &out, &lib),
+        "linux" | "android" => link_prebuilt(&cache, &out, &lib),
         "ios" => link_ios_slice(&cache, &out, &lib),
-        other => panic!("ghostty-vt-sys links libghostty-vt on macOS, iOS and Linux, not {other}"),
+        other => panic!(
+            "ghostty-vt-sys links libghostty-vt on macOS, iOS, Linux and Android, not {other}"
+        ),
     };
 
     println!("cargo:rustc-link-search=native={}", lib.display());
@@ -147,76 +140,34 @@ fn link_ios_slice(cache: &Path, out: &Path, lib: &Path) -> PathBuf {
     slice.join("Headers")
 }
 
-fn link_source_build(cache: &Path, out: &Path, lib: &Path) -> PathBuf {
+fn link_prebuilt(cache: &Path, out: &Path, lib: &Path) -> PathBuf {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
-    let abi = env::var("CARGO_CFG_TARGET_ENV").unwrap();
-    assert!(
-        matches!(arch.as_str(), "x86_64" | "aarch64") && matches!(abi.as_str(), "gnu" | "musl"),
-        "ghostty-vt-sys builds libghostty-vt for x86_64 and aarch64 Linux (gnu or musl), not {arch}-{abi}"
-    );
-    let target = format!("{arch}-linux-{abi}");
-    let tree = cache.join(format!(
-        "libghostty-vt-{VERSION}-zig-{ZIG_VERSION}-{target}"
-    ));
-    if !tree.join("lib/libghostty-vt.a").exists() {
-        build_from_source(cache, out, &target, &tree);
-    }
+    let target = if env::var("CARGO_CFG_TARGET_OS").unwrap() == "android" {
+        format!("{arch}-linux-android.{ANDROID_API}")
+    } else {
+        format!("{arch}-linux-{}", env::var("CARGO_CFG_TARGET_ENV").unwrap())
+    };
+    let (_, download) = PREBUILT
+        .iter()
+        .find(|(key, _)| *key == target)
+        .unwrap_or_else(|| {
+            panic!(
+                "no prebuilt libghostty-vt for {target} (scripts/prebuild-ghostty-vt makes them)"
+            )
+        });
+    let archive = fetch(cache, download);
+    let dest = fresh_dir(&out.join("prebuilt"));
+    run(Command::new("tar")
+        .arg("-xf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&dest));
     fs::copy(
-        tree.join("lib/libghostty-vt.a"),
+        dest.join("lib/libghostty-vt.a"),
         lib.join("libghostty-vt.a"),
     )
     .unwrap();
-    tree.join("include")
-}
-
-fn build_from_source(cache: &Path, out: &Path, target: &str, tree: &Path) {
-    let host = env::var("HOST").unwrap();
-    let host_arch = host.split('-').next().unwrap();
-    let host_os = if host.contains("-linux") {
-        "linux"
-    } else if host.contains("-apple-darwin") {
-        "macos"
-    } else {
-        panic!("no pinned Zig for the build machine {host}")
-    };
-    let zig_key = format!("{host_arch}-{host_os}");
-    let (_, zig) = ZIG
-        .iter()
-        .find(|(key, _)| *key == zig_key)
-        .unwrap_or_else(|| panic!("no pinned Zig for the build machine {zig_key}"));
-
-    let work = fresh_dir(&out.join("libghostty-vt-build"));
-    for download in [zig, &SOURCE, &DEPS] {
-        let archive = fetch(cache, download);
-        run(Command::new("tar")
-            .arg("-xf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&work));
-    }
-    let zig = work.join(zig.file.trim_end_matches(".tar.xz")).join("zig");
-    let source = work.join(format!("libghostty-vt-{VERSION}"));
-    let deps = work.join(format!("libghostty-vt-{VERSION}-deps"));
-
-    let name = tree.file_name().unwrap().to_str().unwrap();
-    let part = tree.with_file_name(format!("{name}.{}.part", std::process::id()));
-    let _ = fs::remove_dir_all(&part);
-    println!("cargo:warning=building libghostty-vt {VERSION} for {target} with Zig {ZIG_VERSION}");
-    run(Command::new(&zig)
-        .arg("build")
-        .arg("--prefix")
-        .arg(&part)
-        .arg("--system")
-        .arg(&deps)
-        .args(["-Doptimize=ReleaseFast", "-Dcpu=baseline"])
-        .arg(format!("-Dtarget={target}"))
-        .current_dir(&source)
-        .env("ZIG_GLOBAL_CACHE_DIR", work.join("zig-global-cache"))
-        .env("GIT_DIR", work.join("no-git-repository")));
-    if fs::rename(&part, tree).is_err() {
-        let _ = fs::remove_dir_all(&part);
-    }
-    let _ = fs::remove_dir_all(&work);
+    dest.join("include")
 }
 
 fn cache_dir() -> PathBuf {

@@ -10,12 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAP = ROOT / ".github" / "ci-paths"
 
-PARTS = ["linux", "linux-e2e", "macos", "macos-e2e", "ios", "tagged-build", "darwin"]
+PARTS = ["linux", "linux-e2e", "macos", "macos-e2e", "ios", "darwin"]
 
 RESULTS = {
     "linux": ("check", None),
     "linux-e2e": ("e2e (linux)", None),
-    "tagged-build": ("tagged-build", None),
     "darwin": ("darwin", None),
     "macos": ("macos", "macos (just test)"),
     "macos-e2e": ("macos", "e2e (just e2e)"),

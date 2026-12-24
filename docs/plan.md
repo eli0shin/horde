@@ -20,7 +20,7 @@ Scope rules are in `AGENTS.md`.
   (focus, zoom, active tab, recents, seen) stays in Horde's own home, never in shared
   state. Protocol rules 1-10 (`herdr-core-protocol.md` "The rules in one place") are binding.
 - **Terminals:** libghostty-vt 1.0.2, from the pinned and checksummed xcframework (macOS slice,
-  no Zig; CI's Linux runner builds the release's source with the pinned Zig), behind our own
+  no Zig; on Linux and Android our own prebuilt copy), behind our own
   bindings. Each terminal runs on its own worker thread and
   hands out one snapshot per frame. We draw it ourselves, first on `rune::grid`. Cell metrics
   are Ghostty's, computed in whole device pixels. Ligatures are off.

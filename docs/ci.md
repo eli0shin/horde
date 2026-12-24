@@ -17,7 +17,6 @@ before and after ticket 083.
 | `changes` | `ubuntu-latest` | Which of the jobs below this change can affect ([Work avoidance](#work-avoidance)) | none |
 | `check` | `ubuntu-latest` | `just test`: pins, fmt, clippy, the tests, the bindings check | `linux`, saved |
 | `e2e (linux)` | `ubuntu-latest` | `just e2e --app frontend` on a headless sway (`docs/e2e.md`) | `linux`, restored only |
-| `tagged-build` | `ubuntu-latest` | `just tagged-build`: libghostty-vt's Zig build at a release tag | `tagged-build` |
 | `darwin` | `ubuntu-24.04-arm` | `just darwin-check`: clippy for `aarch64-apple-darwin` and a release build of the app, linked against Apple's macOS SDK ([Compiling for macOS on Linux](#compiling-for-macos-on-linux)) | `darwin`, saved |
 | `macos` (advisory) | `xcode-27` | `just test-build`, `just test`, `just ios-check` (clippy for an iPhone and the simulator, the simulator bundle), then `just e2e --app frontend` in the runner's desktop, alone | `macos-ios`, saved |
 | `ios (simulator)` (advisory) | `ubuntu-24.04-arm` | `just ios-sim-app`, the simulator bundle built on Linux, then `just ios-frostline`: that bundle in [Frostline](https://github.com/Crowd-Volt/frostline), driven against an isolated core ([The iOS simulator on Linux](#the-ios-simulator-on-linux)) | `ios-sim`, saved |
@@ -44,7 +43,7 @@ window's capture took seconds and now and then failed
 ## The macos job is advisory
 
 GitHub's macOS arm64 runners often never start a job ([Jobs GitHub never started](#jobs-github-never-started)),
-so a merge waits on the Linux jobs alone: `check`, `e2e (linux)`, `tagged-build` and `darwin`. The
+so a merge waits on the Linux jobs alone: `check`, `e2e (linux)` and `darwin`. The
 repository has no branch protection, so "advisory" means whoever merges doesn't wait for `macos`, and
 no job and no release needs it. It still runs on every PR and on `main` when a runner picks it up,
 it's still re-run when GitHub never started it, and a failure in it is a failure to fix: it's the
@@ -136,7 +135,7 @@ once merged and can't be tried on a PR; its tests, which `just test` runs, take 
 ## Work avoidance
 
 A change runs only the work it can affect: a docs change runs nothing, an iOS-only change no
-scenarios, an app change no tagged build. Ticket 093 added it after PR #173, two shell scripts
+scenarios. Ticket 093 added it after PR #173, two shell scripts
 nothing in CI runs, started every job, and its `macos` job waited for the one macOS runner the
 release's TestFlight job held.
 
@@ -151,7 +150,6 @@ until someone maps it. The parts:
 | `macos` | the `macos` job's `just test`, after its `just test-build` |
 | `macos-e2e` | the `macos` job's scenarios, after its `just test-build` |
 | `ios` | the `macos` job's `just ios-check` |
-| `tagged-build` | the `tagged-build` job |
 | `darwin` | the `darwin` job |
 
 The rules of thumb:
@@ -160,7 +158,7 @@ The rules of thumb:
   manifests and lock, the toolchain pin, the `justfile` (every job parses it), each crate's
   manifest (Cargo unifies features across the workspace) and build script, and the libghostty-vt
   bindings, which every build links.
-- **The app and the crates under it** run everything but the tagged build, the iOS app included.
+- **The app and the crates under it** run everything, the iOS app included.
   So do the assets (embedded and read by the tests) and `install.sh` (embedded for the update).
 - **Code only one platform compiles** runs that platform's parts.
 - **Tests and examples** run `just test` on both, not the scenarios or iOS; the scenarios and
@@ -291,7 +289,7 @@ Its three steps each paid for a full compile (25+ minutes on PR #159's run 46794
 - **Only `main` saves the Cargo caches.** A PR restores main's and saves nothing, so PRs can't evict
   main's caches and the total stays around 3 GB: `macos-ios` 1.2 GB (the macOS build and both iOS
   targets'), `linux` 0.86 GB,
-  `tagged-build` 0.34 GB, plus `darwin` (the `darwin` job's clippy and release build), `ios-sim`
+  plus `darwin` (the `darwin` job's clippy and release build), `ios-sim`
   (the simulator build on Linux), the libghostty-vt and apt caches. The macOS SDK, the Xcode subset
   and xtool are never cached. A PR that changes `Cargo.lock`
   restores main's cache by its prefix and builds only the dependencies that changed.

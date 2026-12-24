@@ -255,8 +255,7 @@ There's no signing on Linux. The checksum comes from the same release, which is 
 other Linux tools' installs have (`docs/research/linux.md` "Auto-update and `install.sh`").
 
 The release notes get an **Install on Linux** section beside the macOS one. The Linux build
-needs no secrets. It builds at the release's tag, so libghostty-vt's Zig build must not read our
-git state; CI's `tagged-build` job checks that ([`terminal-rendering.md`](research/terminal-rendering.md) §1).
+needs no secrets. It builds at the release's tag.
 Every PR that changes what goes into the tarball builds it too, and uploads nothing.
 
 ### TestFlight
