@@ -217,20 +217,22 @@ press() {
 back() { adb shell input keyevent BACK; }
 
 say 'opening Settings from the sidebar'
-sleep 1
-adb shell input tap $((width * 80 / 100)) $((height * 134 / 1000))
+tap_thousandths() { adb shell input tap $((width * $1 / 1000)) $((height * $2 / 1000)); }
+tap_thousandths 78 135
+wait_for 'the sidebar on the screen' 10 screen_shows 05-sidebar 'No agent status' || { shot stuck; exit 1; }
+tap_thousandths 805 134
 await 'Font Size'
 await '12.5 pt'
-shot 05-settings
+shot 06-settings
 press Font
 await 'Add from Files…'
 await 'JetBrains Mono'
-shot 06-font
+shot 07-font
 back
 press Machines
 await 'Add Machine'
 await "$(id -un)@10.0.2.2:2222 · Connected"
-shot 07-machines
+shot 08-machines
 say 'adding a machine through the form'
 press 'Add Machine'
 press field:Name
@@ -239,7 +241,7 @@ for value in devbox "$(id -un)" 10.0.2.2 2222; do
     await "$value"
     [[ $value == 2222 ]] || adb shell input keyevent TAB
 done
-shot 08-machine-form
+shot 09-machine-form
 press Add
 await 'Edit devbox'
 say 'connecting to it'
@@ -255,7 +257,7 @@ PY
 }
 wait_for 'the app to pin the new machine'"'"'s host key' 20 new_machine_connected || { shot stuck; exit 1; }
 await "$(id -un)@10.0.2.2:2222 · Connected"
-shot 09-machine-connected
+shot 10-machine-connected
 mark connected
 say 'making the font larger'
 cols=$(phone_core_cols)
@@ -264,11 +266,11 @@ for size in 13 13.5 14 14.5; do
     press Larger
     await "$size pt"
 done
-shot 10-font-size
+shot 11-font-size
 back
 narrower() { local now; now=$(phone_core_cols) && ((now > 0 && now < cols)); }
 wait_for "the core's terminal to have fewer than $cols columns" 20 narrower
-shot 11-larger-terminal
+shot 12-larger-terminal
 mark finished
 
 ((${#failures[@]} == 0))
