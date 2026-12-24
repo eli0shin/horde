@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.20.0
+
+### Minor Changes
+
+- [#281](https://github.com/eli0shin/horde/pull/281) [`d426fbc`](https://github.com/eli0shin/horde/commit/d426fbc2d48d2350dfbddf56f245e43f0d8cdeb8) Thanks [@eli0shin](https://github.com/eli0shin)! - On Android, one Back opens the Agents sidebar, or closes what's open over the terminal, even with the on-screen keyboard up. The keyboard stays up as the sidebar opens and closes, as on iPhone, and the key bar's keyboard button puts it away.
+
 ## 0.19.0
 
 ### Minor Changes
