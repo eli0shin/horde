@@ -2812,6 +2812,13 @@ impl State {
         self.apply_ui(tx);
     }
 
+    pub fn laid_out_as(&mut self, shown: &State) {
+        self.window_points = shown.window_points;
+        self.column = shown.column;
+        self.scale = shown.scale;
+        self.rebar();
+    }
+
     fn rebar(&mut self) -> bool {
         let Some(column) = self.column else {
             return false;

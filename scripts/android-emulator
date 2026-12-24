@@ -262,6 +262,7 @@ wait_for 'the app to pin the new machine'"'"'s host key' 20 new_machine_connecte
 await "$(id -un)@10.0.2.2:2222 · Connected"
 shot 10-machine-connected
 mark connected
+wait_for "the new connection to give the terminal the app's size" 20 phone_core_attached || { shot stuck; exit 1; }
 say 'making the font larger'
 cols=$(phone_core_cols)
 back
