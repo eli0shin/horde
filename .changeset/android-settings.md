@@ -1,5 +1,5 @@
 ---
-"herdr-frontend": patch
+"herdr-frontend": minor
 ---
 
-On iPhone and iPad, Horde opens on the machine you last tapped in Machines, even one you had connected to before.
+Horde for Android has Settings: pick a font or add one from your files, change the font size, and add, edit, delete and connect to machines.
