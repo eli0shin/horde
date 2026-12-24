@@ -113,6 +113,25 @@ ios-check:
     IPHONEOS_DEPLOYMENT_TARGET=$(scripts/bundle-ios deployment-target) cargo clippy --locked -p herdr-frontend-ios --target aarch64-apple-ios-sim -- -D warnings
     scripts/bundle-ios sim >/dev/null
 
+# Check that the Android app builds for a phone, and print the APK's path.
+android-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rustup target add aarch64-linux-android
+    env=$(scripts/android-env)
+    while IFS== read -r key value; do export "$key=$value"; done <<<"$env"
+    cargo clippy --locked -p herdr-frontend-android --target aarch64-linux-android -- -D warnings
+    scripts/bundle-android arm64-v8a
+
+# Build the Android APK into target/android: `arm64-v8a` for a phone, `x86_64` for the emulator (`--release` for a release build).
+android-apk abi="arm64-v8a" *args:
+    rustup target add {{ if abi == "x86_64" { "x86_64-linux-android" } else { "aarch64-linux-android" } }}
+    scripts/bundle-android {{quote(abi)}} {{args}}
+
+# Drive an x86_64 APK in an Android emulator on x86_64 Linux, against an isolated core over a local sshd, as CI's `android` does.
+android-emulator apk="target/android/horde-x86_64-debug.apk" out="target/android-emulator":
+    scripts/android-emulator {{quote(apk)}} {{quote(out)}}
+
 # Build the simulator Horde.app into target/ios/sim-debug, on Linux against the Xcode subset in eli0shin/xcode-sdk (scripts/ios-sdk).
 ios-sim-app:
     #!/usr/bin/env bash

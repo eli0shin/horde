@@ -4,9 +4,9 @@ use base64::Engine;
 use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
-use herdr_frontend::ios::view::KEYBAR;
-use herdr_frontend::ios::{AppKey, Device, Ios, Machines, Press, Request};
 use herdr_frontend::link::{Fake, Offline};
+use herdr_frontend::mobile::view::KEYBAR;
+use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Press, Request};
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
 use model::{Mode, Popup, PopupState};
@@ -53,7 +53,7 @@ fn runtime(name: &str, size: (f32, f32), safe: [f32; 4]) -> (Runtime<State>, Fak
     machines.add("MacBook", "eli@macbook.local").unwrap();
     machines.last = Some("MacBook".into());
     rt.state
-        .set_ios(Ios::new(device, machines, AppKey::default()));
+        .set_mobile(Mobile::new(device, machines, AppKey::default()));
     rt.state.window_sized(size.0, size.1);
     rt.set_safe_area(safe);
     rt.state.connect(Box::new(fake.clone()));
@@ -107,11 +107,11 @@ fn send(rt: &mut Runtime<State>, presses: Vec<Press>) {
 }
 
 fn tap_bar_key(rt: &mut Runtime<State>, key: &str) {
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     tap(rt, key);
     let presses = rt
         .state
-        .take_ios_requests()
+        .take_mobile_requests()
         .into_iter()
         .flat_map(|r| match r {
             Request::Keys(presses) => presses,
@@ -127,7 +127,7 @@ fn soft_type(rt: &mut Runtime<State>, text: &str) {
             '\n' => Key::Enter,
             c => Key::Text(c.to_string()),
         };
-        let presses = rt.state.ios_typed(KeyEvent {
+        let presses = rt.state.mobile_typed(KeyEvent {
             key,
             mods: Mods::default(),
         });
@@ -187,7 +187,7 @@ fn on_iphone_and_ipad_the_chip_opens_the_popup_across_the_screen_above_the_keybo
         ("chip-pad-portrait", PAD_PORTRAIT, PAD_SAFE),
     ] {
         let (mut rt, _) = runtime(name, size, safe);
-        rt.update(|s, tx| s.ios_sidebar(true, tx));
+        rt.update(|s, tx| s.mobile_sidebar(true, tx));
         frames(&mut rt, 3);
         let focused = rt.state.model.focused_pane();
         tap(&mut rt, "ag-t12/body/line2/questions");
@@ -271,7 +271,7 @@ fn on_iphone_the_on_screen_keyboard_and_key_bar_answer_as_the_desktops_keys_do()
 #[test]
 fn on_ipad_a_hardware_keyboards_ctrl_g_a_opens_it_on_the_oldest_across_the_screen() {
     let (mut rt, fake) = runtime("hardware-pad", PAD, PAD_SAFE);
-    rt.state.ios_hardware_keyboard(true);
+    rt.state.mobile_hardware_keyboard(true);
     frames(&mut rt, 2);
     let ctrl = Mods {
         ctrl: true,
@@ -366,10 +366,10 @@ fn on_ipad_the_key_bars_paste_fills_the_answer_and_its_share_leaves_while_the_po
         "no terminal to send a file to behind the popup"
     );
     soft_type(&mut rt, "yes, ");
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     tap(&mut rt, "keybar-paste");
     assert_eq!(
-        rt.state.take_ios_requests(),
+        rt.state.take_mobile_requests(),
         [Request::PasteField],
         "the paste goes to the answer, never the terminal behind"
     );
@@ -394,10 +394,10 @@ fn on_ipad_the_key_bars_paste_fills_the_answer_and_its_share_leaves_while_the_po
         Some("popup-filter"),
         "the answer keeps the focus through a tap on a row"
     );
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     tap(&mut rt, "keybar-paste");
     assert_eq!(
-        rt.state.take_ios_requests(),
+        rt.state.take_mobile_requests(),
         [Request::PasteField],
         "the paste goes to the next question's answer"
     );
@@ -452,9 +452,9 @@ fn on_ipad_the_key_bars_keyboard_button_puts_the_keyboard_away_from_a_find_field
         field.as_deref().is_some_and(|f| f.starts_with("find-")),
         "{field:?}"
     );
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     tap(&mut rt, "keybar-paste");
-    assert_eq!(rt.state.take_ios_requests(), [Request::PasteField]);
+    assert_eq!(rt.state.take_mobile_requests(), [Request::PasteField]);
     tap(&mut rt, "keybar-keyboard");
     assert!(!rt.state.wants_soft_keyboard(rt.presented_focus_key()));
 }
@@ -495,7 +495,7 @@ fn a_paste_into_a_withdrawn_questions_answer_never_reaches_the_terminal_behind()
 #[test]
 fn on_ipad_a_withdrawn_questions_line_selects_with_a_long_press_and_copy_mode() {
     let (mut rt, fake) = runtime("withdrawn-select-pad", PAD, PAD_SAFE);
-    rt.state.ios_hardware_keyboard(true);
+    rt.state.mobile_hardware_keyboard(true);
     fixtures::exec_answers(
         &fake,
         &["pi-questions", "get", "o1", "q1"],
@@ -512,15 +512,15 @@ fn on_ipad_a_withdrawn_questions_line_selects_with_a_long_press_and_copy_mode() 
         .expect("the question")
         .rect;
     long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, q[1] + 8.0 + line / 2.0));
-    assert!(rt.find("ios-edit-menu").is_some(), "the edit menu");
-    rt.state.take_ios_requests();
-    tap(&mut rt, "ios-edit-copy");
+    assert!(rt.find("mobile-edit-menu").is_some(), "the edit menu");
+    rt.state.take_mobile_requests();
+    tap(&mut rt, "mobile-edit-copy");
     assert_eq!(copied(&mut rt), ["Merge"], "the word under the finger");
 
     long_press(&mut rt, (q[0] + 18.0 + 2.5 * cell, q[1] + 8.0 + line / 2.0));
-    tap(&mut rt, "ios-edit-all");
-    rt.state.take_ios_requests();
-    tap(&mut rt, "ios-edit-copy");
+    tap(&mut rt, "mobile-edit-all");
+    rt.state.take_mobile_requests();
+    tap(&mut rt, "mobile-edit-copy");
     assert_eq!(
         copied(&mut rt),
         ["Worker 047 found that #21 needs a rebase.\n\nCI is green\n\nMerge #21?"],
@@ -563,16 +563,16 @@ const FIVE: [(&str, &str); 5] = [
 
 fn host_tap(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
-    rt.state.ios_finger(true);
+    rt.state.mobile_finger(true);
     rt.touch(9, TouchPhase::Started, x, y, 0.0);
-    rt.state.ios_tapped();
+    rt.state.mobile_tapped();
     rt.touch(9, TouchPhase::Ended, x, y, 0.05);
     frames(rt, 2);
 }
 
 fn keyboard_put_away(rt: &mut Runtime<State>) {
     let focused = rt.presented_focus_key().map(str::to_owned);
-    rt.state.ios_keyboard_dismissed(focused.as_deref());
+    rt.state.mobile_keyboard_dismissed(focused.as_deref());
     rt.set_keyboard_inset(0.0);
     frames(rt, 2);
 }
@@ -698,7 +698,7 @@ fn on_iphone_and_ipad_five_questions_list_two_rows_that_scroll_above_the_context
 fn on_iphone_typing_always_lands_in_the_answer() {
     let (mut rt, fake) = runtime("focus-phone", PHONE, PHONE_SAFE);
     ask(&mut rt, &fake, &FIVE);
-    rt.update(|s, tx| s.ios_sidebar(true, tx));
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 3);
     host_tap(&mut rt, "ag-t12/body/line2/questions");
     rt.set_keyboard_inset(336.0);
@@ -758,7 +758,7 @@ fn on_iphone_typing_always_lands_in_the_answer() {
 fn on_ipad_typing_always_lands_in_the_answer_from_a_hardware_keyboard() {
     let (mut rt, fake) = runtime("focus-pad", PAD, PAD_SAFE);
     ask(&mut rt, &fake, &FIVE);
-    rt.state.ios_hardware_keyboard(true);
+    rt.state.mobile_hardware_keyboard(true);
     frames(&mut rt, 2);
     let ctrl = Mods {
         ctrl: true,
@@ -810,7 +810,7 @@ fn on_ipad_typing_always_lands_in_the_answer_from_a_hardware_keyboard() {
     frames(&mut rt, 2);
     lands(&mut rt, false, "back in the foreground");
 
-    rt.state.ios_hardware_keyboard(false);
+    rt.state.mobile_hardware_keyboard(false);
     frames(&mut rt, 2);
     lands(
         &mut rt,
@@ -818,7 +818,7 @@ fn on_ipad_typing_always_lands_in_the_answer_from_a_hardware_keyboard() {
         "the on-screen keyboard once the hardware one goes",
     );
     keyboard_put_away(&mut rt);
-    rt.state.ios_hardware_keyboard(true);
+    rt.state.mobile_hardware_keyboard(true);
     frames(&mut rt, 2);
     lands(&mut rt, false, "the hardware keyboard back");
 }
@@ -895,7 +895,7 @@ fn long_press(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
 
 fn copied(rt: &mut Runtime<State>) -> Vec<String> {
     rt.state
-        .take_ios_requests()
+        .take_mobile_requests()
         .into_iter()
         .filter_map(|r| match r {
             Request::Copy(text) => Some(text),
@@ -930,25 +930,28 @@ fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_conte
         let first = first_paragraph(&rt);
         let at = (first[0] + 2.5 * cell, first[1] + line / 2.0);
         long_press(&mut rt, at);
-        assert!(rt.find("ios-edit-menu").is_some(), "{name}: the edit menu");
         assert!(
-            rt.find("ios-handle-start").is_some() && rt.find("ios-handle-end").is_some(),
+            rt.find("mobile-edit-menu").is_some(),
+            "{name}: the edit menu"
+        );
+        assert!(
+            rt.find("mobile-handle-start").is_some() && rt.find("mobile-handle-end").is_some(),
             "{name}: the handles"
         );
-        rt.state.take_ios_requests();
-        tap(&mut rt, "ios-edit-copy");
+        rt.state.take_mobile_requests();
+        tap(&mut rt, "mobile-edit-copy");
         assert_eq!(
             copied(&mut rt),
             ["Worker"],
             "{name}: the word under the finger"
         );
         assert!(
-            rt.find("ios-edit-menu").is_none(),
+            rt.find("mobile-edit-menu").is_none(),
             "{name}: copying puts it away"
         );
 
         long_press(&mut rt, at);
-        let end = rt.find("ios-handle-end").expect("the end handle");
+        let end = rt.find("mobile-handle-end").expect("the end handle");
         let (x0, y0) = end;
         rt.touch(2, TouchPhase::Started, x0, y0, 1.0);
         for i in 1..=10 {
@@ -963,8 +966,8 @@ fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_conte
         }
         rt.touch(2, TouchPhase::Ended, x0 + 4.0 * cell, y0, 1.3);
         frames(&mut rt, 2);
-        rt.state.take_ios_requests();
-        tap(&mut rt, "ios-edit-copy");
+        rt.state.take_mobile_requests();
+        tap(&mut rt, "mobile-edit-copy");
         assert_eq!(
             copied(&mut rt),
             ["Worker 047"],
@@ -972,9 +975,9 @@ fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_conte
         );
 
         long_press(&mut rt, at);
-        tap(&mut rt, "ios-edit-all");
-        rt.state.take_ios_requests();
-        tap(&mut rt, "ios-edit-copy");
+        tap(&mut rt, "mobile-edit-all");
+        rt.state.take_mobile_requests();
+        tap(&mut rt, "mobile-edit-copy");
         assert_eq!(
             copied(&mut rt),
             ["Worker 047 found that #21 needs a rebase.\n\nCI is green"],
@@ -989,7 +992,7 @@ fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_conte
 #[test]
 fn on_ipad_copy_mode_a_long_press_and_ctrl_x_leave_the_answer_its_keys() {
     let (mut rt, fake) = runtime("copy-pad", PAD, PAD_SAFE);
-    rt.state.ios_hardware_keyboard(true);
+    rt.state.mobile_hardware_keyboard(true);
     frames(&mut rt, 2);
     let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
         rt.key(KeyEvent { key, mods });
@@ -1021,7 +1024,7 @@ fn on_ipad_copy_mode_a_long_press_and_ctrl_x_leave_the_answer_its_keys() {
     typed(&mut rt, "[");
     let copying = |rt: &Runtime<State>| matches!(rt.state.model.mode(), Mode::Popup(PopupState::List(l)) if l.copy.is_some());
     assert!(copying(&rt));
-    rt.state.take_ios_requests();
+    rt.state.take_mobile_requests();
     typed(&mut rt, "Vy");
     assert_eq!(
         copied(&mut rt),
@@ -1039,8 +1042,8 @@ fn on_ipad_copy_mode_a_long_press_and_ctrl_x_leave_the_answer_its_keys() {
     let (cell, line) = rt.state.face(2.0).cell_pt();
     let first = first_paragraph(&rt);
     long_press(&mut rt, (first[0] + 2.5 * cell, first[1] + line / 2.0));
-    rt.state.take_ios_requests();
-    tap(&mut rt, "ios-edit-copy");
+    rt.state.take_mobile_requests();
+    tap(&mut rt, "mobile-edit-copy");
     assert_eq!(copied(&mut rt), ["Worker"]);
     typed(&mut rt, "?");
     assert_eq!(rt.state.answer.text, "draft!?", "the answer kept the keys");

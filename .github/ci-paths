@@ -1,4 +1,4 @@
-app = linux linux-e2e macos macos-e2e ios darwin
+app = linux linux-e2e macos macos-e2e ios darwin android
 
 .github/workflows/ci.yml                            all
 .github/actions/**                                  all
@@ -17,7 +17,7 @@ scripts/ci-affected                                 all
 Cargo.toml                                          all
 Cargo.lock                                          all
 rust-toolchain.toml                                 all
-.cargo/config.toml                                  ios
+.cargo/config.toml                                  ios android
 justfile                                            all
 crates/*/Cargo.toml                                 all
 crates/*/build.rs                                   all
@@ -29,7 +29,12 @@ scripts/sync-version                                linux macos
 scripts/headless-wayland                            linux-e2e
 scripts/bundle-ios                                  ios
 scripts/ios-frostline                               ios
-scripts/ios_seed_core.py                            ios
+scripts/phone_seed_core.py                          ios android
+scripts/phone-core.bash                             ios android
+scripts/bundle-android                              android
+scripts/android-apk-artifact                        android
+scripts/android-env                                 android
+scripts/android-emulator                            android
 scripts/ios-sdk                                     ios
 scripts/darwin-sdk                                  darwin
 scripts/rerun-unacquired                            linux
@@ -52,12 +57,11 @@ crates/ghostty-vt-sys/**                            all
 
 crates/app/src/spinners/wayland.rs                  linux linux-e2e
 crates/app/src/config/fonts/fontconfig.rs           linux linux-e2e
-crates/app/src/view/terminal/glyph/coverage.rs      linux linux-e2e
-crates/app/src/view/terminal/glyph/freetype.rs      linux linux-e2e
+crates/app/src/view/terminal/glyph/coverage.rs      linux linux-e2e android
+crates/app/src/view/terminal/glyph/freetype.rs      linux linux-e2e android
 crates/app/src/over/mac.rs                          macos macos-e2e darwin
 crates/app/src/view/terminal/glyph/coretext.rs      macos macos-e2e ios darwin
 crates/app/src/view/terminal/glyph/discovery.rs     macos macos-e2e ios darwin
-crates/ios/src/app.rs                               ios linux
 crates/ios/src/host/**                              ios linux
 crates/app/tests/suite/install_script.rs            macos darwin
 crates/terminal/tests/suite/coretext.rs             macos darwin
@@ -70,6 +74,12 @@ crates/*/src/**/tests.rs                            linux macos darwin
 
 crates/ios/flows/**                                 ios
 crates/ios/**                                       linux macos ios darwin
+crates/mobile/**                                    linux macos ios darwin android
+crates/android/src/host.rs                          android linux
+crates/android/src/native.rs                        android linux
+crates/android/src/logcat.rs                        android linux
+crates/android/src/**                               linux macos darwin android
+crates/android/**                                   android
 
 crates/app/**                                       app
 crates/copy-mode/**                                 app
@@ -80,8 +90,8 @@ crates/herdr-shared/**                              app
 crates/model/**                                     app
 crates/terminal/**                                  app
 
-LICENSE                                             ios
-THIRD-PARTY-NOTICES.md                              ios
+LICENSE                                             ios android
+THIRD-PARTY-NOTICES.md                              ios android
 
 docs/**                                             none
 .changeset/**                                       none

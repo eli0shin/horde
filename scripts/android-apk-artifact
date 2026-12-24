@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() { echo 'usage: scripts/android-apk-artifact arm64-v8a|x86_64  (GH_TOKEN and GITHUB_REPOSITORY set)' >&2; exit 2; }
+(($# == 1)) || usage
+abi=$1
+[[ $abi == arm64-v8a || $abi == x86_64 ]] || usage
+cd "$(dirname "$0")/.."
+
+inputs=(Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates assets install.sh LICENSE THIRD-PARTY-NOTICES.md
+    scripts/bundle-android scripts/android-env)
+key=$(git ls-tree -r HEAD -- "${inputs[@]}" | grep -vE $'\tcrates/([^/]+/tests|ios)/' | git hash-object --stdin)
+name=horde-$abi-debug-${key:0:16}
+apk=target/android/horde-$abi-debug.apk
+
+found=false
+id=
+# main always builds, so the Cargo cache it saves for every PR is complete.
+if [[ ${GITHUB_REF:-} != refs/heads/main ]]; then
+    # A fork's artifact of the same name never counts.
+    id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" --jq \
+        '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == .workflow_run.repository_id)][0].id // empty') || id=
+fi
+if [[ -n $id ]]; then
+    zip=$(mktemp)
+    mkdir -p target/android
+    if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" >"$zip" && unzip -qo "$zip" -d target/android && [[ -s $apk ]]; then
+        found=true
+    fi
+    rm -f "$zip"
+fi
+if $found; then
+    echo "$name: reusing the APK an earlier run built from the same sources"
+else
+    echo "$name: building it"
+fi
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    printf 'name=%s\nfound=%s\napk=%s\n' "$name" "$found" "$apk" >>"$GITHUB_OUTPUT"
+fi

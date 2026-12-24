@@ -5,7 +5,7 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::metrics::FaceMetrics;
 
-pub const DEFAULT_DPI: f32 = if cfg!(target_vendor = "apple") {
+pub const DEFAULT_DPI: f32 = if cfg!(any(target_vendor = "apple", target_os = "android")) {
     72.0
 } else {
     96.0
@@ -18,7 +18,7 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub const HERE: Engine = if cfg!(target_os = "linux") {
+    pub const HERE: Engine = if cfg!(any(target_os = "linux", target_os = "android")) {
         Engine::FreeType
     } else {
         Engine::CoreText

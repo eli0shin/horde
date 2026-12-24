@@ -121,7 +121,7 @@ pub struct AppKey {
 }
 
 #[derive(Clone, Debug)]
-pub struct Ios {
+pub struct Mobile {
     pub device: Device,
     pub machines: Machines,
     pub key: AppKey,
@@ -237,9 +237,9 @@ pub enum TabGesture {
     Drag,
 }
 
-impl Ios {
-    pub fn new(device: Device, machines: Machines, key: AppKey) -> Ios {
-        Ios {
+impl Mobile {
+    pub fn new(device: Device, machines: Machines, key: AppKey) -> Mobile {
+        Mobile {
             device,
             connected: machines.last.clone(),
             machines,
@@ -380,30 +380,30 @@ mod tests {
         }
     }
 
-    fn ios() -> Ios {
+    fn mobile() -> Mobile {
         let mut machines = Machines::default();
         machines.add("MacBook", "eli@macbook.local").unwrap();
-        Ios::new(Device::Phone, machines, AppKey::default())
+        Mobile::new(Device::Phone, machines, AppKey::default())
     }
 
     #[test]
     fn connecting_asks_the_host_and_remembers_the_machine() {
-        let mut ios = ios();
-        ios.connect("MacBook");
-        assert_eq!(ios.connected.as_deref(), Some("MacBook"));
-        assert_eq!(ios.machines.last.as_deref(), Some("MacBook"));
-        assert!(matches!(&ios.requests[..], [Request::Connect(m)] if m.name == "MacBook"));
-        ios.connect("nobody");
-        assert_eq!(ios.requests.len(), 1);
+        let mut mobile = mobile();
+        mobile.connect("MacBook");
+        assert_eq!(mobile.connected.as_deref(), Some("MacBook"));
+        assert_eq!(mobile.machines.last.as_deref(), Some("MacBook"));
+        assert!(matches!(&mobile.requests[..], [Request::Connect(m)] if m.name == "MacBook"));
+        mobile.connect("nobody");
+        assert_eq!(mobile.requests.len(), 1);
     }
 
     #[test]
     fn a_flick_coasts_and_slows_and_a_second_flick_goes_faster() {
-        let mut ios = ios();
-        ios.moved_at = 0.0;
-        ios.track(20.0, 0.01);
-        ios.track(20.0, 0.02);
-        let mut coast = ios.flick("p", 0.03).expect("a flick");
+        let mut mobile = mobile();
+        mobile.moved_at = 0.0;
+        mobile.track(20.0, 0.01);
+        mobile.track(20.0, 0.02);
+        let mut coast = mobile.flick("p", 0.03).expect("a flick");
         assert!(coast.velocity > 1500.0, "{}", coast.velocity);
         let first = coast.step(0.03 + 1.0 / 60.0).unwrap().1;
         assert!(first > 0.0);
@@ -416,13 +416,13 @@ mod tests {
         }
         assert!(total > coast_distance(2000.0) * 0.5, "{total}");
 
-        ios.caught = Some(2000.0);
-        ios.moved_at = 1.0;
-        ios.track(20.0, 1.01);
-        ios.track(20.0, 1.02);
-        assert!(ios.flick("p", 1.03).unwrap().velocity > 3500.0);
-        ios.track(20.0, 2.0);
-        assert_eq!(ios.flick("p", 2.5), None);
+        mobile.caught = Some(2000.0);
+        mobile.moved_at = 1.0;
+        mobile.track(20.0, 1.01);
+        mobile.track(20.0, 1.02);
+        assert!(mobile.flick("p", 1.03).unwrap().velocity > 3500.0);
+        mobile.track(20.0, 2.0);
+        assert_eq!(mobile.flick("p", 2.5), None);
     }
 
     fn coast_distance(v: f32) -> f32 {
@@ -453,14 +453,14 @@ mod tests {
 
     #[test]
     fn the_key_bar_keys_carry_its_modifiers() {
-        let mut ios = ios();
-        ios.keybar.tap(Modifier::Ctrl, 0.0);
-        ios.key_bar_key(Key::Escape);
-        let [Request::Keys(presses)] = &ios.requests[..] else {
-            panic!("{:?}", ios.requests)
+        let mut mobile = mobile();
+        mobile.keybar.tap(Modifier::Ctrl, 0.0);
+        mobile.key_bar_key(Key::Escape);
+        let [Request::Keys(presses)] = &mobile.requests[..] else {
+            panic!("{:?}", mobile.requests)
         };
         assert_eq!(presses[0].event.key, Key::Escape);
         assert!(presses[0].event.mods.ctrl);
-        assert!(!ios.keybar.active());
+        assert!(!mobile.keybar.active());
     }
 }

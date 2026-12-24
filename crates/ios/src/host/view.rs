@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -30,15 +31,16 @@ use objc2_ui_kit::{
     UIViewController,
 };
 use rune::embed::LayerHost;
-use rune::{GesturePhase, PhysicalInput, TouchPhase, WheelEvent};
+use rune::{GesturePhase, TouchPhase, WheelEvent};
 
 use herdr_frontend::State;
-use herdr_frontend::ios::{Device, Machine, Press, Request};
+use herdr_frontend::mobile::{Device, Machine, Request};
 use herdr_frontend::state::Status;
 
+use herdr_frontend_mobile::boot::{self, Boot};
+use herdr_frontend_mobile::{Session, keys, session};
+
 use super::trace::Trace;
-use crate::app::{Boot, Connection};
-use crate::keys;
 use crate::network::Path;
 
 const REPEAT_DELAY: f64 = 0.375;
@@ -57,8 +59,7 @@ pub struct Host {
     layer: LayerHost<State>,
     view: Retained<MetalView>,
     link: Retained<CADisplayLink>,
-    boot: Boot,
-    connection: Option<Connection>,
+    session: Session,
     background: bool,
     let_go: bool,
     trace: Trace,
@@ -67,20 +68,13 @@ pub struct Host {
     keyboard_height: f32,
     held: Option<(keys::Press, u64)>,
     scrolled: (f32, f32),
-    landed: Option<(u64, f32, f32)>,
     status_seen: String,
-    era: u64,
     waiting: Vec<Waiting>,
 }
 
 enum Waiting {
     Files(u64, String, Vec<herdr_frontend::link::Upload>),
     Toast(u64, String, String),
-}
-
-fn is_tap(landed: Option<(u64, f32, f32)>, id: u64, x: f32, y: f32) -> bool {
-    const SLOP: f32 = 10.0;
-    landed.is_some_and(|(i, lx, ly)| i == id && (x - lx).abs() < SLOP && (y - ly).abs() < SLOP)
 }
 
 impl Host {
@@ -100,7 +94,7 @@ impl Host {
             super::settings::refresh_soon();
         }
         self.keyboard();
-        self.pinned();
+        self.session.pinned(self.layer.runtime_mut());
         self.trace.frame(&self.layer.runtime().state);
         let busy = asked || frame.animating || self.layer.runtime().has_pending_input();
         if !busy {
@@ -115,7 +109,7 @@ impl Host {
         for url in self.layer.runtime_mut().take_url_requests() {
             super::ui::open_url(MainThreadMarker::from(&*self.view), &url);
         }
-        let requests = self.layer.runtime_mut().state.take_ios_requests();
+        let requests = self.layer.runtime_mut().state.take_mobile_requests();
         let mut more = false;
         for request in requests {
             match request {
@@ -136,15 +130,15 @@ impl Host {
                     let from = self.layer.runtime().presented("keybar-share").map(|p| p.0);
                     let target = super::share::Target {
                         address,
-                        era: self.era,
+                        era: self.session.era,
                     };
                     super::share::choose(&self.view, from, target);
                 }
                 Request::ImportFont => {
-                    super::ui::pick_fonts(&self.view, crate::app::fonts(&self.boot.home));
+                    super::ui::pick_fonts(&self.view, boot::fonts(&self.session.boot.home));
                 }
                 Request::OpenSettings | Request::OpenMachines => {
-                    let pad = self.boot.device == Device::Pad;
+                    let pad = self.session.boot.device == Device::Pad;
                     let machines = request == Request::OpenMachines;
                     dispatch2::DispatchQueue::main().exec_async(move || {
                         let root = super::with_host(|host| {
@@ -163,7 +157,7 @@ impl Host {
                 }
                 Request::Keys(presses) => {
                     for press in presses {
-                        self.send(press);
+                        session::send(self.layer.runtime_mut(), press);
                     }
                     more = true;
                 }
@@ -173,32 +167,10 @@ impl Host {
     }
 
     fn switch(&mut self, machine: Option<Machine>) {
-        let rt = self.layer.runtime_mut();
-        rt.state.release_link();
-        let ios = rt.state.ios.take().map(|ios| *ios);
-        let (_, state, connection) = self.boot.state(machine, ios);
-        rt.state = state;
-        State::setup(&mut rt.state, super::waker());
-        self.connection = connection;
-        self.era += 1;
+        self.session
+            .switch(self.layer.runtime_mut(), machine, super::waker());
         self.layout();
         super::settings::refresh_soon();
-    }
-
-    fn pinned(&mut self) {
-        let Some(connection) = &self.connection else {
-            return;
-        };
-        let pinned = connection.host_key.lock().ok().and_then(|k| k.clone());
-        if let Some(key) = pinned
-            && connection.machine.host_key.as_deref() != Some(key.as_str())
-        {
-            let name = connection.machine.name.clone();
-            self.layer.runtime_mut().state.ios_pinned(&name, &key);
-            if let Some(connection) = self.connection.as_mut() {
-                connection.machine.host_key = Some(key);
-            }
-        }
     }
 
     fn keyboard(&mut self) {
@@ -270,7 +242,7 @@ impl Host {
             end_keeping(mtm);
             let let_go = std::mem::take(&mut self.let_go);
             let rt = self.layer.runtime_mut();
-            if let_go && let Some(connection) = &self.connection {
+            if let_go && let Some(connection) = &self.session.connection {
                 rt.state.connect(connection.link());
             }
             rt.state.resume();
@@ -286,7 +258,7 @@ impl Host {
     }
 
     fn keep_core(&mut self, mtm: MainThreadMarker) {
-        if self.connection.is_none() {
+        if self.session.connection.is_none() {
             self.let_go();
             return;
         }
@@ -341,19 +313,8 @@ impl Host {
     }
 
     fn touch(&mut self, id: u64, phase: TouchPhase, x: f32, y: f32, time: f64) {
-        let rt = self.layer.runtime_mut();
-        match phase {
-            TouchPhase::Started => {
-                rt.state.ios_finger(true);
-                self.landed = Some((id, x, y));
-            }
-            TouchPhase::Ended if is_tap(self.landed, id, x, y) => rt.state.ios_tapped(),
-            _ => {}
-        }
-        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            self.landed = None;
-        }
-        rt.touch(id, phase, x, y, time);
+        self.session
+            .touch(self.layer.runtime_mut(), id, phase, (x, y), time);
         self.wake();
     }
 
@@ -361,15 +322,15 @@ impl Host {
         let rt = self.layer.runtime_mut();
         match phase {
             TouchPhase::Started => {
-                rt.state.ios_finger(false);
-                self.landed = Some((0, x, y));
+                rt.state.mobile_finger(false);
+                self.session.land(0, x, y);
                 rt.pointer_move(x, y);
                 rt.pointer_down(x, y);
             }
             TouchPhase::Moved => rt.pointer_move(x, y),
             TouchPhase::Ended => {
-                if is_tap(self.landed.take(), 0, x, y) {
-                    rt.state.ios_tapped();
+                if self.session.lift(0, x, y) {
+                    rt.state.mobile_tapped();
                 }
                 rt.pointer_up(x, y)
             }
@@ -382,7 +343,7 @@ impl Host {
         let rt = self.layer.runtime_mut();
         let (phase, delta) = match state {
             UIGestureRecognizerState::Began => {
-                rt.state.ios_finger(false);
+                rt.state.mobile_finger(false);
                 (GesturePhase::Began, moved)
             }
             UIGestureRecognizerState::Changed => (
@@ -411,7 +372,7 @@ impl Host {
             UIGestureRecognizerState::Began => self.pinch_from = Some(s.config.settings.font_size),
             UIGestureRecognizerState::Changed => {
                 if let Some(from) = self.pinch_from {
-                    s.ios_font_size(from * scale);
+                    s.mobile_font_size(from * scale);
                 }
             }
             _ => self.pinch_from = None,
@@ -435,25 +396,7 @@ impl Host {
     }
 
     fn deliver(&mut self, press: keys::Press, down: bool, repeat: bool) {
-        let rt = self.layer.runtime_mut();
-        match press {
-            keys::Press::Key {
-                event,
-                physical,
-                base,
-            } => {
-                let input = PhysicalInput::Key {
-                    key: physical,
-                    mods: event.mods,
-                    pressed: down,
-                    repeat,
-                    text: None,
-                    consumed_mods: Default::default(),
-                };
-                rt.physical_key_input(input, event, base);
-            }
-            keys::Press::Modifiers(mods) => rt.update(|s, tx| State::on_modifiers(s, mods, tx)),
-        }
+        session::deliver(self.layer.runtime_mut(), press, down, repeat);
         self.wake();
     }
 
@@ -475,37 +418,20 @@ impl Host {
         });
     }
 
-    fn send(&mut self, press: Press) {
-        let rt = self.layer.runtime_mut();
-        match press
-            .base
-            .and_then(keys::physical_of)
-            .or_else(|| keys::physical_of_key(&press.event.key))
-        {
-            Some(physical) => rt.key_with(press.event, physical, press.base),
-            None => rt.key(press.event),
-        }
-    }
-
     fn text(&mut self, text: &str) {
-        for event in keys::typed(text) {
-            let presses = self.layer.runtime_mut().state.ios_typed(event);
-            for press in presses {
-                self.send(press);
-            }
-        }
+        session::type_text(self.layer.runtime_mut(), text);
         self.wake();
     }
 
-    pub fn settings(&self) -> Option<herdr_frontend::ios::Settings> {
-        self.layer.runtime().state.ios_settings()
+    pub fn settings(&self) -> Option<herdr_frontend::mobile::Settings> {
+        self.layer.runtime().state.mobile_settings()
     }
 
     pub fn machine(&self, name: &str) -> Option<Machine> {
         self.layer
             .runtime()
             .state
-            .ios()?
+            .mobile()?
             .machines
             .get(name)
             .cloned()
@@ -519,10 +445,11 @@ impl Host {
     ) -> Result<(), String> {
         let s = &mut self.layer.runtime_mut().state;
         let saved = match old {
-            None => s.ios_add_machine(name, destination),
-            Some(old) => s.ios_edit_machine(old, name, destination),
+            None => s.mobile_add_machine(name, destination),
+            Some(old) => s.mobile_edit_machine(old, name, destination),
         }?;
         if let Some(c) = self
+            .session
             .connection
             .as_mut()
             .filter(|c| Some(c.machine.name.as_str()) == old)
@@ -539,8 +466,9 @@ impl Host {
     }
 
     pub fn delete_machine(&mut self, name: &str) {
-        self.layer.runtime_mut().state.ios_remove_machine(name);
+        self.layer.runtime_mut().state.mobile_remove_machine(name);
         if self
+            .session
             .connection
             .as_ref()
             .is_some_and(|c| c.machine.name == name)
@@ -551,32 +479,32 @@ impl Host {
     }
 
     pub fn font_size(&mut self, size: f32) {
-        self.layer.runtime_mut().state.ios_font_size(size);
+        self.layer.runtime_mut().state.mobile_font_size(size);
         self.wake();
     }
 
     pub fn pick_fonts_from(&self, page: &objc2_ui_kit::UIViewController) {
-        super::ui::pick_fonts_over(page, crate::app::fonts(&self.boot.home));
+        super::ui::pick_fonts_over(page, boot::fonts(&self.session.boot.home));
     }
 
     pub fn settings_act(&mut self, act: &crate::settings::Act) {
         use crate::settings::Act;
         let s = &mut self.layer.runtime_mut().state;
         match act {
-            Act::PickFont(family) => s.ios_font(Some(family.clone())),
+            Act::PickFont(family) => s.mobile_font(Some(family.clone())),
             Act::CopyKey => {
-                if let Some(ios) = s.ios() {
-                    super::ui::copy(&ios.key.public);
+                if let Some(mobile) = s.mobile() {
+                    super::ui::copy(&mobile.key.public);
                 }
             }
             Act::CopySetup => {
-                if let Some(ios) = s.ios() {
-                    super::ui::copy(&ios.key.authorize);
+                if let Some(mobile) = s.mobile() {
+                    super::ui::copy(&mobile.key.authorize);
                 }
             }
             Act::Connect(name) => {
-                if let Some(ios) = s.ios.as_mut() {
-                    ios.connect(name);
+                if let Some(mobile) = s.mobile.as_mut() {
+                    mobile.connect(name);
                 }
             }
             _ => {}
@@ -585,12 +513,12 @@ impl Host {
     }
 
     fn paste(&mut self, address: String, image_only: bool) -> bool {
-        let Some(text) = super::send::paste(address.clone(), image_only, self.era) else {
+        let Some(text) = super::send::paste(address.clone(), image_only, self.session.era) else {
             return false;
         };
         self.layer
             .runtime_mut()
-            .update(|s, tx| s.ios_pasted(&address, &text, tx));
+            .update(|s, tx| s.mobile_pasted(&address, &text, tx));
         true
     }
 
@@ -620,7 +548,7 @@ impl Host {
         address: &str,
         uploads: Vec<herdr_frontend::link::Upload>,
     ) {
-        if era != self.era {
+        if era != self.session.era {
             return;
         }
         if !self.can_send() {
@@ -631,12 +559,12 @@ impl Host {
         }
         self.layer
             .runtime_mut()
-            .update(|s, tx| s.ios_send(address, uploads, tx));
+            .update(|s, tx| s.mobile_send(address, uploads, tx));
         self.wake();
     }
 
     pub fn toast_error(&mut self, era: u64, title: &str, body: &str) {
-        if era != self.era {
+        if era != self.session.era {
             return;
         }
         if self.background {
@@ -644,12 +572,12 @@ impl Host {
                 .push(Waiting::Toast(era, title.to_owned(), body.to_owned()));
             return;
         }
-        self.layer.runtime_mut().state.ios_error(title, body);
+        self.layer.runtime_mut().state.mobile_error(title, body);
         self.wake();
     }
 
     pub fn fonts_imported(&mut self, family: String) {
-        self.layer.runtime_mut().state.ios_font(Some(family));
+        self.layer.runtime_mut().state.mobile_font(Some(family));
         self.wake();
     }
 
@@ -658,7 +586,7 @@ impl Host {
         if points <= 0.0 && self.view.ivars().soft.get() && !hardware_keyboard() {
             let rt = self.layer.runtime_mut();
             let focused = rt.presented_focus_key().map(str::to_owned);
-            rt.state.ios_keyboard_dismissed(focused.as_deref());
+            rt.state.mobile_keyboard_dismissed(focused.as_deref());
         }
         self.apply_keyboard_inset();
     }
@@ -668,13 +596,19 @@ impl Host {
         let rt = self.layer.runtime_mut();
         if rt
             .state
-            .ios()
+            .mobile()
             .is_some_and(|i| i.hardware_keyboard != connected)
         {
-            rt.update(|s, _| s.ios_hardware_keyboard(connected));
+            rt.update(|s, _| s.mobile_hardware_keyboard(connected));
             self.wake();
         }
     }
+}
+
+fn support_folder() -> PathBuf {
+    std::env::var_os("HOME")
+        .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from)
+        .join("Library/Application Support/horde")
 }
 
 fn hardware_keyboard() -> bool {
@@ -796,7 +730,7 @@ define_class!(
             super::with_host(|host| {
                 host.layer
                     .runtime_mut()
-                    .update(|s, tx| s.ios_swiped_left(x, tx));
+                    .update(|s, tx| s.mobile_swiped_left(x, tx));
                 host.wake();
             });
         }
@@ -965,8 +899,8 @@ impl MetalView {
         } else {
             Device::Phone
         };
-        let boot = Boot::new(kind, &device.name().to_string());
-        let (spec, state, connection) = boot.state(None, None);
+        let boot = Boot::new(&support_folder(), kind, &device.name().to_string());
+        let (session, spec, state) = Session::start(boot);
         let layer_ptr = Retained::as_ptr(&layer) as *mut c_void;
         let host = unsafe {
             LayerHost::from_core_animation_layer(
@@ -986,7 +920,7 @@ impl MetalView {
                 return;
             }
         };
-        crate::app::started(layer_host.runtime_mut());
+        herdr_frontend::embedded_runtime(layer_host.runtime_mut());
         let link =
             unsafe { CADisplayLink::displayLinkWithTarget_selector(self.as_ref(), sel!(step:)) };
         link.setPreferredFrameRateRange(CAFrameRateRange {
@@ -1049,8 +983,7 @@ impl MetalView {
             layer: layer_host,
             view: self.retain(),
             link,
-            boot,
-            connection,
+            session,
             background: false,
             let_go: false,
             trace: Trace::default(),
@@ -1059,9 +992,7 @@ impl MetalView {
             keyboard_height: 0.0,
             held: None,
             scrolled: (0.0, 0.0),
-            landed: None,
             status_seen: String::new(),
-            era: 0,
             waiting: Vec::new(),
         });
         super::with_host(Host::layout);

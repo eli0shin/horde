@@ -1,0 +1,253 @@
+package com.eli0shin.horde;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Insets;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.Choreographer;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+
+import java.io.File;
+
+final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Choreographer.FrameCallback {
+    static {
+        System.loadLibrary("horde_android");
+    }
+
+    private static final int STARTED = 0;
+    private static final int MOVED = 1;
+    private static final int ENDED = 2;
+    private static final int CANCELLED = 3;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable wake = this::nativeWake;
+    private final Runnable timer = this::nativeWake;
+    private boolean frameScheduled;
+    private boolean keyboardShown;
+
+    HordeView(Context context) {
+        super(context);
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+        getHolder().addCallback(this);
+        String name = Settings.Global.getString(context.getContentResolver(), Settings.Global.DEVICE_NAME);
+        long sinceLaunch = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime();
+        nativeCreate(
+            new File(context.getFilesDir(), "horde").getPath(),
+            name == null ? android.os.Build.MODEL : name,
+            sinceLaunch);
+        configured(getResources().getConfiguration());
+    }
+
+    void configured(Configuration config) {
+        boolean dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean keyboard = config.keyboard != Configuration.KEYBOARD_NOKEYS
+            && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
+        nativeConfiguration(dark, keyboard);
+    }
+
+    void windowFocused(boolean focused) {
+        nativeFocus(focused);
+    }
+
+    private float density() {
+        return getResources().getDisplayMetrics().density;
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        nativeSurfaceCreated(
+            holder.getSurface(),
+            holder.getSurfaceFrame().width(),
+            holder.getSurfaceFrame().height(),
+            density(),
+            dark);
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        nativeSurfaceChanged(width, height, density());
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        nativeSurfaceDestroyed();
+    }
+
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
+        nativeInsets(bars.top, bars.right, bars.bottom, bars.left, keyboard.bottom, density());
+        return WindowInsets.CONSUMED;
+    }
+
+    @Override
+    public void doFrame(long nanos) {
+        frameScheduled = false;
+        nativeFrame();
+    }
+
+    void scheduleFrame() {
+        if (!frameScheduled) {
+            frameScheduled = true;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    }
+
+    void wakeAfter(long ms) {
+        main.removeCallbacks(timer);
+        main.postDelayed(timer, ms);
+    }
+
+    void postWake() {
+        main.post(wake);
+    }
+
+    void showKeyboard(boolean shown) {
+        keyboardShown = shown;
+        InputMethodManager keyboards = getContext().getSystemService(InputMethodManager.class);
+        if (shown) {
+            requestFocus();
+            keyboards.restartInput(this);
+            keyboards.showSoftInput(this, 0);
+        } else {
+            keyboards.hideSoftInputFromWindow(getWindowToken(), 0);
+        }
+    }
+
+    void copy(String text) {
+        getContext().getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Horde", text));
+    }
+
+    String clipboardText() {
+        ClipData clip = getContext().getSystemService(ClipboardManager.class).getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return "";
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(getContext());
+        return text == null ? "" : text.toString();
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return keyboardShown;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo info) {
+        if (!keyboardShown) {
+            return null;
+        }
+        info.inputType = InputType.TYPE_CLASS_TEXT
+            | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            | EditorInfo.IME_FLAG_NO_FULLSCREEN
+            | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            | EditorInfo.IME_ACTION_NONE;
+        return new TypedText(this);
+    }
+
+    void typed(String text) {
+        nativeText(text);
+    }
+
+    boolean key(KeyEvent event) {
+        int meta = event.getMetaState();
+        int typing = meta & ~(KeyEvent.META_CTRL_MASK | KeyEvent.META_META_MASK);
+        return nativeKey(
+            event.getKeyCode(),
+            meta,
+            event.getUnicodeChar(typing),
+            event.getUnicodeChar(0),
+            event.getAction() == KeyEvent.ACTION_DOWN,
+            event.getRepeatCount() > 0);
+    }
+
+    @Override
+    public boolean onKeyDown(int code, KeyEvent event) {
+        return key(event) || super.onKeyDown(code, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int code, KeyEvent event) {
+        return key(event) || super.onKeyUp(code, event);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        long time = event.getEventTime();
+        int index = event.getActionIndex();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                touch(STARTED, event, index, time);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                for (int past = 0; past < event.getHistorySize(); past++) {
+                    for (int i = 0; i < event.getPointerCount(); i++) {
+                        nativeTouch(
+                            MOVED,
+                            event.getPointerId(i),
+                            event.getHistoricalX(i, past) / density(),
+                            event.getHistoricalY(i, past) / density(),
+                            event.getHistoricalEventTime(past));
+                    }
+                }
+                for (int i = 0; i < event.getPointerCount(); i++) {
+                    touch(MOVED, event, i, time);
+                }
+                return true;
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_UP:
+                boolean cancelled = (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0;
+                touch(cancelled ? CANCELLED : ENDED, event, index, time);
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                for (int i = 0; i < event.getPointerCount(); i++) {
+                    touch(CANCELLED, event, i, time);
+                }
+                return true;
+            default:
+                return super.onTouchEvent(event);
+        }
+    }
+
+    private void touch(int phase, MotionEvent event, int index, long time) {
+        float density = density();
+        nativeTouch(
+            phase, event.getPointerId(index), event.getX(index) / density, event.getY(index) / density, time);
+    }
+
+    private native void nativeCreate(String folder, String deviceName, long sinceLaunchMs);
+    private native void nativeSurfaceCreated(Surface surface, int width, int height, float density, boolean dark);
+    private native void nativeSurfaceChanged(int width, int height, float density);
+    private native void nativeSurfaceDestroyed();
+    private native void nativeFrame();
+    private native void nativeWake();
+    private native void nativeInsets(int top, int right, int bottom, int left, int keyboard, float density);
+    private native void nativeConfiguration(boolean dark, boolean hardwareKeyboard);
+    private native void nativeFocus(boolean focused);
+    private native void nativeTouch(int phase, int pointer, float x, float y, long timeMs);
+    private native boolean nativeKey(
+        int keyCode, int meta, int typed, int unmodified, boolean down, boolean repeat);
+    private native void nativeText(String text);
+}

@@ -28,7 +28,7 @@ struct Batch {
 
 impl State {
     pub fn on_this_device(&self, address: &str) -> bool {
-        self.ios.is_none() && !address.contains('/')
+        self.mobile.is_none() && !address.contains('/')
     }
 
     fn machine_name(&self, address: &str) -> String {

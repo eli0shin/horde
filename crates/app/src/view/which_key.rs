@@ -13,10 +13,10 @@ const KEY_CHAR: f32 = 7.5;
 
 pub fn shown(s: &State) -> Option<WhichKey> {
     let terminal = s.keyboard_surface().is_some();
-    let bar = crate::ios::view::bar_shown(s);
-    match s.ios().filter(|ios| bar && ios.keybar.active()) {
-        Some(ios) => {
-            let (mods, prefix) = ios.keybar.armed();
+    let bar = crate::mobile::view::bar_shown(s);
+    match s.mobile().filter(|mobile| bar && mobile.keybar.active()) {
+        Some(mobile) => {
+            let (mods, prefix) = mobile.keybar.armed();
             s.model.which_key_armed(mods, prefix, terminal)
         }
         None => s.model.which_key(),
@@ -26,7 +26,7 @@ pub fn shown(s: &State) -> Option<WhichKey> {
 pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
     let which = shown(s)?;
     let c = &s.chrome;
-    let (top, right, bottom) = crate::ios::view::which_key_lift(s, cx);
+    let (top, right, bottom) = crate::mobile::view::which_key_lift(s, cx);
     let margin = jump::top(s.zoom());
     let (_, vh) = s.view_size();
     let room = (vh - top - bottom - 2.0 * margin).max(ROW * 3.0);

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+platform=android-36
+build_tools=36.1.0
+
+usage() { echo 'usage: scripts/bundle-android arm64-v8a|x86_64 [--release]' >&2; exit 2; }
+fail() { echo "bundle-android: $*" >&2; exit 1; }
+(($# >= 1)) || usage
+abi=$1
+shift
+profile=debug
+for arg in "$@"; do
+    case $arg in
+        --release) profile=release ;;
+        *) usage ;;
+    esac
+done
+case $abi in
+    arm64-v8a) target=aarch64-linux-android ;;
+    x86_64) target=x86_64-linux-android ;;
+    *) usage ;;
+esac
+
+cd "$(dirname "$0")/.."
+env=$(scripts/android-env)
+while IFS='=' read -r key value; do export "$key=$value"; done <<<"$env"
+jar=$ANDROID_HOME/platforms/$platform/android.jar
+tools=$ANDROID_HOME/build-tools/$build_tools
+[[ -f $jar ]] || fail "the SDK has no $platform: sdkmanager 'platforms;$platform'"
+[[ -x $tools/aapt2 ]] || fail "the SDK has no build-tools $build_tools: sdkmanager 'build-tools;$build_tools'"
+for tool in javac jar keytool zip; do
+    command -v "$tool" >/dev/null || fail "needs $tool, which isn't on PATH"
+done
+
+cargo_args=(build --locked -p herdr-frontend-android --target "$target")
+if [[ $profile == release ]]; then
+    cargo_args+=(--release)
+else
+    # The emulator's Vulkan driver crashes on the object names wgpu sets when its debug flags are on.
+    cargo_args+=(--config 'profile.dev.package.wgpu-types.debug-assertions=false')
+fi
+cargo "${cargo_args[@]}" >&2
+lib=${CARGO_TARGET_DIR:-target}/$target/$profile/libhorde_android.so
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[[ -n $version ]] || fail 'no version in Cargo.toml'
+build=$(($(date -u +%s) / 60))
+
+work=target/android/$abi-$profile
+rm -rf "$work"
+mkdir -p "$work"/{classes,dex,assets} "$work/apk/lib/$abi"
+cp LICENSE THIRD-PARTY-NOTICES.md "$work/assets/"
+
+"$tools/aapt2" compile --dir crates/android/res -o "$work/res.zip"
+link=(--manifest crates/android/AndroidManifest.xml -I "$jar" -A "$work/assets"
+    --version-name "$version" --version-code "$build" -o "$work/unaligned.apk")
+[[ $profile == debug ]] && link+=(--debug-mode)
+"$tools/aapt2" link "${link[@]}" "$work/res.zip"
+
+javac --release 17 -Xlint:all,-options -Werror -cp "$jar" -d "$work/classes" \
+    crates/android/java/com/eli0shin/horde/*.java
+jar --create --file "$work/classes.jar" -C "$work/classes" .
+d8_args=(--lib "$jar" --min-api 33 --output "$work/dex")
+[[ $profile == release ]] && d8_args+=(--release)
+"$tools/d8" "${d8_args[@]}" "$work/classes.jar"
+
+strip=$(dirname "$(grep '^AR_aarch64' <<<"$env" | cut -d= -f2)")/llvm-strip
+"$strip" --strip-unneeded -o "$work/apk/lib/$abi/libhorde_android.so" "$lib"
+cp "$work/dex/classes.dex" "$work/apk/"
+(cd "$work/apk" && zip -q ../unaligned.apk classes.dex && zip -q -0 ../unaligned.apk "lib/$abi/libhorde_android.so")
+"$tools/zipalign" -f -P 16 4 "$work/unaligned.apk" "$work/aligned.apk"
+
+keystore=target/android/debug.keystore
+[[ -f $keystore ]] || keytool -genkeypair -noprompt -keystore "$keystore" -storepass android -keypass android \
+    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US' >&2
+apk=target/android/horde-$abi-$profile.apk
+"$tools/apksigner" sign --ks "$keystore" --ks-pass pass:android --out "$apk" "$work/aligned.apk"
+"$tools/zipalign" -c -P 16 4 "$apk"
+echo "$apk"

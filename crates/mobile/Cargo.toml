@@ -1,0 +1,17 @@
+[package]
+name = "herdr-frontend-mobile"
+description = "What the iOS and Android hosts share: the app's files, its SSH key, the connected machine and typed keys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+herdr-client = { path = "../herdr-client", features = ["ssh"] }
+herdr-frontend = { path = "../app" }
+rune = { workspace = true }
+serde_json = "1.0.154"
