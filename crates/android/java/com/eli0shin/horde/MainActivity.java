@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 
 public final class MainActivity extends Activity {
@@ -16,6 +17,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().setDecorFitsSystemWindows(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         picker = new Picker(this, saved);
         view = new HordeView(this, picker);
         setContentView(view);

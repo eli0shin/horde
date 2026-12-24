@@ -7,6 +7,9 @@ decisions from ticket 073 (`docs/research/ios.md`, `prototypes/ios/`).
 The display link runs only while Rune has something to draw; news from the core or a timer wakes
 it.
 
+The device doesn't dim or lock itself while Horde is in front, Settings included. The power button
+still locks it, and it sleeps as usual once Horde isn't in front.
+
 ## Screens
 
 The terminal and the Agents list look as on the desktop; the rest follows in later PRs from

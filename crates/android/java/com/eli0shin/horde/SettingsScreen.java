@@ -58,6 +58,8 @@ final class SettingsScreen extends Dialog {
         super.onCreate(saved);
         Window window = getWindow();
         window.setDecorFitsSystemWindows(false);
+        // Android ignores the main window's flag while this one covers it.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
