@@ -2,13 +2,14 @@ name: package ios
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - scripts/release-ios
       - scripts/release-ios-dry-run
       - scripts/testflight-upload
       - scripts/bundle-ios
       - scripts/ios-sdk
       - scripts/rcodesign
+      - .github/actions/rust/**
       - .github/actions/ios-sdk/**
       - .github/workflows/package-ios.yml
       - Cargo.toml
@@ -18,18 +19,21 @@ on:
       - crates/mobile/Cargo.toml
       - crates/ghostty-vt-sys/build.rs
       - assets/icon/ios/**
+  push:
+    branches: [main]
+    paths: *paths
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   dry-run:
-    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+    if: github.event_name != 'workflow_dispatch' && github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
@@ -37,10 +41,9 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/rust
+        with:
+          cache: package-ios
       - uses: ./.github/actions/ios-sdk
         with:
           deploy-key: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
@@ -59,10 +62,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show
+      - uses: ./.github/actions/rust
+        with:
+          cache: release-ios
       - uses: ./.github/actions/ios-sdk
         with:
           deploy-key: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
