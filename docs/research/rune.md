@@ -157,11 +157,11 @@ sluggish.
 
 ### The release profile as built
 
-`just bundle` and `just install` ship `[profile.release]` in the root `Cargo.toml`: opencode-rune's
-release profile, `lto = "fat"`, `codegen-units = 1`, `incremental = false`
-([opencode-rune `Cargo.toml`][ocr-cargo]). Symbols stay: Cargo strips only debug info, so a
-panic's backtrace still names functions, which matters while a view panic kills the process
-(rune#1003). The app crate turns on Rune's `tooling`, so the release binary keeps `--snap`,
+`just bundle` and `just install` ship `[profile.release]` in the root `Cargo.toml`. It was
+opencode-rune's release profile, `lto = "fat"`, `codegen-units = 1`, `incremental = false`
+([opencode-rune `Cargo.toml`][ocr-cargo]), until ticket 153 dropped the LTO. Symbols stay: Cargo
+strips only debug info, so a panic's backtrace still names functions, which matters while a view
+panic kills the process (rune#1003). The app crate turns on Rune's `tooling`, so the release binary keeps `--snap`,
 `--tree` and `--script`. Without it, Rune parses none of its flags in release, and
 `herdr-frontend --snap` would open a window on the real core. `embedded-fonts` stays on: the shell
 UI's labels draw with Rune's bundled Inter until the theme ticket registers the UI font.
@@ -173,12 +173,17 @@ are without `tooling`, which adds 1.5 MB (30.0 MB with fat LTO):
 | --- | --- | --- | --- |
 | Cargo's default release | 1 m 53 s | 7 s | 36.6 MB |
 | `lto = "thin"` | 3 m 00 s | not measured | 36.8 MB |
-| `lto = "fat"`, `codegen-units = 1` (shipped) | 5 m 52 s | 2 m 17 s | 28.5 MB |
+| `lto = "fat"`, `codegen-units = 1` (shipped until ticket 153) | 5 m 52 s | 2 m 17 s | 28.5 MB |
 
 On `just pane-budget`, fat LTO cut the UI's p50 frame time by 10-15% on the heavy loads (a
 200×60 pane scrolling a screenful: 4.13 ms to 3.51 ms) and was level on the light ones. Its p95 and
 p99 were noisier in that run, on a machine busy with other builds. Thin LTO cost a minute and
 saved nothing, so it isn't used. `just pane-budget` builds with the shipped profile.
+
+Ticket 153 dropped fat LTO because it recompiles the whole app on every release build, which no cache
+can save. The profile that replaced it, with one codegen unit for each dependency, took
+1 m 14 s with dependencies saved against 5 m 18 s on Apple silicon (run 51491090853). Heavy screens
+draw about 10% slower there, which Eli chose for the faster builds.
 
 ## 2. App architecture on Rune
 
