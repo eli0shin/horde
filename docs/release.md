@@ -32,7 +32,7 @@ or write `.changeset/<any-name>.md` by hand:
 
 ```md
 ---
-"Horde": patch
+"herdr-frontend": patch
 ---
 
 Switching tabs keeps the scroll position of each pane.
@@ -339,9 +339,14 @@ request an upload key reset in Play Console with the certificate it writes.
    account with no project roles and a JSON key.
 2. In Play Console > Users and permissions, invite the service account's email with access to Horde
    alone: view app information, and release apps to testing tracks.
-3. Run `scripts/bootstrap-play-secrets <key.json>`. It makes the upload key, checks that the service
-   account can edit the app, and sets the three secrets. Delete the JSON file afterwards. Without a
-   JSON file it sets the upload key alone, and it keeps an upload key that's already set.
+3. Run `scripts/bootstrap-play-secrets`. With no JSON file it makes the upload key and sets its two
+   secrets.
+4. Upload the first build by hand, since Google's API only takes builds for an app that already has
+   one ([Edits](https://developers.google.com/android-publisher/edits)): run
+   `gh workflow run package-android.yml`, then release the `.aab` in its `horde-android` artifact
+   under Play Console > Internal testing, keeping the app signing key Google generates.
+5. Run `scripts/bootstrap-play-secrets <key.json>`. It checks that the service account can edit the
+   app, keeps the upload key and sets the third secret. Delete the JSON file afterwards.
 
 `gh workflow run package-android.yml` builds `main` with the real upload key and keeps the bundle
 and the APK as the run's artifact, on no release and not on Play. `just package-android` does the
