@@ -815,6 +815,34 @@ fn back_opens_the_agents_drawer_over_the_terminal_and_closes_it() {
 }
 
 #[test]
+fn back_leaves_the_terminals_keyboard_as_it_was() {
+    use model::{Action, Mode, Popup};
+    let wanted = |rt: &Runtime<State>| rt.state.wants_soft_keyboard(rt.presented_focus_key());
+    let (mut rt, _, _) = runtime_on("back-keyboard", (402.0, 520.0), fixtures::agents_core());
+    close_drawer(&mut rt);
+    let key = focused_pane_key(&rt);
+    tap(&mut rt, &key);
+    assert!(wanted(&rt));
+    back(&mut rt);
+    assert!(rt.find("mobile-drawer").is_some());
+    assert!(wanted(&rt), "it stays up with the drawer open");
+    back(&mut rt);
+    assert!(rt.find("mobile-drawer").is_none());
+    assert!(wanted(&rt), "and with it closed");
+
+    for terminals in [true, false] {
+        rt.state.mobile_keyboard(terminals);
+        rt.update(|s, tx| s.act(Action::Open(Popup::SpacePicker), tx));
+        frames(&mut rt, 2);
+        assert!(wanted(&rt), "the popup's field wants it");
+        back(&mut rt);
+        assert_eq!(*rt.state.model.mode(), Mode::Normal, "one Back closed it");
+        assert!(rt.find("mobile-drawer").is_none());
+        assert_eq!(wanted(&rt), terminals);
+    }
+}
+
+#[test]
 fn back_closes_what_is_open_one_at_a_time_before_the_drawer() {
     use herdr_frontend::mobile::Modifier;
     use model::{Action, Mode, Popup};

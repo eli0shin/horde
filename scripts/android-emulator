@@ -177,6 +177,7 @@ screen_may_sleep() {
     [[ $power == *'Wake Locks: size='* && $power != *"SCREEN_BRIGHT_WAKE_LOCK "*"'WindowManager"* ]]
 }
 back() { adb shell input keyevent BACK; }
+sidebar_hidden() { [[ $(adb shell run-as "$app" cat files/horde/state/shared.json) =~ \"sidebar.hidden\":\ *$1 ]]; }
 wait_for 'the app to keep the screen on' 20 screen_kept_on
 # The Agents drawer opens over the terminal; a tap beside it closes it.
 tapped_for_keyboard() {
@@ -202,14 +203,23 @@ shot 02-typed
 mark typed
 
 say 'pressing Back'
+wait_for 'the Agents sidebar to be closed' 20 sidebar_hidden true
 back
-wait_for 'the first Back to put the keyboard away' 20 keyboard_down
-for _ in 1 2; do
-    back
-    sleep 2
-    wait_for 'the app to stay in front' 20 in_front
-done
+wait_for 'one Back with the keyboard up to open the Agents sidebar' 20 sidebar_hidden false
+sleep 2
+wait_for 'the keyboard to stay up with the sidebar open' 20 keyboard_up
 shot 03-back
+back
+wait_for 'a second Back to close the sidebar' 20 sidebar_hidden true
+sleep 2
+wait_for 'the keyboard to stay up with the sidebar closed' 20 keyboard_up
+adb shell input tap 506 721
+wait_for "the key bar's keyboard button to put the keyboard away" 20 keyboard_down
+back
+wait_for 'Back with the keyboard away to open the sidebar' 20 sidebar_hidden false
+back
+wait_for 'Back to close the sidebar again' 20 sidebar_hidden true
+wait_for 'the app to stay in front' 20 in_front
 wait_for 'a tap on the terminal to bring the keyboard back' 40 tapped_for_keyboard
 mark back
 
