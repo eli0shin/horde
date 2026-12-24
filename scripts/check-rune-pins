@@ -5,5 +5,5 @@ cd "$(dirname "$0")/.."
 rev=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["dependencies"]["rune"]["rev"])')
 manifest=$(mktemp)
 trap 'rm -f "$manifest"' EXIT
-curl -fsSL "https://raw.githubusercontent.com/anomalyco/rune/$rev/Cargo.toml" -o "$manifest"
+curl -fsSL --retry 3 "https://raw.githubusercontent.com/anomalyco/rune/$rev/Cargo.toml" -o "$manifest"
 python3 scripts/check_rune_pins.py --rune-manifest "$manifest"
