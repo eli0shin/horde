@@ -68,12 +68,30 @@ wait_for() {
 }
 
 adb() { timeout 20 "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
+picture() { adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"; }
+ocr() { OMP_THREAD_LIMIT=1 timeout 30 tesseract stdin "$out/$1.ocr" txt tsv >/dev/null 2>&1; }
 shot() {
-    adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"
-    OMP_THREAD_LIMIT=1 timeout 30 tesseract "$out/$1.png" "$out/$1.ocr" txt tsv >/dev/null 2>&1
+    picture "$1"
+    ocr "$1" <"$out/$1.png"
 }
+# tesseract can miss every row of a scrolled terminal whose top row is cut in half under the tab strip,
+# unless it's given the terminal alone.
+terminal_shot() {
+    picture "$1"
+    adb exec-out screencap >"$scratch/screen.raw"
+    python3 -I - "$scratch/screen.raw" "$scratch/terminal.ppm" <<'PY' && ocr "$1" <"$scratch/terminal.ppm"
+import sys
+top, bottom = 199, 1079
+pixels = bytearray(open(sys.argv[1], "rb").read()[16 + top * 540 * 4:16 + bottom * 540 * 4])
+del pixels[3::4]
+open(sys.argv[2], "wb").write(b"P6 540 %d 255\n" % (bottom - top) + pixels)
+PY
+    awk -F'\t' -v OFS='\t' 'NR > 1 { $8 += 199 } 1' "$out/$1.ocr.tsv" >"$scratch/terminal.tsv" &&
+        mv "$scratch/terminal.tsv" "$out/$1.ocr.tsv"
+}
+look=shot
 screen_shows() {
-    shot "$1"
+    "$look" "$1"
     grep -qiE -- "$2" "$out/$1.ocr.txt" 2>/dev/null
 }
 screen_lacks() { ! screen_shows "$@" && [[ -s $out/$1.ocr.tsv ]]; }
@@ -366,7 +384,7 @@ flick 270 250 0 40 10
 # The finger's own travel is 18 rows, so ending above row 125 takes the flick coasting on.
 scrolled_back() {
     local last
-    shot 16-scrolled-back
+    terminal_shot 16-scrolled-back
     last=$(sed -n 's/^row-\([0-9][0-9]*\)$/\1/p' "$out/16-scrolled-back.ocr.txt" | tail -1)
     [[ -n $last ]] && ((10#$last < 125))
 }
@@ -412,6 +430,7 @@ menu_settled() {
 }
 long_press() { adb shell input swipe "$1" "$2" "$1" "$2" 900; }
 read -r x y row < <(awk -F'\t' '$8 > 350 && $12 ~ /^row-[0-9]+$/ { print int($7 + $9 / 2), int($8 + $10 / 2), $12; exit }' "$out/16-scrolled-back.ocr.tsv")
+look=terminal_shot
 if [[ -n ${row:-} ]]; then
     long_press "$x" "$y"
     wait_for 'the edit menu over the selection' 10 menu_settled 17-selected
@@ -424,6 +443,7 @@ if [[ -n ${row:-} ]]; then
 else
     fail 'no whole row to select in the scrollback'
 fi
+look=shot
 mark copied
 
 start_part
