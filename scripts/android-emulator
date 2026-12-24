@@ -52,12 +52,15 @@ step() {
     fail "$what: exit $code"
     return 1
 }
+# A look can take longer than the limit on a busy runner, so it only fails once a look that began after the limit does.
 wait_for() {
-    local what=$1 limit=$2 began=$SECONDS
+    local what=$1 limit=$2 began=$SECONDS looked took
     shift 2
     say "waiting for $what (at most $limit s)"
-    until "$@"; do
-        ((SECONDS - began >= limit)) && { fail "$what: not there after $limit s"; return 1; }
+    until looked=$SECONDS; "$@"; do
+        took=$((SECONDS - looked))
+        ((took >= 5)) && say "  one look for $what took $took s"
+        ((looked - began >= limit)) && { fail "$what: not there after $limit s"; return 1; }
         sleep 1
         (((SECONDS - began) % 5 == 0)) && say "  still waiting for $what"
     done
@@ -67,7 +70,7 @@ wait_for() {
 adb() { timeout 20 "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
 shot() {
     adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"
-    timeout 30 tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
+    OMP_THREAD_LIMIT=1 timeout 30 tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
 }
 screen_shows() {
     shot "$1"
@@ -189,6 +192,89 @@ mark typed
 adb logcat -d >"$out/logcat-1.txt"
 adb shell am force-stop "$app"
 launch 2
+
+ui_find() {
+    adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 && adb exec-out cat /data/local/tmp/ui.xml >"$out/ui.xml" || return 1
+    python3 -I - "$out/ui.xml" "$1" <<'PY'
+import re, sys, xml.etree.ElementTree as tree
+path, want = sys.argv[1:]
+label = want.removeprefix("field:")
+wanted = lambda n: label.lower() in (n.get("text").lower(), n.get("content-desc").lower())
+nodes = list(tree.parse(path).iter("node"))
+at = next((i for i, n in enumerate(nodes) if wanted(n)), None)
+if at is not None and label != want:
+    at = next((i for i in range(at, len(nodes)) if nodes[i].get("class") == "android.widget.EditText"), None)
+if at is None:
+    sys.exit(1)
+x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", nodes[at].get("bounds")))
+print((x1 + x2) // 2, (y1 + y2) // 2)
+PY
+}
+ui_shows() { found=$(ui_find "$1"); }
+await() { wait_for "\"$1\" on the screen" "${2:-20}" ui_shows "$1" || { shot stuck; exit 1; }; }
+press() {
+    await "$1"
+    # shellcheck disable=SC2086
+    adb shell input tap $found
+}
+back() { adb shell input keyevent BACK; }
+
+say 'opening Settings from the sidebar'
+tap_thousandths() { adb shell input tap $((width * $1 / 1000)) $((height * $2 / 1000)); }
+tap_thousandths 78 135
+wait_for 'the sidebar on the screen' 10 screen_shows 05-sidebar 'No agent status' || { shot stuck; exit 1; }
+tap_thousandths 805 134
+await 'Font Size'
+await '12.5 pt'
+shot 06-settings
+press Font
+await 'Add from Files…'
+await 'JetBrains Mono'
+shot 07-font
+back
+press Machines
+await 'Add Machine'
+await "$(id -un)@10.0.2.2:2222 · Connected"
+shot 08-machines
+say 'adding a machine through the form'
+press 'Add Machine'
+press field:Name
+for value in devbox "$(id -un)" 10.0.2.2 2222; do
+    adb shell input text "$value"
+    await "$value"
+    [[ $value == 2222 ]] || adb shell input keyevent TAB
+done
+shot 09-machine-form
+press Add
+await 'Edit devbox'
+say 'connecting to it'
+press devbox
+new_machine_connected() {
+    adb shell "run-as $app cat files/horde/state/machines.json" >"$out/machines.json" &&
+        python3 -I - "$out/machines.json" <<'PY'
+import json, sys
+saved = json.load(open(sys.argv[1]))
+made = next((m for m in saved["list"] if m["name"] == "devbox"), {})
+sys.exit(not (saved.get("last") == "devbox" and made.get("host_key") and "command" not in made))
+PY
+}
+wait_for 'the app to pin the new machine'"'"'s host key' 20 new_machine_connected || { shot stuck; exit 1; }
+await "$(id -un)@10.0.2.2:2222 · Connected"
+shot 10-machine-connected
+mark connected
+wait_for "the new connection to give the terminal the app's size" 20 phone_core_attached || { shot stuck; exit 1; }
+say 'making the font larger'
+cols=$(phone_core_cols)
+back
+for size in 13 13.5 14 14.5; do
+    press Larger
+    await "$size pt"
+done
+shot 11-font-size
+back
+narrower() { local now; now=$(phone_core_cols) && ((now > 0 && now < cols)); }
+wait_for "the core's terminal to have fewer than $cols columns" 20 narrower
+shot 12-larger-terminal
 mark finished
 
 ((${#failures[@]} == 0))

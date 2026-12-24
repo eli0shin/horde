@@ -1,12 +1,15 @@
+mod settings;
+
 use std::ffi::c_void;
 use std::path::Path;
 use std::time::Instant;
 
 use herdr_frontend::State;
 use herdr_frontend::mobile::{Device, Request};
-use herdr_frontend::state::Attach;
+use herdr_frontend::state::{Attach, Status};
 use herdr_frontend_mobile::boot::Boot;
 use herdr_frontend_mobile::keys::Raw;
+use herdr_frontend_mobile::settings::Page;
 use herdr_frontend_mobile::{Session, keys, session};
 use ndk::native_window::NativeWindow;
 use rune::embed::LayerHost;
@@ -18,6 +21,9 @@ pub enum Effect {
     Keyboard(bool),
     Copy(String),
     Paste(Option<String>),
+    OpenSettings(Vec<Page>),
+    SettingsChanged,
+    PickFonts,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,6 +51,7 @@ pub struct Host {
     hardware_keyboard: bool,
     focused: bool,
     launched: Option<Instant>,
+    seen: (Status, Vec<bool>),
     effects: Vec<Effect>,
 }
 
@@ -64,6 +71,7 @@ impl Host {
             hardware_keyboard: false,
             focused: false,
             launched: Some(launched),
+            seen: (Status::Offline, Vec::new()),
             effects: Vec::new(),
         }
     }
@@ -259,6 +267,7 @@ impl Host {
         };
         let frame = layer.frame();
         let asked = self.serve();
+        self.see_connections();
         let Some(layer) = &mut self.layer else {
             return;
         };
@@ -286,45 +295,45 @@ impl Host {
     }
 
     fn serve(&mut self) -> bool {
-        let Some(layer) = &mut self.layer else {
-            return false;
-        };
-        let rt = layer.runtime_mut();
-        let requests = rt.state.take_mobile_requests();
+        let requests = self
+            .state_mut()
+            .map(State::take_mobile_requests)
+            .unwrap_or_default();
         let asked = !requests.is_empty();
         for request in requests {
             match request {
-                Request::Connect(machine) => {
-                    self.session.switch(rt, Some(machine), self.waker.clone());
-                    rt.state.window_sized(self.size.0, self.size.1);
-                }
+                Request::Connect(machine) => self.switch(Some(machine)),
                 Request::Copy(text) => self.effects.push(Effect::Copy(text)),
                 Request::Paste(address) => self.effects.push(Effect::Paste(Some(address))),
                 Request::PasteField => self.effects.push(Effect::Paste(None)),
                 Request::Keys(presses) => {
-                    for press in presses {
-                        session::send(rt, press);
+                    if let Some(layer) = &mut self.layer {
+                        for press in presses {
+                            session::send(layer.runtime_mut(), press);
+                        }
                     }
                 }
-                Request::PasteImage(_) | Request::Share(_) => not_yet(
-                    &mut rt.state,
-                    "Horde can't send photos and files from Android yet.",
-                ),
-                Request::OpenSettings | Request::OpenMachines | Request::ImportFont => not_yet(
-                    &mut rt.state,
-                    "Horde has no settings screens on Android yet.",
-                ),
+                Request::PasteImage(_) | Request::Share(_) => {
+                    if let Some(s) = self.state_mut() {
+                        s.mobile_error(
+                            "Not on Android yet",
+                            "Horde can't send photos and files from Android yet.",
+                        );
+                    }
+                }
+                Request::OpenSettings => {
+                    self.effects
+                        .push(Effect::OpenSettings(vec![Page::Settings]));
+                }
+                Request::OpenMachines => {
+                    let pages = vec![Page::Settings, Page::Machines];
+                    self.effects.push(Effect::OpenSettings(pages));
+                }
+                Request::ImportFont => self.effects.push(Effect::PickFonts),
             }
         }
         asked
     }
-}
-
-fn not_yet(state: &mut State, what: &str) {
-    state.mobile_error(
-        "Not on Android yet",
-        &format!("{what} can't be opened here."),
-    );
 }
 
 fn terminal_shown(state: &State) -> bool {

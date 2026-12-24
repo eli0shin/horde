@@ -38,6 +38,7 @@ use herdr_frontend::mobile::{Device, Machine, Request};
 use herdr_frontend::state::Status;
 
 use herdr_frontend_mobile::boot::{self, Boot};
+use herdr_frontend_mobile::settings::{self, Act, Page};
 use herdr_frontend_mobile::{Session, keys, session};
 
 use super::trace::Trace;
@@ -146,7 +147,7 @@ impl Host {
                         })
                         .flatten();
                         let pages = if machines {
-                            vec![crate::settings::Page::Machines]
+                            vec![Page::Machines]
                         } else {
                             Vec::new()
                         };
@@ -427,52 +428,22 @@ impl Host {
         self.layer.runtime().state.mobile_settings()
     }
 
-    pub fn machine(&self, name: &str) -> Option<Machine> {
-        self.layer
-            .runtime()
-            .state
-            .mobile()?
-            .machines
-            .get(name)
-            .cloned()
+    pub fn settings_open(&self, act: &Act) -> Option<Page> {
+        settings::opens(act, &self.layer.runtime().state)
     }
 
-    pub fn save_machine(
-        &mut self,
-        old: Option<&str>,
-        name: &str,
-        destination: &str,
-    ) -> Result<(), String> {
+    pub fn save_machine(&mut self, old: Option<&str>, fields: &[String]) -> Result<(), String> {
         let s = &mut self.layer.runtime_mut().state;
-        let saved = match old {
-            None => s.mobile_add_machine(name, destination),
-            Some(old) => s.mobile_edit_machine(old, name, destination),
-        }?;
-        if let Some(c) = self
-            .session
-            .connection
-            .as_mut()
-            .filter(|c| Some(c.machine.name.as_str()) == old)
-        {
-            let m = &c.machine;
-            if (&m.user, &m.host, m.port) == (&saved.user, &saved.host, saved.port) {
-                c.machine.name = saved.name;
-            } else {
-                self.switch(Some(saved));
-            }
+        if let Some(machine) = self.session.save_machine(s, old, fields)? {
+            self.switch(Some(machine));
         }
         self.wake();
         Ok(())
     }
 
     pub fn delete_machine(&mut self, name: &str) {
-        self.layer.runtime_mut().state.mobile_remove_machine(name);
-        if self
-            .session
-            .connection
-            .as_ref()
-            .is_some_and(|c| c.machine.name == name)
-        {
+        let s = &mut self.layer.runtime_mut().state;
+        if self.session.delete_machine(s, name) {
             self.switch(None);
         }
         self.wake();
@@ -487,27 +458,9 @@ impl Host {
         super::ui::pick_fonts_over(page, boot::fonts(&self.session.boot.home));
     }
 
-    pub fn settings_act(&mut self, act: &crate::settings::Act) {
-        use crate::settings::Act;
-        let s = &mut self.layer.runtime_mut().state;
-        match act {
-            Act::PickFont(family) => s.mobile_font(Some(family.clone())),
-            Act::CopyKey => {
-                if let Some(mobile) = s.mobile() {
-                    super::ui::copy(&mobile.key.public);
-                }
-            }
-            Act::CopySetup => {
-                if let Some(mobile) = s.mobile() {
-                    super::ui::copy(&mobile.key.authorize);
-                }
-            }
-            Act::Connect(name) => {
-                if let Some(mobile) = s.mobile.as_mut() {
-                    mobile.connect(name);
-                }
-            }
-            _ => {}
+    pub fn settings_act(&mut self, act: &Act) {
+        if let Some(text) = settings::carry_out(act, &mut self.layer.runtime_mut().state) {
+            super::ui::copy(&text);
         }
         self.wake();
     }
@@ -999,7 +952,6 @@ impl MetalView {
         super::with_host(Host::hardware_keyboard_changed);
         let open = std::env::var("HORDE_IOS_OPEN").unwrap_or_default();
         if let Some(pages) = {
-            use crate::settings::Page;
             match open.as_str() {
                 "settings" => Some(vec![]),
                 "font" => Some(vec![Page::Font]),

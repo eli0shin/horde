@@ -1,7 +1,21 @@
+use std::path::{Path, PathBuf};
+
+use herdr_frontend::State;
+use herdr_frontend::config::fonts::files;
 use herdr_frontend::mobile::machines::{Machine, SSH_PORT};
 use herdr_frontend::mobile::{Line, Settings};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq)]
+use crate::Session;
+
+const MACHINES_FOOTER: &str = if cfg!(target_os = "android") {
+    "Tap a machine to connect to it."
+} else {
+    "Tap a machine to connect to it. Swipe to delete one."
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Act {
     OpenFont,
     OpenMachines,
@@ -15,7 +29,8 @@ pub enum Act {
     Add,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Kind {
     Plain,
     Value(String),
@@ -23,7 +38,8 @@ pub enum Kind {
     Field { placeholder: String, text: String },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Accessory {
     None,
     Disclosure,
@@ -32,7 +48,7 @@ pub enum Accessory {
     Stepper { value: f64 },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
     pub title: String,
     pub kind: Kind,
@@ -45,7 +61,8 @@ pub struct Row {
     pub delete: Option<Act>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Dot {
     Up,
     Connecting,
@@ -76,19 +93,40 @@ impl Row {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Section {
     pub header: Option<String>,
     pub footer: Option<String>,
     pub rows: Vec<Row>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Page {
     Settings,
     Font,
     Machines,
     Form(Option<Machine>),
+}
+
+impl Page {
+    pub fn title(&self) -> &'static str {
+        match self {
+            Page::Settings => "Settings",
+            Page::Font => "Font",
+            Page::Machines => "Machines",
+            Page::Form(None) => "Add Machine",
+            Page::Form(Some(_)) => "Edit Machine",
+        }
+    }
+
+    pub fn save_label(&self) -> Option<&'static str> {
+        match self {
+            Page::Form(None) => Some("Add"),
+            Page::Form(Some(_)) => Some("Save"),
+            _ => None,
+        }
+    }
 }
 
 pub const SIZE_MIN: f64 = herdr_frontend::mobile::FONT_MIN as f64;
@@ -159,7 +197,7 @@ pub fn sections(page: &Page, s: &Settings) -> Vec<Section> {
         Page::Machines => {
             let mut sections = vec![Section {
                 header: None,
-                footer: Some("Tap a machine to connect to it. Swipe to delete one.".into()),
+                footer: Some(MACHINES_FOOTER.into()),
                 rows: s
                     .machines
                     .iter()
@@ -282,6 +320,94 @@ fn short(size: f32) -> String {
         format!("{size:.0}")
     } else {
         format!("{size:.1}")
+    }
+}
+
+pub fn opens(act: &Act, s: &State) -> Option<Page> {
+    match act {
+        Act::OpenFont => Some(Page::Font),
+        Act::OpenMachines => Some(Page::Machines),
+        Act::Add => Some(Page::Form(None)),
+        Act::Edit(name) => Some(Page::Form(Some(s.mobile()?.machines.get(name)?.clone()))),
+        _ => None,
+    }
+}
+
+pub fn carry_out(act: &Act, s: &mut State) -> Option<String> {
+    match act {
+        Act::PickFont(family) => s.mobile_font(Some(family.clone())),
+        Act::CopyKey => return Some(s.mobile()?.key.public.clone()),
+        Act::CopySetup => return Some(s.mobile()?.key.authorize.clone()),
+        Act::Connect(name) => {
+            if let Some(mobile) = s.mobile.as_mut() {
+                mobile.connect(name);
+            }
+            s.mobile_save_machines();
+        }
+        _ => {}
+    }
+    None
+}
+
+impl Session {
+    pub fn save_machine(
+        &mut self,
+        s: &mut State,
+        old: Option<&str>,
+        fields: &[String],
+    ) -> Result<Option<Machine>, String> {
+        let (name, destination) = destination(fields);
+        let saved = match old {
+            None => s.mobile_add_machine(&name, &destination),
+            Some(old) => s.mobile_edit_machine(old, &name, &destination),
+        }?;
+        let Some(connected) = self
+            .connection
+            .as_mut()
+            .map(|c| &mut c.machine)
+            .filter(|m| Some(m.name.as_str()) == old)
+        else {
+            return Ok(None);
+        };
+        if (&connected.user, &connected.host, connected.port)
+            == (&saved.user, &saved.host, saved.port)
+        {
+            connected.name = saved.name;
+            return Ok(None);
+        }
+        Ok(Some(saved))
+    }
+
+    pub fn delete_machine(&mut self, s: &mut State, name: &str) -> bool {
+        s.mobile_remove_machine(name);
+        self.connection
+            .as_ref()
+            .is_some_and(|c| c.machine.name == name)
+    }
+}
+
+pub fn import_fonts(picked: &[PathBuf], folder: &Path) -> Option<String> {
+    let mut family = None;
+    for path in picked {
+        if let Some(copied) = import(path, folder) {
+            family = family.or_else(|| files::family_of(&copied));
+        }
+    }
+    family
+}
+
+fn import(from: &Path, folder: &Path) -> Option<PathBuf> {
+    if !files::is_font_file(from) {
+        return None;
+    }
+    std::fs::create_dir_all(folder).ok()?;
+    let to = folder.join(from.file_name()?);
+    match std::fs::copy(from, &to) {
+        Ok(_) => Some(to),
+        Err(e) => {
+            eprintln!("horde: can't import {}: {e}", from.display());
+            None
+        }
     }
 }
 
@@ -450,5 +576,116 @@ mod tests {
             f(&["", "eli", "fd7a::1", "22"]),
             (String::new(), "eli@[fd7a::1]:22".into())
         );
+    }
+
+    #[test]
+    fn a_page_and_an_action_come_back_from_the_screen_as_they_went() {
+        let mut machines = herdr_frontend::mobile::Machines::default();
+        let machine = machines.add("devbox", "eli@devbox:2222").unwrap().clone();
+        for page in [Page::Settings, Page::Form(None), Page::Form(Some(machine))] {
+            let json = serde_json::to_string(&page).unwrap();
+            assert_eq!(serde_json::from_str::<Page>(&json).unwrap(), page, "{json}");
+        }
+        for act in [Act::OpenFont, Act::Connect("Eli's \"Mac\"".into())] {
+            let json = serde_json::to_value(&act).unwrap();
+            assert!(json.is_object(), "{json}");
+            assert_eq!(serde_json::from_value::<Act>(json).unwrap(), act);
+        }
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let path = std::env::temp_dir().join(format!("horde-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Folder(path)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn saving_the_connected_machine_reconnects_only_when_its_address_changes() {
+        use herdr_frontend::mobile::{Device, Machines};
+
+        let folder = Folder::new("settings");
+        let mut machines = Machines::default();
+        machines.add("MacBook", "eli@127.0.0.1:1").unwrap();
+        machines.last = Some("MacBook".into());
+        std::fs::create_dir_all(folder.0.join("state")).unwrap();
+        std::fs::write(folder.0.join("state/machines.json"), machines.to_json()).unwrap();
+        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+        let (mut session, _, mut state) = Session::start(boot);
+        let fields = |name: &str, port: &str| [name, "eli", "127.0.0.1", port].map(String::from);
+
+        let added = session.save_machine(&mut state, None, &fields("devbox", "2"));
+        assert_eq!(added, Ok(None));
+        let renamed = session.save_machine(&mut state, Some("MacBook"), &fields("Laptop", "1"));
+        assert_eq!(renamed, Ok(None));
+        let moved = session
+            .save_machine(&mut state, Some("Laptop"), &fields("Laptop", "3"))
+            .unwrap();
+        assert_eq!(moved.map(|m| (m.name, m.port)), Some(("Laptop".into(), 3)));
+        assert!(
+            session
+                .save_machine(&mut state, None, &fields("devbox", "2"))
+                .is_err()
+        );
+
+        assert_eq!(
+            opens(&Act::Edit("devbox".into()), &state).map(|p| p.title()),
+            Some("Edit Machine")
+        );
+        assert!(!session.delete_machine(&mut state, "devbox"));
+        assert!(session.delete_machine(&mut state, "Laptop"));
+        assert!(state.mobile().unwrap().machines.list.is_empty());
+    }
+
+    #[test]
+    fn a_machine_picked_again_is_the_one_connected_to_at_the_next_launch() {
+        use herdr_frontend::mobile::{Device, Machines, machines};
+
+        let folder = Folder::new("picked");
+        let mut saved = Machines::default();
+        for name in ["devbox", "MacBook"] {
+            saved.add(name, "eli@127.0.0.1:1").unwrap();
+            saved.pin(name, "ssh-ed25519 AAAA");
+        }
+        saved.last = Some("MacBook".into());
+        std::fs::create_dir_all(folder.0.join("state")).unwrap();
+        std::fs::write(folder.0.join("state/machines.json"), saved.to_json()).unwrap();
+        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+        let home = boot.home.clone();
+        let (_session, _, mut state) = Session::start(boot);
+
+        carry_out(&Act::Connect("devbox".into()), &mut state);
+        let last = || Machines::from_json(&home.read(machines::FILE).unwrap()).last;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while last().as_deref() != Some("devbox") && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(last().as_deref(), Some("devbox"));
+    }
+
+    #[test]
+    fn picked_fonts_are_copied_in_and_the_first_ones_family_is_used() {
+        let folder = Folder::new("fonts");
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+        let picked = [
+            assets.join("../../LICENSE"),
+            assets.join("JetBrainsMono-Italic-Variable.ttf"),
+            assets.join("JetBrainsMono-Variable.ttf"),
+        ];
+        assert_eq!(
+            import_fonts(&picked, &folder.0).as_deref(),
+            Some("JetBrains Mono")
+        );
+        assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 2);
+        assert_eq!(import_fonts(&picked[..1], &folder.0), None);
     }
 }

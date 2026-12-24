@@ -27,7 +27,8 @@ impl Session {
     pub fn switch(&mut self, rt: &mut Runtime<State>, machine: Option<Machine>, waker: Waker) {
         rt.state.release_link();
         let mobile = rt.state.mobile.take().map(|mobile| *mobile);
-        let (_, state, connection) = self.boot.state(machine, mobile);
+        let (_, mut state, connection) = self.boot.state(machine, mobile);
+        state.laid_out_as(&rt.state);
         rt.state = state;
         State::setup(&mut rt.state, waker);
         self.connection = connection;
@@ -120,5 +121,57 @@ pub fn deliver(rt: &mut Runtime<State>, press: keys::Press, down: bool, repeat: 
             rt.physical_key_input(input, event, base);
         }
         keys::Press::Modifiers(mods) => rt.update(|s, tx| State::on_modifiers(s, mods, tx)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use herdr_frontend::link::Out;
+    use herdr_frontend::mobile::{Device, Machines};
+    use herdr_frontend::{app, fixtures};
+    use rune::Env;
+
+    use super::*;
+
+    #[test]
+    fn a_switch_that_never_draws_without_a_terminal_still_sizes_the_new_one() {
+        const PHONE: (f32, f32) = (402.0, 874.0);
+        let folder = std::env::temp_dir().join(format!("horde-switch-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("state")).unwrap();
+        let mut machines = Machines::default();
+        machines.add("MacBook", "eli@127.0.0.1:1").unwrap();
+        let devbox = machines.add("devbox", "eli@127.0.0.1:1").unwrap().clone();
+        machines.last = Some("MacBook".into());
+        std::fs::write(folder.join("state/machines.json"), machines.to_json()).unwrap();
+
+        let boot = Boot::new(&folder, Device::Phone, "a phone");
+        let (mut session, _, state) = Session::start(boot);
+        let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
+        rt.state = state;
+        let connect = |rt: &mut Runtime<State>| {
+            let core = fixtures::demo_core();
+            rt.state.window_sized(PHONE.0, PHONE.1);
+            rt.state.connect(Box::new(core.clone()));
+            rt.state.settle();
+            for _ in 0..3 {
+                rt.invalidate();
+                rt.frame(1.0 / 60.0);
+            }
+            let core = core.core();
+            let resized = core.sent.iter().filter_map(|(address, out)| match out {
+                Out::Resize { cols, rows } => Some((address.clone(), *cols, *rows)),
+                _ => None,
+            });
+            resized.collect::<Vec<_>>()
+        };
+        let first = connect(&mut rt);
+        session.switch(&mut rt, Some(devbox), Arc::new(|| {}));
+        let second = connect(&mut rt);
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        assert!(!first.is_empty());
+        assert_eq!(second.last(), first.last());
     }
 }

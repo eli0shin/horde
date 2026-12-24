@@ -1,3 +1,5 @@
+mod settings;
+
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +59,14 @@ fn settled<T>(env: &mut JNIEnv, name: &str, called: jni::errors::Result<T>) -> O
     }
 }
 
+fn call_with_text(env: &mut JNIEnv, view: &JObject, name: &str, text: String) {
+    let made = env.new_string(text);
+    if let Some(text) = settled(env, name, made) {
+        let args = [JValue::Object(&text)];
+        call(env, view, name, "(Ljava/lang/String;)V", &args);
+    }
+}
+
 fn text_of(env: &mut JNIEnv, text: &JString) -> String {
     if text.is_null() {
         return String::new();
@@ -100,12 +110,16 @@ fn perform(env: &mut JNIEnv, effects: Vec<Effect>) {
                     &[JValue::Bool(on.into())],
                 );
             }
-            Effect::Copy(text) => {
-                let made = env.new_string(text);
-                if let Some(text) = settled(env, "copy", made) {
-                    let args = [JValue::Object(&text)];
-                    call(env, &view, "copy", "(Ljava/lang/String;)V", &args);
-                }
+            Effect::Copy(text) => call_with_text(env, &view, "copy", text),
+            Effect::OpenSettings(pages) => {
+                let pages = serde_json::to_string(&pages).expect("pages always serialize");
+                call_with_text(env, &view, "openSettings", pages);
+            }
+            Effect::SettingsChanged => {
+                call(env, &view, "settingsChanged", "()V", &[]);
+            }
+            Effect::PickFonts => {
+                call(env, &view, "pickFonts", "()V", &[]);
             }
             Effect::Paste(address) => {
                 let read = env

@@ -1812,6 +1812,8 @@ dependencies = [
  "ndk",
  "ndk-sys",
  "rune",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1839,6 +1841,7 @@ dependencies = [
  "herdr-client",
  "herdr-frontend",
  "rune",
+ "serde",
  "serde_json",
 ]
 
