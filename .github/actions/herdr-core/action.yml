@@ -18,7 +18,7 @@ runs:
         esac
         dir="$RUNNER_TEMP/herdr-core"
         mkdir -p "$dir"
-        curl -fsSL "https://releases.herdr.dev/core/$HC_VERSION/herdr-core-$target.tar.gz" -o "$dir/hc.tar.gz"
+        curl -fsSL --retry 3 "https://releases.herdr.dev/core/$HC_VERSION/herdr-core-$target.tar.gz" -o "$dir/hc.tar.gz"
         echo "$sha  $dir/hc.tar.gz" | shasum -a 256 -c -
         tar -xzf "$dir/hc.tar.gz" -C "$dir"
         "$dir/herdr-core" --version
