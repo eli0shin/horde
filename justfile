@@ -102,10 +102,6 @@ scroll-latency:
 check-pins:
     scripts/check-rune-pins
 
-# Build ghostty-vt-sys as a tagged release does, from a clean cache (arguments go to cargo).
-tagged-build *args:
-    scripts/check-tagged-build {{args}}
-
 # Regenerate the libghostty-vt bindings (`--check` fails on a diff).
 bindings *args:
     cargo run --locked -p ghostty-vt-sys --features bindgen --bin ghostty-vt-bindgen -- {{args}}

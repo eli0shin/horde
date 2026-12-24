@@ -149,7 +149,6 @@ just ghostty-diff # compare the terminal renderer with Ghostty (macOS: Ghostty w
 just pane-budget  # time many terminal panes changing at once against the 120 Hz frame
 just check-pins   # check the Rune pin against Rune's patch list at that rev
 just bindings     # regenerate the libghostty-vt bindings (`--check` fails on a diff)
-just tagged-build # build ghostty-vt-sys at a release tag, as a release does (`--target aarch64-unknown-linux-gnu` for the Linux build on a Mac)
 ```
 
 `just run` connects with `hc connect`, as Herdr app does: the core `HC_SESSION` names, or your
@@ -172,8 +171,9 @@ The first build downloads the pinned libghostty-vt xcframework (16 MB), checks i
 caches it in `~/Library/Caches/ghostty-vt-sys` (set `GHOSTTY_VT_CACHE_DIR` to move it). It needs
 `curl`, `unzip` and `lipo` from the Xcode Command Line Tools, but no Zig. The bindings are
 committed, so only `just bindings` needs libclang.
-On Linux, which CI builds and tests on, the first build instead downloads the release's source
-and the pinned Zig, checks them and builds the library once into `~/.cache/ghostty-vt-sys`.
+On Linux and Android the build downloads our own prebuilt copy instead, from this repository's
+`libghostty-vt-1.0.2-1` pre-release, into `~/.cache/ghostty-vt-sys`. For a new libghostty-vt
+version, the `prebuild ghostty-vt` workflow builds the copies once and publishes them.
 
 herdr-client's tests start their own isolated herdr-core (a `test-*` session with scratch dirs under
 `/tmp`), never yours. They use the `hc` on your machine, or `HERDR_TEST_HC=/path/to/herdr-core`, and
