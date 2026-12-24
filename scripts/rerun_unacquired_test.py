@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -32,7 +33,13 @@ class Fixtures(unittest.TestCase):
         for path in names:
             with self.subTest(path.stem):
                 f = json.loads(path.read_text())
-                p = rerun.plan(f["run"], f["jobs"]["jobs"], f["annotations"], f["newest_run_id"])
+                p = rerun.plan(
+                    f["run"],
+                    f["jobs"]["jobs"],
+                    f["annotations"],
+                    f["newest_run_id"],
+                    f["branch_head"],
+                )
                 self.assertEqual(p.action, f["expect"]["action"], p.reason)
                 self.assertEqual([job["name"] for job in p.jobs], f["expect"]["jobs"])
                 self.assertIn(f["expect"]["reason"], p.reason)
@@ -68,6 +75,9 @@ class FakeGitHub:
     def newest_run_id(self, run):
         return self.newest or run["id"]
 
+    def branch_head(self, run):
+        return self._fixture()["branch_head"]
+
     def _rerun(self):
         self.attempt += 1
         self.running = True
@@ -99,6 +109,34 @@ def succeeded(f):
             )
     f["annotations"] = {}
     return f
+
+
+class BranchHead(unittest.TestCase):
+    RUN = {"head_branch": "changeset-release/a b", "head_repository": {"full_name": "fork/horde"}}
+
+    def head(self, run, **result):
+        gh = rerun.GitHub("eli0shin/horde")
+        with unittest.mock.patch.object(rerun.subprocess, "run", **result) as call:
+            sha = gh.branch_head(run)
+        return sha, call
+
+    def test_reads_the_branch_in_its_own_repository(self):
+        done = subprocess.CompletedProcess([], 0, stdout='{"object": {"sha": "abc"}}')
+        sha, call = self.head(self.RUN, return_value=done)
+        self.assertEqual(sha, "abc")
+        self.assertEqual(
+            call.call_args.args[0][-1], "repos/fork/horde/git/ref/heads/changeset-release/a%20b"
+        )
+
+    def test_a_missing_branch_or_repository_has_no_head(self):
+        gone = subprocess.CalledProcessError(1, "gh", stderr="gh: Not Found (HTTP 404)")
+        self.assertIsNone(self.head(self.RUN, side_effect=gone)[0])
+        self.assertIsNone(self.head({**self.RUN, "head_repository": None})[0])
+
+    def test_any_other_error_is_raised(self):
+        broken = subprocess.CalledProcessError(1, "gh", stderr="gh: Bad Gateway (HTTP 502)")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.head(self.RUN, side_effect=broken)
 
 
 class Handle(unittest.TestCase):
@@ -188,6 +226,27 @@ class Handle(unittest.TestCase):
         status, out, _ = self.go(gh)
         self.assertEqual((status, self.reruns(gh)), (0, []))
         self.assertIn("a newer ci run on main started since", out)
+
+    def test_a_newer_commit_is_left_alone_before_its_run_is_listed(self):
+        f = fixture("pr-ci-unacquired-newer-commit-run-not-listed")
+        gh = FakeGitHub([f])
+        status, out, _ = self.go(gh)
+        self.assertEqual((status, self.reruns(gh)), (0, []))
+        self.assertIn("is at 1fbddb3 now, so ac403f0 isn't its newest commit", out)
+
+    def test_a_commit_pushed_during_the_first_rerun_stops_the_second(self):
+        f = fixture("main-ci-macos-unacquired")
+        gh = FakeGitHub([f, {**f, "branch_head": "b" * 40}])
+        status, out, _ = self.go(gh)
+        self.assertEqual(status, 0)
+        self.assertEqual(self.reruns(gh), [("rerun_failed", f["run"]["id"])])
+        self.assertIn("isn't its newest commit", out)
+
+    def test_a_deleted_branch_has_no_newer_commit(self):
+        f = {**fixture("main-ci-macos-unacquired"), "branch_head": None}
+        gh = FakeGitHub([f, succeeded(f)])
+        status, _, _ = self.go(gh)
+        self.assertEqual((status, self.reruns(gh)), (0, [("rerun_failed", f["run"]["id"])]))
 
     def test_gives_up_waiting(self):
         f = fixture("main-ci-macos-unacquired")

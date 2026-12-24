@@ -115,10 +115,15 @@ finishes without passing, on PRs and `main` alike:
   When another job failed as well, only the jobs that never started are re-run (each with its
   dependents), so the real failure stays.
 - **At most twice per run.** Attempts 1 and 2 may be re-run; attempt 3 is left failed.
-- **Not over a newer run.** A `ci` re-run joins its concurrency group and would cancel a newer
-  push's run, and the `version` job would version or tag from an older `main`, so neither is re-run
-  once a newer run of its workflow has started on the branch. The release's own jobs
-  (`artifacts / …`) build their tag, so they're re-run anyway.
+- **Not over a newer commit or run.** The `version` job would version or tag from an older `main`,
+  and a `ci` re-run of an older commit is wasted, so neither is re-run once the branch has a newer
+  commit or a newer run of the workflow. Both are looked at because GitHub's list of runs lags a
+  push: on #268 it missed a run created two seconds before, and the older commit's re-run
+  cancelled the new one's `ci`. The release's own jobs (`artifacts / …`) build their tag, so
+  they're re-run anyway.
+- **A `ci` re-run never cancels a run in progress**, whoever starts it, so a push that lands just
+  as a re-run starts keeps its run. The re-run waits for that run to finish. A push still cancels the
+  runs before it, re-runs included.
 - **It waits for its own attempt.** GitHub starts no workflow for something `GITHUB_TOKEN` did, so
   the attempt it starts may never start this workflow again. It waits for that attempt to finish
   (up to 130 minutes, looking every minute) and looks at it the same way, which is how a second
