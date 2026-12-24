@@ -2,7 +2,7 @@ name: package macos
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - scripts/release-macos
       - scripts/bundle-macos
       - scripts/macos-release-tools
@@ -23,6 +23,9 @@ on:
       - THIRD-PARTY-NOTICES.md
       - licenses/**
       - LICENSE
+  push:
+    branches: [main]
+    paths: *paths
   workflow_dispatch:
 
 permissions:
@@ -34,7 +37,7 @@ concurrency:
 
 jobs:
   dry-run:
-    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+    if: github.event_name != 'workflow_dispatch' && github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
@@ -45,7 +48,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
-          cache: release-macos
+          cache: package-macos
       - uses: ./.github/actions/darwin-sdk
       - uses: ./.github/actions/macos-release-tools
       - name: package, signed with a throwaway identity

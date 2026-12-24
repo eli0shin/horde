@@ -2,7 +2,7 @@ name: package linux
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - scripts/release-linux
       - justfile
       - .github/actions/rust/**
@@ -17,12 +17,15 @@ on:
       - THIRD-PARTY-NOTICES.md
       - licenses/**
       - LICENSE
+  push:
+    branches: [main]
+    paths: *paths
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -42,6 +45,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev desktop-file-utils
       - uses: ./.github/actions/rust
         with:
-          cache: release-linux
+          cache: package-linux
       - name: package
         run: scripts/release-linux target/dist
