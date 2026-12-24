@@ -4,6 +4,7 @@
     "conclusion": "cancelled",
     "event": "push",
     "head_branch": "main",
+    "head_sha": "f3627c651df7827a4ed746df4df9a3d378db6b9f",
     "html_url": "https://github.com/eli0shin/horde/actions/runs/46560274903",
     "id": 46560274903,
     "name": "ci",
@@ -458,6 +459,7 @@
     ]
   },
   "newest_run_id": 46560274903,
+  "branch_head": "f3627c651df7827a4ed746df4df9a3d378db6b9f",
   "expect": {
     "action": "none",
     "jobs": [],

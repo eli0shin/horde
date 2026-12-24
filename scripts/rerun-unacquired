@@ -57,7 +57,7 @@ def pinned(workflow, job):
     return job["name"].startswith(PINNED.get(workflow, ()))
 
 
-def plan(run, jobs, annotations, newest_run_id):
+def plan(run, jobs, annotations, newest_run_id, branch_head):
     if run["status"] != "completed":
         return Plan("none", "the run hasn't finished")
     unacquired = []
@@ -74,13 +74,21 @@ def plan(run, jobs, annotations, newest_run_id):
         return Plan(
             "none", f"it was re-run {attempt - 1} times already, the most it may be", unacquired
         )
-    if newest_run_id != run["id"] and not all(pinned(run["name"], job) for job, _ in unacquired):
-        return Plan(
-            "none",
-            f"a newer {run['name']} run on {run['head_branch']} started since"
-            f" (run {newest_run_id})",
-            unacquired,
-        )
+    if not all(pinned(run["name"], job) for job, _ in unacquired):
+        if newest_run_id != run["id"]:
+            return Plan(
+                "none",
+                f"a newer {run['name']} run on {run['head_branch']} started since"
+                f" (run {newest_run_id})",
+                unacquired,
+            )
+        if branch_head and branch_head != run["head_sha"]:
+            return Plan(
+                "none",
+                f"{run['head_branch']} is at {branch_head[:7]} now, so {run['head_sha'][:7]}"
+                " isn't its newest commit",
+                unacquired,
+            )
     ids = {job["id"] for job, _ in unacquired}
     others = [job for job in jobs if job["id"] not in ids and job.get("conclusion") not in PASSED]
     if others:
@@ -95,9 +103,9 @@ class GitHub:
     def __init__(self, repo):
         self.repo = repo
 
-    def call(self, method, path):
+    def call(self, method, path, repo=None):
         out = subprocess.run(
-            ["gh", "api", "-X", method, f"repos/{self.repo}/{path}"],
+            ["gh", "api", "-X", method, f"repos/{repo or self.repo}/{path}"],
             check=True,
             capture_output=True,
             text=True,
@@ -122,6 +130,18 @@ class GitHub:
             f"actions/workflows/{run['workflow_id']}/runs?branch={branch}&event={run['event']}&per_page=1",
         )["workflow_runs"]
         return runs[0]["id"] if runs else run["id"]
+
+    def branch_head(self, run):
+        repo = (run.get("head_repository") or {}).get("full_name")
+        if not repo or not run["head_branch"]:
+            return None
+        branch = urllib.parse.quote(run["head_branch"])
+        try:
+            return self.call("GET", f"git/ref/heads/{branch}", repo)["object"]["sha"]
+        except subprocess.CalledProcessError as e:
+            if "HTTP 404" in (e.stderr or ""):
+                return None
+            raise
 
     def rerun_failed(self, run_id):
         self.call("POST", f"actions/runs/{run_id}/rerun-failed-jobs")
@@ -154,7 +174,8 @@ def handle(gh, run_id, attempt, sleep=time.sleep, clock=time.monotonic, out=prin
         jobs = gh.jobs(run_id, attempt)
         annotations = {job["id"]: gh.annotations(job["id"]) for job in jobs if candidate(job)}
         newest = gh.newest_run_id(run) if annotations else run["id"]
-        p = plan(run, jobs, annotations, newest)
+        head = gh.branch_head(run) if annotations else run["head_sha"]
+        p = plan(run, jobs, annotations, newest, head)
         lines = describe(run, attempt, p)
         if p.action == "none":
             out("\n".join(lines + [f"Nothing re-run: {p.reason}."]))
@@ -215,6 +236,7 @@ def main():
             fixture["jobs"]["jobs"],
             fixture["annotations"],
             fixture["newest_run_id"],
+            fixture["branch_head"],
         )
         print(f"{p.action}: {p.reason}")
         for job, message in p.unacquired:

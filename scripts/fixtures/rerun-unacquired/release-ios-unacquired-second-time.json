@@ -4,6 +4,7 @@
     "conclusion": "failure",
     "event": "push",
     "head_branch": "main",
+    "head_sha": "2cd9c257bb2a16095c4809b2a430718e605e1167",
     "html_url": "https://github.com/eli0shin/horde/actions/runs/47129391986",
     "id": 47129391986,
     "name": "version",
@@ -437,6 +438,7 @@
     ]
   },
   "newest_run_id": 47129391986,
+  "branch_head": "2cd9c257bb2a16095c4809b2a430718e605e1167",
   "expect": {
     "action": "rerun-failed",
     "jobs": [
