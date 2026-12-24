@@ -4,7 +4,7 @@ use super::{Attach, State};
 use crate::config::fonts::files::DEFAULT_NAME;
 use crate::config::{Config, SETTINGS};
 use crate::mobile::{
-    Device, Edit, Ends, Handle, Machine, Mobile, Modifier, Press, Request, machines,
+    Asked, Device, Edit, Ends, Handle, Link, Machine, Mobile, Modifier, Press, Request, machines,
 };
 use terminal::{MouseAction, MouseButton, MouseEvent, SelectAction, SelectEvent};
 
@@ -719,6 +719,30 @@ impl State {
     pub fn mobile_request(&mut self, request: Request) {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.requests.push(request);
+        }
+    }
+
+    pub(crate) fn mobile_open(&mut self, url: &str, asked: Option<Asked>) -> bool {
+        let Some(mobile) = self
+            .mobile
+            .as_mut()
+            .filter(|mobile| mobile.host_opens_links && model::links::device_opens(url))
+        else {
+            return false;
+        };
+        mobile.requests.push(Request::Open(Link {
+            url: url.to_owned(),
+            asked,
+        }));
+        true
+    }
+
+    pub fn mobile_opened_link(&mut self, link: &Link, opened: bool) {
+        if !opened {
+            self.mobile_error("Can't open the link", "No app on this phone opens it");
+        } else if let Some(asked) = &link.asked {
+            let answer = self.model.link_opened(&asked.terminal, &asked.nonce);
+            self.carry_out(answer);
         }
     }
 

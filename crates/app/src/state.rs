@@ -1669,6 +1669,9 @@ impl State {
     }
 
     fn open_externally(&mut self, target: &str, tx: &mut Tx) {
+        if self.mobile_open(target, None) {
+            return;
+        }
         let refused = if model::links::has_scheme(target) {
             tx.open_url(target).map_err(|e| e.to_string())
         } else {
@@ -1680,6 +1683,13 @@ impl State {
     }
 
     fn open_for(&mut self, url: &str, terminal: String, nonce: String, tx: &mut Tx) {
+        let asked = crate::mobile::Asked {
+            terminal: terminal.clone(),
+            nonce: nonce.clone(),
+        };
+        if self.mobile_open(url, Some(asked)) {
+            return;
+        }
         let asked = tx.open_url_then(url, move |s: &mut State, result, _| match result {
             Ok(()) => {
                 let answer = s.model.link_opened(&terminal, &nonce);

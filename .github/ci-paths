@@ -86,6 +86,7 @@ crates/android/src/host/**                          android linux
 crates/android/src/native.rs                        android linux
 crates/android/src/native/**                        android linux
 crates/android/src/logcat.rs                        android linux
+crates/android/src/send.rs                          android linux
 crates/android/src/**                               linux macos darwin android
 crates/android/**                                   android
 

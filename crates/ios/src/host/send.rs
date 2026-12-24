@@ -9,8 +9,7 @@ use objc2_foundation::{NSData, NSError, NSItemProvider, NSString, NSURL};
 use objc2_ui_kit::{UIImage, UIPasteboard};
 
 use herdr_frontend::link::Upload;
-
-use crate::files;
+use herdr_frontend_mobile::files;
 
 pub fn paste(address: String, image_only: bool, era: u64) -> Option<String> {
     if !image_only && let Some(text) = super::ui::pasted().filter(|t| !t.is_empty()) {
@@ -47,7 +46,7 @@ pub fn load(address: String, era: u64, providers: Vec<Retained<NSItemProvider>>)
             .map(|t| t.to_string())
             .collect();
         let is_image = provider.hasItemConformingToTypeIdentifier(&image);
-        let Some(kind) = files::type_to_read(&types, is_image) else {
+        let Some(kind) = crate::files::type_to_read(&types, is_image) else {
             batch.done(at, None);
             continue;
         };
@@ -199,46 +198,35 @@ fn from_path(path: &Path, item: &Item) -> Option<Upload> {
         None => (data, None),
     };
     data.truncate(files::MAX_BYTES as usize + 1);
-    let fallback = format!("herdr-paste-{}", stamp());
     Some(Upload::Bytes {
         name: files::file_name(
             item.suggested.as_deref(),
             name.as_deref(),
-            &fallback,
+            &files::nameless(),
             extension,
         ),
         data: data.into(),
     })
 }
 
-fn jpeg_that_fits(data: &[u8]) -> Option<Vec<u8>> {
-    let mut image = UIImage::imageWithData(&NSData::with_bytes(data))?;
-    let mut jpeg = Vec::new();
-    for pass in 0..20 {
-        let qualities = if pass == 0 {
-            &files::QUALITIES[..]
-        } else {
-            &files::QUALITIES[files::QUALITIES.len() - 1..]
-        };
-        for &quality in qualities {
-            jpeg = image.jpeg_representation(quality)?.to_vec();
-            if jpeg.len() as u64 <= files::MAX_BYTES {
-                return Some(jpeg);
-            }
-        }
-        let scale = files::shrink(jpeg.len() as u64);
-        let size = unsafe { image.size() };
+struct Photo(Retained<UIImage>);
+
+impl files::Picture for Photo {
+    fn jpeg(&self, quality: f64) -> Option<Vec<u8>> {
+        Some(self.0.jpeg_representation(quality)?.to_vec())
+    }
+
+    fn smaller(&self, scale: f64) -> Option<Photo> {
+        let size = unsafe { self.0.size() };
         let smaller = CGSize::new(
             (size.width * scale).floor().max(1.0),
             (size.height * scale).floor().max(1.0),
         );
-        image = image.imageByPreparingThumbnailOfSize(smaller)?;
+        self.0.imageByPreparingThumbnailOfSize(smaller).map(Photo)
     }
-    Some(jpeg)
 }
 
-fn stamp() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
+fn jpeg_that_fits(data: &[u8]) -> Option<Vec<u8>> {
+    let image = UIImage::imageWithData(&NSData::with_bytes(data))?;
+    files::jpeg_that_fits(Photo(image))
 }

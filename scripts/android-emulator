@@ -189,10 +189,83 @@ wait_for "$want on the screen" 10 screen_shows 04-typed "^$want"
 grep -q 'bash-' "$out/04-typed.ocr.txt" || fail "the screen doesn't show the shell's prompt"
 mark typed
 
-adb logcat -d >"$out/logcat-1.txt"
-adb shell am force-stop "$app"
-launch 2
+second=horde-tab-two
+say 'opening a second tab'
+phone_core_second_tab "$second" || die 'the second tab did not start'
+wait_for 'the second tab on the screen' 15 screen_shows 05-second-tab "^$second"
 
+accepted() { grep -c 'Accepted publickey' "$out/sshd.log"; }
+ended() { grep -cE '^(Disconnected from user|Connection closed by)' "$out/sshd.log"; }
+session_ended() { (($(ended) > $1)); }
+new_session() { (($(accepted) > $1)); }
+leave() {
+    say "leaving the app: $1"
+    adb shell input keyevent HOME
+    wait_for 'the terminal to get its size back' 10 phone_core_detached
+}
+come_back() {
+    adb shell am start -n "$app/.MainActivity" >/dev/null || die 'the app did not come back'
+    wait_for 'the terminal to take the size of the app again' "$2" phone_core_attached
+    wait_for 'the same terminal on the screen' 10 screen_shows "$1" "^$second"
+}
+
+# Android cuts a cached app's network 5 s after it leaves the screen, so 10 s shows the connection was kept.
+sessions=$(accepted)
+leave 'back within the kept time'
+sleep 10
+come_back 06-back-in-time 10
+(($(accepted) == sessions)) || fail 'coming back within the kept time made a new SSH session'
+wait_for 'the on-screen keyboard to come back' 10 keyboard_up
+mark back-in-time
+
+gone=$(ended)
+leave 'back after the kept time'
+wait_for 'the app to end its SSH session' 45 session_ended "$gone"
+come_back 07-back-later 15
+(($(accepted) == sessions + 1)) || fail "coming back later made $(($(accepted) - sessions)) SSH sessions, not 1"
+mark back-later
+
+say 'turning the phone on its side'
+pid=$(adb shell pidof "$app")
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+on_its_side() {
+    phone_core_attached && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["cols"] < 80)' "$out/terminal.json"
+}
+wait_for 'the terminal to get wider' 15 on_its_side
+wait_for 'the same terminal on its side' 10 screen_shows 08-on-its-side "$second"
+adb shell settings put system user_rotation 0
+upright() { ! on_its_side; }
+wait_for 'the terminal to get narrower' 15 upright
+[[ $(adb shell pidof "$app") == "$pid" ]] || fail 'turning the phone restarted the app'
+mark turned
+
+say 'a program opens a link'
+opened() { [[ $(phone_core_label herdr.opened) == drive-1 ]]; }
+elsewhere() {
+    local top
+    top=$(adb shell dumpsys activity activities | grep topResumedActivity)
+    [[ -n $top && $top != *"$app"* ]]
+}
+hcx label "$terminal" 'herdr.open_url=drive-1 https://example.com/' >/dev/null || fail 'labelling the terminal failed'
+wait_for 'the app to say it opened the link' 10 opened
+wait_for 'the link in a browser' 15 elsewhere
+shot 09-link
+come_back 10-back-from-the-link 15
+mark link
+
+say 'sending an image that agents cannot read as it is'
+python3 -I - "$scratch/shot.bmp" <<'PY'
+import struct, sys
+side = 64
+pixels = bytes([40, 120, 220]) * side * side
+head = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+info = struct.pack("<IiiHHIIiiII", 40, side, side, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+open(sys.argv[1], "wb").write(head + info + pixels)
+PY
+adb push "$scratch/shot.bmp" /sdcard/Download/shot.bmp >/dev/null || fail 'pushing the image failed'
+# The file picker lists what Android has indexed.
+adb shell content call --uri content://media --method scan_volume --arg external_primary >"$out/scan.txt" 2>&1
 ui_find() {
     adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 && adb exec-out cat /data/local/tmp/ui.xml >"$out/ui.xml" || return 1
     python3 -I - "$out/ui.xml" "$1" <<'PY'
@@ -211,6 +284,76 @@ print((x1 + x2) // 2, (y1 + y2) // 2)
 PY
 }
 ui_shows() { found=$(ui_find "$1"); }
+tap_text() {
+    ui_shows "$1" || return 1
+    # shellcheck disable=SC2086
+    adb shell input tap $found
+}
+wait_for 'the on-screen keyboard' 10 keyboard_up
+# `input swipe` waits for the app after each event, which on a slow emulator leaves no moves at all, so
+# the finger's events go to the touchscreen itself.
+bar_y=$((height * 645 / 1000))
+python3 -I - "$scratch/swipe" "$height" "$bar_y" <<'PY'
+import os, struct, sys
+folder, height, y = sys.argv[1], *map(int, sys.argv[2:])
+os.mkdir(folder)
+at = lambda percent: [(3, 53, percent * 32767 // 100), (3, 54, y * 32767 // height)]
+steps = [[(3, 47, 0), (3, 57, 91), *at(80), (3, 58, 50), (1, 330, 1)]]
+steps += [[(3, 47, 0), *at(80 - 5 * move)] for move in range(1, 16)]
+steps += [[(3, 47, 0), (3, 57, -1), (1, 330, 0)]]
+for i, step in enumerate(steps):
+    with open(f"{folder}/{i:02}", "wb") as events:
+        for event in [*step, (0, 0, 0)]:
+            events.write(struct.pack("<qqHHi", 0, 0, *event))
+PY
+adb push "$scratch/swipe" /data/local/tmp/ >/dev/null || fail 'pushing the swipe failed'
+touchscreen=$(adb shell getevent -p 2>/dev/null | awk '/^add device/ { path = $4 } /virtio_input_multi_touch_1"/ { print path; exit }')
+[[ $touchscreen == /dev/input/* ]] || fail 'the emulator has no touchscreen to swipe'
+# The share key is the key bar's last.
+share_files() {
+    for _ in 1 2; do
+        adb shell "for step in /data/local/tmp/swipe/*; do cat \$step >$touchscreen; sleep 0.01; done"
+        sleep 1
+    done
+    shot 11-key-bar
+    adb shell input tap $((width * 81 / 100)) "$bar_y"
+    sleep 1
+    tap_text Files
+}
+wait_for 'Files in the share menu' 40 share_files || shot 12-no-menu
+picked() {
+    tap_text shot.bmp && return 0
+    tap_text 'Show roots' && sleep 1 && tap_text Downloads
+    return 1
+}
+wait_for 'the image in the picker' 45 picked || shot 13-no-image
+landed() {
+    sent=$(find "$scratch/core/state" -name shot.jpg | head -1)
+    [[ -n $sent && $(head -c 3 "$sent" | od -An -tx1 | tr -d ' ') == ffd8ff ]]
+}
+wait_for 'the image beside the terminal, as a JPEG' 20 landed
+pasted() {
+    local shown
+    shown=$(hcx read "$terminal" 2>/dev/null | tr -d '\n')
+    [[ $shown == *"$sent"* ]]
+}
+wait_for 'its path in the terminal' 10 pasted
+shot 14-sent
+# Clears the path off the prompt, which the last step types at.
+adb shell input keyevent ENTER
+mark sent
+
+adb logcat -d >"$out/logcat-1.txt"
+leave 'Android ends its process'
+process_ended() {
+    adb shell am kill "$app"
+    [[ -z $(adb shell pidof "$app") ]]
+}
+wait_for 'Android to end the process' 45 process_ended
+launch 2
+wait_for 'the same terminal on the screen' 10 screen_shows 15-launched-again "^$second"
+mark launched-again
+
 await() { wait_for "\"$1\" on the screen" "${2:-20}" ui_shows "$1" || { shot stuck; exit 1; }; }
 press() {
     await "$1"
@@ -222,20 +365,20 @@ back() { adb shell input keyevent BACK; }
 say 'opening Settings from the sidebar'
 tap_thousandths() { adb shell input tap $((width * $1 / 1000)) $((height * $2 / 1000)); }
 tap_thousandths 78 135
-wait_for 'the sidebar on the screen' 10 screen_shows 05-sidebar 'No agent status' || { shot stuck; exit 1; }
+wait_for 'the sidebar on the screen' 10 screen_shows 16-sidebar 'No agent status' || { shot stuck; exit 1; }
 tap_thousandths 805 134
 await 'Font Size'
 await '12.5 pt'
-shot 06-settings
+shot 17-settings
 press Font
 await 'Add from Files…'
 await 'JetBrains Mono'
-shot 07-font
+shot 18-font
 back
 press Machines
 await 'Add Machine'
 await "$(id -un)@10.0.2.2:2222 · Connected"
-shot 08-machines
+shot 19-machines
 say 'adding a machine through the form'
 press 'Add Machine'
 press field:Name
@@ -244,7 +387,7 @@ for value in devbox "$(id -un)" 10.0.2.2 2222; do
     await "$value"
     [[ $value == 2222 ]] || adb shell input keyevent TAB
 done
-shot 09-machine-form
+shot 20-machine-form
 press Add
 await 'Edit devbox'
 say 'connecting to it'
@@ -260,7 +403,7 @@ PY
 }
 wait_for 'the app to pin the new machine'"'"'s host key' 20 new_machine_connected || { shot stuck; exit 1; }
 await "$(id -un)@10.0.2.2:2222 · Connected"
-shot 10-machine-connected
+shot 21-machine-connected
 mark connected
 wait_for "the new connection to give the terminal the app's size" 20 phone_core_attached || { shot stuck; exit 1; }
 say 'making the font larger'
@@ -270,11 +413,26 @@ for size in 13 13.5 14 14.5; do
     press Larger
     await "$size pt"
 done
-shot 11-font-size
+shot 22-font-size
 back
 narrower() { local now; now=$(phone_core_cols) && ((now > 0 && now < cols)); }
 wait_for "the core's terminal to have fewer than $cols columns" 20 narrower
-shot 12-larger-terminal
+shot 23-larger-terminal
+mark larger
+
+# Last, since the core keeps the size of a viewer whose network went without a goodbye.
+say 'moving from Wi-Fi to cellular'
+# The sidebar Settings opened from still covers the terminal; a tap beside it closes it.
+tap 96 50
+sessions=$(accepted)
+adb shell svc wifi disable
+wait_for 'an SSH session over the new network' 20 new_session "$sessions"
+answers() {
+    adb shell input text z
+    phone_core_shows '$ z'
+}
+wait_for 'the terminal to hear typing over the new network' 20 answers
+shot 24-on-cellular
 mark finished
 
 ((${#failures[@]} == 0))

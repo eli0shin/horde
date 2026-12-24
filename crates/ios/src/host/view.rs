@@ -35,14 +35,14 @@ use rune::{GesturePhase, TouchPhase, WheelEvent};
 
 use herdr_frontend::State;
 use herdr_frontend::mobile::{Device, Machine, Request};
-use herdr_frontend::state::Status;
 
 use herdr_frontend_mobile::boot::{self, Boot};
+use herdr_frontend_mobile::network::Path;
+use herdr_frontend_mobile::session::{Core, Waiting};
 use herdr_frontend_mobile::settings::{self, Act, Page};
 use herdr_frontend_mobile::{Session, keys, session};
 
 use super::trace::Trace;
-use crate::network::Path;
 
 const REPEAT_DELAY: f64 = 0.375;
 const REPEAT_EVERY: f64 = 0.09;
@@ -61,8 +61,6 @@ pub struct Host {
     view: Retained<MetalView>,
     link: Retained<CADisplayLink>,
     session: Session,
-    background: bool,
-    let_go: bool,
     trace: Trace,
     timer: Option<f64>,
     pinch_from: Option<f32>,
@@ -70,25 +68,19 @@ pub struct Host {
     held: Option<(keys::Press, u64)>,
     scrolled: (f32, f32),
     status_seen: String,
-    waiting: Vec<Waiting>,
-}
-
-enum Waiting {
-    Files(u64, String, Vec<herdr_frontend::link::Upload>),
-    Toast(u64, String, String),
 }
 
 impl Host {
     pub fn wake(&mut self) {
-        if !self.background {
+        if !self.session.away() {
             self.link.setPaused(false);
         }
     }
 
     fn tick(&mut self) {
         let frame = self.layer.frame();
-        let asked = self.serve();
-        self.unwait();
+        let mut asked = self.serve();
+        asked |= self.session.unwait(self.layer.runtime_mut());
         let status = format!("{:?}", self.layer.runtime().state.status);
         if status != self.status_seen {
             self.status_seen = status;
@@ -119,6 +111,9 @@ impl Host {
                     more = true;
                 }
                 Request::Copy(text) => super::ui::copy(&text),
+                Request::Open(link) => {
+                    super::ui::open_url(MainThreadMarker::from(&*self.view), &link.url);
+                }
                 Request::Paste(address) => more |= self.paste(address, false),
                 Request::PasteField => {
                     if let Some(text) = super::ui::pasted().filter(|t| !t.is_empty()) {
@@ -229,10 +224,9 @@ impl Host {
     }
 
     pub fn background(&mut self, background: bool) {
-        if self.background == background {
+        if self.session.away() == background {
             return;
         }
-        self.background = background;
         let mtm = MainThreadMarker::from(&*self.view);
         if background {
             self.held = None;
@@ -241,16 +235,10 @@ impl Host {
             self.keep_core(mtm);
         } else {
             end_keeping(mtm);
-            let let_go = std::mem::take(&mut self.let_go);
-            let rt = self.layer.runtime_mut();
-            if let_go && let Some(connection) = &self.session.connection {
-                rt.state.connect(connection.link());
-            }
-            rt.state.resume();
-            let what = if let_go {
-                "back, connecting"
-            } else {
-                "back, core kept"
+            let core = self.session.back(&mut self.layer.runtime_mut().state);
+            let what = match core {
+                Some(Core::LetGo) => "back, connecting",
+                _ => "back, core kept",
             };
             self.trace.start(what, &self.layer.runtime().state);
             self.layout();
@@ -259,11 +247,10 @@ impl Host {
     }
 
     fn keep_core(&mut self, mtm: MainThreadMarker) {
-        if self.session.connection.is_none() {
-            self.let_go();
+        if self.session.leave(&mut self.layer.runtime_mut().state) == Core::LetGo {
+            self.trace.note("core let go");
             return;
         }
-        self.layer.runtime_mut().state.pause();
         let expired = RcBlock::new(move || {
             super::with_host(Host::let_go);
             end_keeping(mtm);
@@ -279,15 +266,9 @@ impl Host {
     }
 
     fn let_go(&mut self) {
-        if !self.background || self.let_go {
-            return;
+        if self.session.let_go(&mut self.layer.runtime_mut().state) {
+            self.trace.note("core let go");
         }
-        self.let_go = true;
-        self.layer
-            .runtime_mut()
-            .state
-            .disconnect("in the background");
-        self.trace.note("core let go");
     }
 
     pub fn path_reported(&mut self, path: &Path, described: &str, matters: bool) {
@@ -410,7 +391,7 @@ impl Host {
                 let Some((press, t)) = host.held.clone() else {
                     return;
                 };
-                if t != turn || host.background {
+                if t != turn || host.session.away() {
                     return;
                 }
                 host.deliver(press, true, true);
@@ -475,57 +456,30 @@ impl Host {
         true
     }
 
-    fn can_send(&self) -> bool {
-        !self.background
-            && matches!(
-                self.layer.runtime().state.status,
-                Status::Connected | Status::Down(_)
-            )
-    }
-
-    fn unwait(&mut self) {
-        if self.waiting.is_empty() || !self.can_send() {
-            return;
-        }
-        for waiting in std::mem::take(&mut self.waiting) {
-            match waiting {
-                Waiting::Files(era, address, uploads) => self.send_files(era, &address, uploads),
-                Waiting::Toast(era, title, body) => self.toast_error(era, &title, &body),
-            }
-        }
-    }
-
     pub fn send_files(
         &mut self,
         era: u64,
         address: &str,
         uploads: Vec<herdr_frontend::link::Upload>,
     ) {
-        if era != self.session.era {
-            return;
-        }
-        if !self.can_send() {
-            self.waiting
-                .push(Waiting::Files(era, address.to_owned(), uploads));
-            self.wake();
-            return;
-        }
-        self.layer
-            .runtime_mut()
-            .update(|s, tx| s.mobile_send(address, uploads, tx));
-        self.wake();
+        self.wait(Waiting::Files {
+            era,
+            address: address.to_owned(),
+            uploads,
+        });
     }
 
     pub fn toast_error(&mut self, era: u64, title: &str, body: &str) {
-        if era != self.session.era {
-            return;
-        }
-        if self.background {
-            self.waiting
-                .push(Waiting::Toast(era, title.to_owned(), body.to_owned()));
-            return;
-        }
-        self.layer.runtime_mut().state.mobile_error(title, body);
+        self.wait(Waiting::Toast {
+            era,
+            title: title.to_owned(),
+            body: body.to_owned(),
+        });
+    }
+
+    fn wait(&mut self, waiting: Waiting) {
+        self.session.wait(waiting);
+        self.session.unwait(self.layer.runtime_mut());
         self.wake();
     }
 
@@ -937,8 +891,6 @@ impl MetalView {
             view: self.retain(),
             link,
             session,
-            background: false,
-            let_go: false,
             trace: Trace::default(),
             timer: None,
             pinch_from: None,
@@ -946,7 +898,6 @@ impl MetalView {
             held: None,
             scrolled: (0.0, 0.0),
             status_seen: String::new(),
-            waiting: Vec::new(),
         });
         super::with_host(Host::layout);
         super::with_host(Host::hardware_keyboard_changed);

@@ -6,14 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use jni::objects::{GlobalRef, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use ndk::native_window::NativeWindow;
 use rune::TouchPhase;
 
-use crate::host::{Effect, Host, Insets, Surface};
-use crate::{keys, logcat};
+use crate::host::{Effect, Host, Insets, Surface, Target};
+use crate::{keys, logcat, networks, send};
 
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
@@ -26,7 +26,7 @@ fn view() -> std::sync::MutexGuard<'static, Option<(JavaVM, GlobalRef)>> {
     VIEW.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn wake_from_any_thread() {
+pub fn wake_from_any_thread() {
     if WAKE_QUEUED.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -45,7 +45,7 @@ fn call(env: &mut JNIEnv, view: &JObject, name: &str, sig: &str, args: &[JValue]
     settled(env, name, called).is_some()
 }
 
-fn settled<T>(env: &mut JNIEnv, name: &str, called: jni::errors::Result<T>) -> Option<T> {
+pub fn settled<T>(env: &mut JNIEnv, name: &str, called: jni::errors::Result<T>) -> Option<T> {
     match called {
         Ok(value) => Some(value),
         Err(e) => {
@@ -67,7 +67,7 @@ fn call_with_text(env: &mut JNIEnv, view: &JObject, name: &str, text: String) {
     }
 }
 
-fn text_of(env: &mut JNIEnv, text: &JString) -> String {
+pub fn text_of(env: &mut JNIEnv, text: &JString) -> String {
     if text.is_null() {
         return String::new();
     }
@@ -121,16 +121,101 @@ fn perform(env: &mut JNIEnv, effects: Vec<Effect>) {
             Effect::PickFonts => {
                 call(env, &view, "pickFonts", "()V", &[]);
             }
-            Effect::Paste(address) => {
-                let read = env
-                    .call_method(&view, "clipboardText", "()Ljava/lang/String;", &[])
-                    .and_then(|v| v.l());
-                if let Some(text) = settled(env, "clipboardText", read) {
-                    let text = text_of(env, &JString::from(text));
-                    with_host(env, |host| host.pasted(address.as_deref(), text));
+            Effect::PasteField => {
+                let text = clipboard_text(env, &view);
+                with_host(env, |host| host.pasted(None, text));
+            }
+            Effect::Paste(target) => {
+                let text = clipboard_text(env, &view);
+                if text.is_empty() {
+                    let uris = clipboard_files(env, &view);
+                    read(env, &view, target, uris, false);
+                } else {
+                    with_host(env, |host| host.pasted(Some(&target.address), text));
                 }
             }
+            Effect::PasteImage(target) => {
+                let uris = clipboard_files(env, &view);
+                read(env, &view, target, uris, true);
+            }
+            Effect::Share { address, at } => {
+                let made = env.new_string(address);
+                if let Some(address) = settled(env, "share", made) {
+                    let args = [
+                        JValue::Object(&address),
+                        JValue::Float(at.0),
+                        JValue::Float(at.1),
+                    ];
+                    call(env, &view, "share", "(Ljava/lang/String;FF)V", &args);
+                }
+            }
+            Effect::Open(link) => {
+                let opened = env
+                    .new_string(&link.url)
+                    .and_then(|url| {
+                        let args = [JValue::Object(&url)];
+                        env.call_method(&view, "openLink", "(Ljava/lang/String;)Z", &args)
+                    })
+                    .and_then(|v| v.z());
+                let opened = settled(env, "openLink", opened) == Some(true);
+                with_host(env, |host| host.opened(&link, opened));
+            }
+            Effect::Keep(ms) => {
+                call(env, &view, "keepConnection", "(J)V", &[JValue::Long(ms)]);
+            }
+            Effect::StopKeeping => {
+                call(env, &view, "stopKeeping", "()V", &[]);
+            }
         }
+    }
+}
+
+fn clipboard_text(env: &mut JNIEnv, view: &GlobalRef) -> String {
+    let read = env
+        .call_method(view, "clipboardText", "()Ljava/lang/String;", &[])
+        .and_then(|v| v.l());
+    settled(env, "clipboardText", read)
+        .map(|text| text_of(env, &JString::from(text)))
+        .unwrap_or_default()
+}
+
+fn clipboard_files(env: &mut JNIEnv, view: &GlobalRef) -> Vec<String> {
+    let read = env
+        .call_method(view, "clipboardFiles", "()[Ljava/lang/String;", &[])
+        .and_then(|v| v.l());
+    settled(env, "clipboardFiles", read)
+        .map(|uris| texts_of(env, &JObjectArray::from(uris)))
+        .unwrap_or_default()
+}
+
+fn texts_of(env: &mut JNIEnv, texts: &JObjectArray) -> Vec<String> {
+    let count = env.get_array_length(texts).unwrap_or(0);
+    (0..count)
+        .filter_map(|i| {
+            let text = env.get_object_array_element(texts, i).ok()?;
+            let text = env.auto_local(JString::from(text));
+            Some(text_of(env, &text))
+        })
+        .collect()
+}
+
+fn read(env: &mut JNIEnv, view: &GlobalRef, target: Target, uris: Vec<String>, images: bool) {
+    if uris.is_empty() {
+        return;
+    }
+    let attachments = env
+        .call_method(
+            view,
+            "attachments",
+            "()Lcom/eli0shin/horde/Attachments;",
+            &[],
+        )
+        .and_then(|v| v.l())
+        .and_then(|attachments| env.new_global_ref(attachments));
+    if let Some(attachments) = settled(env, "attachments", attachments)
+        && let Ok(vm) = env.get_java_vm()
+    {
+        send::read(vm, attachments, target, uris, images);
     }
 }
 
@@ -218,7 +303,11 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeFrame(mut env: JNIEnv
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_eli0shin_horde_HordeView_nativeWake(mut env: JNIEnv, _: JObject) {
     WAKE_QUEUED.store(false, Ordering::Release);
-    with_host(&mut env, Host::wake);
+    let read = send::take_read();
+    with_host(&mut env, |host| {
+        host.read(read);
+        host.wake();
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -308,4 +397,69 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeText(
 ) {
     let text = text_of(&mut env, &text);
     with_host(&mut env, |host| host.text(&text));
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeLeave(
+    mut env: JNIEnv,
+    _: JObject,
+    now_ms: jlong,
+) {
+    with_host(&mut env, |host| host.leave(now_ms));
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeBack(
+    mut env: JNIEnv,
+    _: JObject,
+    now_ms: jlong,
+) {
+    with_host(&mut env, |host| host.back(now_ms));
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeLetGo(mut env: JNIEnv, _: JClass) {
+    with_host(&mut env, Host::let_go);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeNetwork(
+    mut env: JNIEnv,
+    _: JClass,
+    usable: jboolean,
+    network: jlong,
+    beneath: jlong,
+) {
+    let path = networks::path(usable != 0, network, beneath);
+    with_host(&mut env, |host| host.network(path));
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativePicked(
+    mut env: JNIEnv,
+    _: JClass,
+    address: JString,
+    uris: JObjectArray,
+) {
+    let address = text_of(&mut env, &address);
+    let uris = texts_of(&mut env, &uris);
+    let Some(target) = with_host(&mut env, |host| host.picked(address)) else {
+        return;
+    };
+    let Some(view) = view().as_ref().map(|(_, view)| view.clone()) else {
+        return;
+    };
+    read(&mut env, &view, target, uris, false);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeFailed(
+    mut env: JNIEnv,
+    _: JClass,
+    title: JString,
+    body: JString,
+) {
+    let title = text_of(&mut env, &title);
+    let body = text_of(&mut env, &body);
+    with_host(&mut env, |host| host.failed(title, body));
 }

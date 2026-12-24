@@ -1,10 +1,13 @@
 package com.eli0shin.horde;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
@@ -12,6 +15,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Choreographer;
+import android.view.ContextMenu;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -37,12 +41,14 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable wake = this::nativeWake;
     private final Runnable timer = this::nativeWake;
+    private final Picker picker;
     private boolean frameScheduled;
     private boolean keyboardShown;
     final SettingsScreens settings;
 
-    HordeView(Activity context) {
+    HordeView(Activity context, Picker picker) {
         super(context);
+        this.picker = picker;
         settings = new SettingsScreens(context);
         setFocusable(true);
         setFocusableInTouchMode(true);
@@ -65,6 +71,64 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     void windowFocused(boolean focused) {
         nativeFocus(focused);
+    }
+
+    void leave() {
+        nativeLeave(SystemClock.elapsedRealtime());
+    }
+
+    void back() {
+        nativeBack(SystemClock.elapsedRealtime());
+    }
+
+    static void letGo() {
+        nativeLetGo();
+    }
+
+    static void network(boolean usable, long network, long beneath) {
+        nativeNetwork(usable, network, beneath);
+    }
+
+    static void picked(String terminal, String[] uris) {
+        nativePicked(terminal, uris);
+    }
+
+    static void failed(String title, String body) {
+        nativeFailed(title, body);
+    }
+
+    void keepConnection(long ms) {
+        KeepConnection.start(getContext(), ms);
+    }
+
+    void stopKeeping() {
+        KeepConnection.stop(getContext());
+    }
+
+    boolean openLink(String url) {
+        Intent open = new Intent(Intent.ACTION_VIEW)
+            .setData(Uri.parse(url).normalizeScheme())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(open);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
+    }
+
+    void share(String terminal, float x, float y) {
+        picker.pickFor(terminal);
+        showContextMenu(x, y);
+    }
+
+    @Override
+    protected void onCreateContextMenu(ContextMenu menu) {
+        picker.fill(menu);
+    }
+
+    Attachments attachments() {
+        return new Attachments(getContext().getApplicationContext().getContentResolver());
     }
 
     private float density() {
@@ -151,13 +215,27 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
         settings.pickFonts();
     }
 
+    private ClipData clipboard() {
+        return getContext().getSystemService(ClipboardManager.class).getPrimaryClip();
+    }
+
     String clipboardText() {
-        ClipData clip = getContext().getSystemService(ClipboardManager.class).getPrimaryClip();
+        ClipData clip = clipboard();
         if (clip == null || clip.getItemCount() == 0) {
             return "";
         }
-        CharSequence text = clip.getItemAt(0).coerceToText(getContext());
-        return text == null ? "" : text.toString();
+        ClipData.Item item = clip.getItemAt(0);
+        if (item.getText() != null) {
+            return item.getText().toString();
+        }
+        // A copied web address can come as a URI alone.
+        Uri uri = item.getUri();
+        return uri == null || Picker.isFile(uri) ? "" : uri.toString();
+    }
+
+    String[] clipboardFiles() {
+        ClipData clip = clipboard();
+        return clip == null ? new String[0] : Picker.uris(clip);
     }
 
     @Override
@@ -264,4 +342,10 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private native boolean nativeKey(
         int keyCode, int meta, int typed, int unmodified, boolean down, boolean repeat);
     private native void nativeText(String text);
+    private native void nativeLeave(long now);
+    private native void nativeBack(long now);
+    private static native void nativeLetGo();
+    private static native void nativeNetwork(boolean usable, long network, long beneath);
+    private static native void nativePicked(String terminal, String[] uris);
+    private static native void nativeFailed(String title, String body);
 }
