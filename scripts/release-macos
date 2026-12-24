@@ -67,19 +67,8 @@ if [[ $signing != ad-hoc ]]; then
         fail "DEVELOPER_ID_APPLICATION_IDENTITY must be \"Developer ID Application: <name> ($APPLE_TEAM_ID)\""
 
     step 'reading the Developer ID certificate'
-    (umask 077 && printf '%s' "$DEVELOPMENT_ID_CERTIFICATE_BASE64" | base64 --decode >"$tmp/certificate.p12") ||
-        fail 'DEVELOPMENT_ID_CERTIFICATE_BASE64 is not base64'
-    pkcs12() {
-        P12_PASSWORD=$DEVELOPMENT_ID_CERTIFICATE_PASSWORD openssl pkcs12 -in "$tmp/certificate.p12" -passin env:P12_PASSWORD "$@" 2>/dev/null ||
-            P12_PASSWORD=$DEVELOPMENT_ID_CERTIFICATE_PASSWORD openssl pkcs12 -legacy -in "$tmp/certificate.p12" -passin env:P12_PASSWORD "$@" 2>/dev/null
-    }
-    (umask 077 && pkcs12 -nokeys -clcerts -out "$tmp/certificate.pem" && pkcs12 -nocerts -nodes -out "$tmp/key.pem") ||
-        fail 'the certificate did not open: check DEVELOPMENT_ID_CERTIFICATE_PASSWORD'
-    rm -f "$tmp/certificate.p12"
-    certificates=$(grep -c 'BEGIN CERTIFICATE' "$tmp/certificate.pem" || true)
-    keys=$(grep -c 'BEGIN .*PRIVATE KEY' "$tmp/key.pem" || true)
-    ((certificates == 1 && keys == 1)) ||
-        fail "the .p12 holds $certificates certificates with a key and $keys private keys, not one of each"
+    scripts/signing-certificate DEVELOPMENT_ID_CERTIFICATE_BASE64 DEVELOPMENT_ID_CERTIFICATE_PASSWORD "$tmp" ||
+        fail 'the Developer ID certificate could not be read'
     subject=$(openssl x509 -in "$tmp/certificate.pem" -noout -subject -nameopt multiline,utf8)
     [[ $(sed -n 's/^ *commonName *= *//p' <<<"$subject") == "$identity" ]] ||
         fail "the certificate is not \"$identity\""
