@@ -66,6 +66,11 @@ phone_core_printed() {
     grep -qx "$1" "$out/terminal.txt"
 }
 
+phone_core_shows() {
+    hcx read "$terminal" >"$out/terminal.txt" 2>/dev/null
+    grep -qF -- "$1" "$out/terminal.txt"
+}
+
 phone_core_stop() {
     [[ -n ${scratch:-} ]] || return 0
     [[ -f $scratch/ssh/sshd.pid ]] && kill "$(cat "$scratch/ssh/sshd.pid")" 2>/dev/null

@@ -223,7 +223,7 @@ impl Host {
             Some(press) => session::deliver(rt, press, down, repeat),
             None if raw.characters.is_empty() => return false,
             None if down => session::type_text(rt, &raw.characters),
-            None => {}
+            None => return true,
         }
         self.wake();
         true

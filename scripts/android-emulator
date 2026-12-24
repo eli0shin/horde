@@ -103,9 +103,11 @@ export ANDROID_AVD_HOME=$scratch/avd
 mkdir -p "$ANDROID_AVD_HOME"
 step 'creating the device' 30 "$out/avd.log" \
     "$tools/avdmanager" create avd --name horde --package "$image" --device pixel_7 || exit 1
-# A phone has no hardware keyboard, and the key bar only shows without one.
+# A Pixel 7's layout at half its resolution: the runner's processor draws every pixel.
 config=$ANDROID_AVD_HOME/horde.avd/config.ini
-sed -i '/^hw\.keyboard *=/d' "$config" && echo 'hw.keyboard=no' >>"$config" || die 'the device has no config.ini'
+[[ -f $config ]] || die 'the device has no config.ini'
+sed -i -E '/^hw\.(keyboard|lcd\.(width|height|density)) *=/d' "$config"
+printf '%s\n' hw.keyboard=no hw.lcd.width=540 hw.lcd.height=1200 hw.lcd.density=210 >>"$config"
 
 "$sdk/emulator/emulator" -avd horde -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
     -gpu swiftshader_indirect -memory 4096 >"$out/emulator.log" 2>&1 </dev/null &
@@ -117,6 +119,14 @@ booted() {
 wait_for 'the emulator to boot' 180 booted || { tail -30 "$out/emulator.log"; exit 1; }
 mark booted
 adb shell settings put global window_animation_scale 0
+
+# A phone has no hardware keyboard, and the key bar only shows without one. The emulated PC has its own.
+unplug_keyboard() {
+    adb shell '[ "$(id -u)" = 0 ] && { [ ! -e /sys/bus/serio/drivers/atkbd/serio0 ] || echo serio0 >/sys/bus/serio/drivers/atkbd/unbind; }' 2>/dev/null &&
+        adb shell dumpsys input >"$out/input.txt" && ! grep -q 'AT Translated' "$out/input.txt"
+}
+adb root >/dev/null
+wait_for "the emulated PC's keyboard to be unplugged" 30 unplug_keyboard || exit 1
 
 step 'installing the app' 60 "$out/install.log" \
     "$sdk/platform-tools/adb" -s emulator-5554 install -r "$apk" || exit 1
@@ -160,7 +170,13 @@ wait_for 'the on-screen keyboard' 20 keyboard_up
 sleep 1
 shot 03-keyboard
 say 'typing a command'
-adb shell input text "'echo horde-\$((6*7))'"
+# Android drops input an app leaves waiting for 10 s, so each piece has to arrive before the next.
+typed=
+for piece in 'echo' ' hor' 'de-$' '((6*' '7))'; do
+    adb shell input text "'$piece'"
+    typed+=$piece
+    wait_for "the core's terminal to show: $typed" 20 phone_core_shows "$typed" || break
+done
 adb shell input keyevent ENTER
 wait_for "$want in the core's terminal" 20 phone_core_printed "$want"
 sleep 1
