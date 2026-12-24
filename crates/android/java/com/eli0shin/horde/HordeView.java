@@ -53,6 +53,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private boolean keyboardShown;
     final SettingsScreens settings;
     private final GestureDetector swipes;
+    private int unmoved;
 
     HordeView(Activity context, Picker picker) {
         super(context);
@@ -343,9 +344,11 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
+                unmoved |= 1 << event.getPointerId(index);
                 touch(STARTED, event, index, time);
                 return true;
             case MotionEvent.ACTION_MOVE:
+                unmoved = 0;
                 for (int past = 0; past < event.getHistorySize(); past++) {
                     for (int i = 0; i < event.getPointerCount(); i++) {
                         nativeTouch(
@@ -364,13 +367,17 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP:
                 boolean cancelled = (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0;
-                if (!cancelled) {
-                    // A finger can lift away from its last move, or with none reported at all.
+                int lifted = 1 << event.getPointerId(index);
+                // Android can report a whole swipe as a touch and a lift. After any other, a move at the lift
+                // would read as the finger stopping, and Rune's lists wouldn't coast.
+                if (!cancelled && (unmoved & lifted) != 0) {
                     touch(MOVED, event, index, time);
                 }
+                unmoved &= ~lifted;
                 touch(cancelled ? CANCELLED : ENDED, event, index, time);
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                unmoved = 0;
                 for (int i = 0; i < event.getPointerCount(); i++) {
                     touch(CANCELLED, event, i, time);
                 }

@@ -346,19 +346,23 @@ wait_for 'the keyboard to go for the scrolling' 10 keyboard_down
 say 'flicking back through the scrollback'
 # `input swipe` waits for the app after each event, and a program started for each move is slow, so
 # one stream writes the finger's moves as they'd come from a hand.
-adb shell getevent -lt "$touchscreen" >"$out/flick.txt" 2>&1 &
-sleep 1
-python3 -I - <<'PY' | adb shell "cat >$touchscreen"
+flick() {
+    python3 -I - "$@" <<'PY' | adb shell "cat >$touchscreen"
 import struct, sys, time
-at = lambda y: [(3, 53, 270 * 32767 // 540), (3, 54, y * 32767 // 1200)]
-steps = [[(3, 47, 0), (3, 57, 91), *at(250), (3, 58, 50), (1, 330, 1)]]
-steps += [[(3, 47, 0), *at(250 + 40 * move)] for move in range(1, 11)]
+x, y, across, down, moves = map(int, sys.argv[1:])
+at = lambda move: [(3, 53, (x + across * move) * 32767 // 540), (3, 54, (y + down * move) * 32767 // 1200)]
+steps = [[(3, 47, 0), (3, 57, 91), *at(0), (3, 58, 50), (1, 330, 1)]]
+steps += [[(3, 47, 0), *at(move)] for move in range(1, moves + 1)]
 steps += [[(3, 47, 0), (3, 57, -1), (1, 330, 0)]]
 for step in steps:
     sys.stdout.buffer.write(b"".join(struct.pack("<qqHHi", 0, 0, *event) for event in [*step, (0, 0, 0)]))
     sys.stdout.buffer.flush()
     time.sleep(0.012)
 PY
+}
+adb shell getevent -lt "$touchscreen" >"$out/flick.txt" 2>&1 &
+sleep 1
+flick 270 250 0 40 10
 # The finger's own travel is 18 rows, so ending above row 125 takes the flick coasting on.
 scrolled_back() {
     local last
@@ -370,6 +374,33 @@ wait_for 'the flick to coast back through the scrollback' 10 scrolled_back
 sleep 2
 scrolled_back || fail 'the terminal did not stay scrolled back'
 keyboard_down || fail 'the flick brought the keyboard up'
+
+say 'flicking the key bar, which Rune scrolls'
+# How far left the bar's keys are of where they were, found by laying the two pictures over each other.
+bar_moved() {
+    adb exec-out screencap >"$scratch/bar-now.raw"
+    python3 -I - "$scratch/bar-before.raw" "$scratch/bar-now.raw" <<'PY'
+import sys
+KEYS = 465
+def rows(path):
+    raw = open(path, "rb").read()[16:]
+    return [raw[(y * 540) * 4:(y * 540 + KEYS) * 4:4] for y in range(1092, 1128, 3)]
+before, now = map(rows, sys.argv[1:])
+def apart(by):
+    return sum(abs(a - b) for old, new in zip(before, now) for a, b in zip(old[by:], new)) / (KEYS - by)
+print(min(range(KEYS - 60), key=apart))
+PY
+}
+adb exec-out screencap >"$scratch/bar-before.raw"
+flick 300 1110 -12 0 5
+sleep 3
+moved=$(bar_moved)
+shot 16-key-bar-flicked
+say "the key bar went $moved pixels for the finger's 60"
+((${moved:-0} > 100)) || fail "a flick of 60 pixels moved the key bar ${moved:-no} pixels, so it didn't coast"
+flick 40 1110 40 0 10
+bar_back() { [[ $(bar_moved) == 0 ]]; }
+wait_for 'the key bar to go back to its first key' 10 bar_back
 mark scrolled
 
 # The menu opens before the terminal reports the selection, then moves over it.
