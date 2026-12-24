@@ -15,6 +15,7 @@ on:
       - Cargo.lock
       - rust-toolchain.toml
       - crates/ios/Cargo.toml
+      - crates/mobile/Cargo.toml
       - crates/ghostty-vt-sys/build.rs
       - assets/icon/ios/**
   workflow_dispatch:
