@@ -7,6 +7,7 @@ scripts/ci-affected                                 all
 
 .github/workflows/changeset-check.yml               none
 .github/workflows/package-android.yml               none
+.github/workflows/package-ios.yml                   none
 .github/workflows/package-linux.yml                 none
 .github/workflows/package-macos.yml                 none
 .github/workflows/prebuild-ghostty-vt.yml           none
@@ -42,6 +43,8 @@ scripts/ios-sdk                                     ios
 scripts/darwin-sdk                                  darwin
 scripts/rerun-unacquired                            linux
 scripts/rerun_unacquired_test.py                    linux
+scripts/testflight-upload                           linux
+scripts/testflight_upload_test.py                   linux
 scripts/fixtures/rerun-unacquired/**                linux
 scripts/**                                          none
 
@@ -50,7 +53,7 @@ bun.lock                                            none
 
 install.sh                                          app
 
-assets/icon/herdr-frontend.icon/**                  ios
+assets/icon/ios/**                                  ios
 assets/icon/**                                      none
 assets/macos/**                                     none
 assets/**                                           app

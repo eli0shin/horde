@@ -13,6 +13,7 @@ test: check-pins
     scripts/sync-version --check
     python3 scripts/rerun_unacquired_test.py
     python3 scripts/play_upload_test.py
+    python3 scripts/testflight_upload_test.py
     cargo fmt --all -- --check
     cargo clippy --all-targets --locked -- -D warnings
     cargo test --locked
@@ -87,11 +88,15 @@ package-dry-run:
 package-android:
     scripts/release-android --dry-run
 
+# Build and sign the TestFlight app with a throwaway identity, into target/dist-dry-run/ (on Linux). Uploads nothing.
+package-ios-dry-run:
+    scripts/release-ios-dry-run
+
 # Install Horde.app to ~/Applications and the horde and herdr-frontend commands to ~/.local/bin.
 install:
     scripts/install-macos
 
-# Regenerate assets/icon/Assets.car and herdr-frontend.icns from herdr-frontend.icon (needs Xcode).
+# Regenerate assets/icon/Assets.car, herdr-frontend.icns and ios/ from herdr-frontend.icon (needs Xcode).
 icon:
     scripts/make-icon
 

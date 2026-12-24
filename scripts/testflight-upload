@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = os.environ.get("APP_STORE_CONNECT_API_URL", "https://api.appstoreconnect.apple.com")
+POLL_SECONDS = float(os.environ.get("TESTFLIGHT_POLL_SECONDS", "20"))
+PROCESSING_SECONDS = float(os.environ.get("TESTFLIGHT_PROCESSING_SECONDS", "2400"))
+BUNDLE_ID = "com.eli0shin.horde"
+USAGE = "usage: scripts/testflight-upload --check | <ipa> <bundle-id> <version> <build>"
+
+
+def say(message):
+    print(f"testflight-upload: {message}", file=sys.stderr, flush=True)
+
+
+def fail(message):
+    sys.exit(f"testflight-upload: {message}")
+
+
+def b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def raw_signature(der):
+    # ES256 in a JWT is r and s as 32 bytes each; openssl writes them as a DER sequence.
+    def integer(at):
+        length = der[at + 1]
+        return int.from_bytes(der[at + 2 : at + 2 + length], "big"), at + 2 + length
+
+    r, after = integer(2)
+    s, _ = integer(after)
+    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+def token():
+    now = int(time.time())
+    header = {"alg": "ES256", "kid": os.environ["APP_STORE_CONNECT_API_KEY_ID"], "typ": "JWT"}
+    claims = {
+        "iss": os.environ["APP_STORE_CONNECT_API_ISSUER_ID"],
+        "iat": now,
+        "exp": now + 600,
+        "aud": "appstoreconnect-v1",
+    }
+    signed = b".".join(b64url(json.dumps(part).encode()) for part in (header, claims))
+    with tempfile.NamedTemporaryFile("w", suffix=".p8") as key:
+        key.write(os.environ["APP_STORE_CONNECT_API_KEY_P8"].strip() + "\n")
+        key.flush()
+        result = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", key.name], input=signed, capture_output=True
+        )
+    if result.returncode != 0:
+        fail("APP_STORE_CONNECT_API_KEY_P8 is not an App Store Connect API key")
+    return (signed + b"." + b64url(raw_signature(result.stdout))).decode()
+
+
+def send(request, attempts):
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode(errors="replace")
+            if error.code < 500 and error.code != 429 or attempt == attempts:
+                return fail(f"{request.method} {request.full_url.split('?')[0]}: HTTP {error.code}\n{detail}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            if attempt == attempts:
+                return fail(f"{request.method} {request.full_url.split('?')[0]}: {error}")
+        time.sleep(min(POLL_SECONDS, 5 * attempt))
+
+
+def api(method, path, query=None, body=None):
+    url = f"{API}/v1/{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
+    request = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body else None)
+    request.add_header("Authorization", f"Bearer {token()}")
+    request.add_header("Content-Type", "application/json")
+    return json.loads(send(request, attempts=1 if method == "POST" else 5))
+
+
+def find_app(bundle_id):
+    apps = api("GET", "apps", {"filter[bundleId]": bundle_id, "fields[apps]": "bundleId,name"})["data"]
+    # The filter also matches bundle IDs this one is a prefix of.
+    for app in apps:
+        if app["attributes"]["bundleId"] == bundle_id:
+            return app
+    return fail(f"App Store Connect has no app {bundle_id} this key can see")
+
+
+def upload(path, app, version, build):
+    with open(path, "rb") as f:
+        ipa = f.read()
+    created = api("POST", "buildUploads", body={"data": {
+        "type": "buildUploads",
+        "attributes": {"cfBundleShortVersionString": version, "cfBundleVersion": build, "platform": "IOS"},
+        "relationships": {"app": {"data": {"type": "apps", "id": app["id"]}}},
+    }})["data"]
+    file = api("POST", "buildUploadFiles", body={"data": {
+        "type": "buildUploadFiles",
+        "attributes": {
+            "assetType": "ASSET",
+            "fileName": os.path.basename(path),
+            "fileSize": len(ipa),
+            "uti": "com.apple.ipa",
+        },
+        "relationships": {"buildUpload": {"data": {"type": "buildUploads", "id": created["id"]}}},
+    }})["data"]
+    operations = file["attributes"]["uploadOperations"]
+    sent = sum(part["length"] for part in operations)
+    if sent != len(ipa):
+        fail(f"App Store Connect asked for {sent} bytes of an IPA of {len(ipa)}")
+    for number, part in enumerate(operations, 1):
+        say(f"uploading part {number} of {len(operations)}")
+        chunk = ipa[part["offset"] : part["offset"] + part["length"]]
+        request = urllib.request.Request(part["url"], method=part["method"], data=chunk)
+        for header in part.get("requestHeaders") or []:
+            request.add_header(header["name"], header["value"])
+        send(request, attempts=5)
+    api("PATCH", f"buildUploadFiles/{file['id']}", body={"data": {
+        "type": "buildUploadFiles",
+        "id": file["id"],
+        "attributes": {"uploaded": True},
+    }})
+    return created["id"]
+
+
+def wait(upload_id):
+    deadline = time.monotonic() + PROCESSING_SECONDS
+    while True:
+        answer = api("GET", f"buildUploads/{upload_id}", {"include": "build"})
+        state = answer["data"]["attributes"]["state"]
+        if state["state"] in ("FAILED", "COMPLETE"):
+            for warning in state.get("warnings") or []:
+                say(f"warning: {warning.get('code')}: {warning.get('description')}")
+        if state["state"] == "FAILED":
+            errors = [f"{e.get('code')}: {e.get('description')}" for e in state.get("errors") or []]
+            fail("App Store Connect rejected the build\n" + "\n".join(errors))
+        if state["state"] == "COMPLETE":
+            return [item for item in answer.get("included") or [] if item["type"] == "builds"]
+        if time.monotonic() > deadline:
+            say(f"still {state['state']} after {PROCESSING_SECONDS / 60:.0f} minutes; TestFlight shows it once it's processed")
+            return None
+        time.sleep(POLL_SECONDS)
+
+
+def main():
+    args = sys.argv[1:]
+    if args != ["--check"] and (len(args) != 4 or args[0].startswith("-")):
+        print(USAGE, file=sys.stderr)
+        return 2
+    if args == ["--check"]:
+        app = find_app(BUNDLE_ID)
+        say(f"the API key works, and sees {app['attributes']['name']} ({BUNDLE_ID})")
+        return 0
+    path, bundle_id, version, build = args
+    app = find_app(bundle_id)
+    upload_id = upload(path, app, version, build)
+    say(f"uploaded Horde {version} ({build}); waiting for App Store Connect to process it")
+    builds = wait(upload_id)
+    if builds is None:
+        return 0
+    for item in builds:
+        audience = item["attributes"].get("buildAudienceType")
+        if audience != "INTERNAL_ONLY":
+            fail(f"the build is in TestFlight as {audience}, not INTERNAL_ONLY")
+    say(f"processed: TestFlight has Horde {version} ({build})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

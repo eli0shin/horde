@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $(uname -s) == Linux ]] || { echo 'rcodesign needs Linux.' >&2; exit 1; }
+(($# == 1)) || { echo 'usage: scripts/rcodesign <dir>' >&2; exit 2; }
+
+VERSION=0.29.0
+
+dir=$(mkdir -p "$1" && cd "$1" && pwd)
+case $(uname -m) in
+    x86_64) name=apple-codesign-$VERSION-x86_64-unknown-linux-musl sha=dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 ;;
+    aarch64) name=apple-codesign-$VERSION-aarch64-unknown-linux-musl sha=4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f ;;
+    *) echo "rcodesign: no build for $(uname -m)" >&2; exit 1 ;;
+esac
+for tool in curl sha256sum tar; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "rcodesign: needs $tool, which isn't on PATH" >&2; exit 1; }
+done
+
+rcodesign=$dir/rcodesign-$VERSION
+if [[ ! -x $rcodesign ]]; then
+    rm -rf "$dir/rcodesign.part"
+    mkdir -p "$dir/rcodesign.part"
+    curl -fsSL --retry 3 "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/$VERSION/$name.tar.gz" \
+        -o "$dir/rcodesign.part/rcodesign.tar.gz"
+    echo "$sha  $dir/rcodesign.part/rcodesign.tar.gz" | sha256sum -c - >&2
+    tar -xzf "$dir/rcodesign.part/rcodesign.tar.gz" -C "$dir/rcodesign.part" "$name/rcodesign"
+    mv "$dir/rcodesign.part/$name/rcodesign" "$rcodesign"
+    rm -rf "$dir/rcodesign.part"
+fi
+
+echo "RCODESIGN=$rcodesign"

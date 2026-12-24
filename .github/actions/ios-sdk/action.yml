@@ -1,7 +1,7 @@
 name: ios-sdk
 description: >
-  What a Linux job needs to build Horde's simulator app: clang, lld, llvm-ar, zstd and rsvg-convert,
-  the aarch64-apple-ios-sim Rust target, and the Xcode subset from the private eli0shin/xcode-sdk
+  What a Linux job needs to build Horde for iPhone, iPad and the simulator: clang, lld, llvm-ar, zstd,
+  the iOS Rust targets, and the Xcode subset from the private eli0shin/xcode-sdk
   with xtool (scripts/ios-sdk), with cargo's linker and cc-rs pointed at them through the job's
   environment. It adds the target to the toolchain rust-toolchain.toml pins, so it runs after that
   toolchain is installed. Neither the Xcode subset nor xtool is cached or uploaded.
@@ -17,10 +17,10 @@ runs:
     - name: packages
       uses: ./.github/actions/packages
       with:
-        packages: clang lld llvm zstd unzip librsvg2-bin
-    - name: simulator target
+        packages: clang lld llvm zstd unzip
+    - name: iOS targets
       shell: bash
-      run: rustup target add aarch64-apple-ios-sim
+      run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
     - name: Xcode SDK and xtool
       shell: bash
       env:

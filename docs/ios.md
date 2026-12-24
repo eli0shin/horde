@@ -247,8 +247,8 @@ Both recipes need macOS with Xcode and its iOS SDK, and the Rust targets `aarch6
   App Store Connect as a TestFlight build ([TestFlight](#testflight)). `just testflight --export`
   signs it into `target/ios/testflight/export/Horde.ipa` and uploads nothing.
 
-The app's icon is the desktop's (`assets/icon/herdr-frontend.icon`), compiled by `actool` for
-iPhone and iPad into the bundle's `Assets.car`, with `CFBundleIconName` and `CFBundleIcons`.
+The app's icon is the desktop's (`assets/icon/herdr-frontend.icon`), compiled for
+iPhone and iPad by `just icon` on a Mac and committed (`assets/icon/ios/`), since Linux can't compile it.
 The app is `com.eli0shin.horde`, one window scene, full screen, every orientation, iOS 18 and
 later. `NSLocalNetworkUsageDescription` explains the local network prompt the first SSH
 connection on Wi-Fi brings.
