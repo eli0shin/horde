@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.19.0
+
+### Minor Changes
+
+- [#279](https://github.com/eli0shin/horde/pull/279) [`e08a173`](https://github.com/eli0shin/horde/commit/e08a17333b195d6d4dc7278ed21f00b3d27ae751) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, iPad and Android, the screen stays on while Horde is open, so it no longer dims or locks while you read or dictate. The power button still locks the device, and it sleeps as usual once you leave Horde.
+
 ## 0.18.0
 
 ### Minor Changes
