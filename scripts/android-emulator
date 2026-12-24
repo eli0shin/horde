@@ -69,6 +69,10 @@ shot() {
     adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"
     timeout 30 tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
 }
+screen_shows() {
+    shot "$1"
+    grep -qiE -- "$2" "$out/$1.ocr.txt" 2>/dev/null
+}
 cleanup() {
     if [[ -n ${emulator:-} ]] && kill -0 "$emulator" 2>/dev/null; then
         adb logcat -d >"$out/logcat.txt" 2>&1
@@ -162,8 +166,7 @@ tap() { adb shell input tap $((width * $1 / 100)) $((height * $2 / 100)); }
 # The Agents drawer opens over the terminal; a tap beside it closes it.
 say 'closing the drawer, then tapping the terminal'
 tap 96 50
-sleep 1
-shot 02-attached
+wait_for 'the key bar on the screen' 10 screen_shows 02-attached '\b(esc|ctrl|shift)\b'
 tap 50 35
 keyboard_up() { [[ $(adb shell dumpsys input_method) == *mInputShown=true* ]]; }
 wait_for 'the on-screen keyboard' 20 keyboard_up
@@ -179,11 +182,8 @@ for piece in 'echo' ' hor' 'de-$' '((6*' '7))'; do
 done
 adb shell input keyevent ENTER
 wait_for "$want in the core's terminal" 20 phone_core_printed "$want"
-sleep 1
-shot 04-typed
-grep -q "$want" "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show $want"
-grep -q 'bash-' "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the shell's prompt"
-grep -qiE '\b(esc|ctrl|tab)\b' "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the key bar"
+wait_for "$want on the screen" 10 screen_shows 04-typed "^$want"
+grep -q 'bash-' "$out/04-typed.ocr.txt" || fail "the screen doesn't show the shell's prompt"
 mark typed
 
 adb logcat -d >"$out/logcat-1.txt"
