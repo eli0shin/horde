@@ -12,9 +12,9 @@ inputs:
     required: true
   save-cache:
     description: >
-      Whether this job saves the Cargo cache. A PR restores its own, else main's, and saves its own
-      even when the run fails or a newer push cancels it. Main saves only a run that passed, so a
-      cancelled run never leaves every PR a partial cache (docs/ci.md "Caches").
+      Whether this job saves the Cargo cache, when it passes. A PR restores its own, else main's. A
+      cache is saved once per Cargo.lock, so a run that stops before everything compiled must not save
+      one; a job that can fail after its last compile sets CACHE_ON_FAILURE=true there.
     default: "true"
 
 runs:
@@ -34,7 +34,6 @@ runs:
       with:
         shared-key: ${{ inputs.cache }}
         save-if: ${{ inputs.save-cache == 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
-        cache-on-failure: ${{ github.event_name == 'pull_request' }}
     - name: libghostty-vt cache
       uses: actions/cache@v6
       with:

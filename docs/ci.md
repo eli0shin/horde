@@ -287,9 +287,8 @@ Its three steps each paid for a full compile (25+ minutes on PR #159's run 46794
 ## Caches
 
 - **`main` and each PR save the dependencies they built.** A PR restores its own, else `main`'s, and
-  a release restores and saves them too. A PR saves even when its run fails; if it stopped in the
-  middle of the build, later pushes build what that run never got to, until `Cargo.lock` changes.
-  The macOS SDK, the Xcode subset and xtool are never cached.
+  a release restores and saves them too. Only a run that compiled everything saves, since a cache is
+  saved once per `Cargo.lock`. The macOS SDK, the Xcode subset and xtool are never cached.
 - **Jobs that build the same thing share one cache.** `check` and `e2e (linux)` both use `linux`,
   and `macos` holds both macOS builds and the iOS targets' in `macos-ios`: `just e2e`'s build is a
   subset of `just test`'s, so only `check` and `macos` save them.

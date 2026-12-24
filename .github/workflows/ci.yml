@@ -148,6 +148,8 @@ jobs:
       - name: just ios-sim-app
         timeout-minutes: 30
         run: just ios-sim-app
+      - name: everything compiled
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: frostline
         uses: crowd-volt/frostline@ab05b1d1733e867c6fcd86085d229babbe95edae # v0.2.0
         with:
