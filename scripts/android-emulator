@@ -170,7 +170,14 @@ shot 01-launched
 keyboard_up() { [[ $(adb shell dumpsys input_method) == *mInputShown=true* ]]; }
 keyboard_down() { [[ $(adb shell dumpsys input_method) == *mInputShown=false* ]]; }
 in_front() { [[ $(adb shell dumpsys activity activities) == *topResumedActivity=*"$app"/* ]]; }
+screen_kept_on() { [[ $(adb shell dumpsys power) == *"SCREEN_BRIGHT_WAKE_LOCK "*"'WindowManager"* ]]; }
+screen_may_sleep() {
+    local power
+    power=$(adb shell dumpsys power)
+    [[ $power == *'Wake Locks: size='* && $power != *"SCREEN_BRIGHT_WAKE_LOCK "*"'WindowManager"* ]]
+}
 back() { adb shell input keyevent BACK; }
+wait_for 'the app to keep the screen on' 20 screen_kept_on
 # The Agents drawer opens over the terminal; a tap beside it closes it.
 tapped_for_keyboard() {
     keyboard_up && return 0
@@ -237,6 +244,7 @@ mark back-in-time
 
 gone=$(ended)
 leave 'back after the kept time'
+wait_for 'the screen to be free to sleep' 20 screen_may_sleep
 wait_for 'the app to end its SSH session' 45 session_ended "$gone"
 come_back 05-back-later
 (($(accepted) == sessions + 1)) || fail "coming back later made $(($(accepted) - sessions)) SSH sessions, not 1"

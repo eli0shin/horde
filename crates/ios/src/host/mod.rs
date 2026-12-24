@@ -130,6 +130,7 @@ define_class!(
 
         #[unsafe(method(sceneDidBecomeActive:))]
         fn did_become_active(&self, _scene: &UIScene) {
+            UIApplication::sharedApplication(self.mtm()).setIdleTimerDisabled(true);
             with_host(|host| host.active(true));
         }
 
