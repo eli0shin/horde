@@ -37,7 +37,7 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/ghostty-vt-sys
-        key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/ghostty-vt-sys/build.rs') }}
+        key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}${{ inputs.cache == 'android' && '-android' || '' }}-${{ hashFiles('crates/ghostty-vt-sys/build.rs') }}
     - name: libghostty-vt cache folder
       shell: bash
       run: echo "GHOSTTY_VT_CACHE_DIR=$RUNNER_TEMP/ghostty-vt-sys" >> "$GITHUB_ENV"

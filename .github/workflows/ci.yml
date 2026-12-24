@@ -172,18 +172,17 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && (needs.changes.result != 'success' || needs.changes.outputs.android == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - id: setup
+        uses: ./.github/actions/setup
         with:
           cache: android
       - name: packages
         uses: ./.github/actions/packages
         with:
           packages: tesseract-ocr openssh-server
-      - name: just android-check
-        run: just android-check
       - name: just android-apk x86_64
         run: just android-apk x86_64
       - name: kvm
@@ -191,6 +190,9 @@ jobs:
       - name: just android-emulator
         timeout-minutes: 20
         run: just android-emulator
+      - name: just android-check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: just android-check
       - name: report
         if: always()
         uses: actions/upload-artifact@v4

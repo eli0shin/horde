@@ -306,12 +306,14 @@ impl Host {
                         session::send(rt, press);
                     }
                 }
-                Request::PasteImage(_) | Request::Share(_) => {
-                    not_yet(&mut rt.state, "Sending photos and files")
-                }
-                Request::OpenSettings | Request::OpenMachines | Request::ImportFont => {
-                    not_yet(&mut rt.state, "Settings")
-                }
+                Request::PasteImage(_) | Request::Share(_) => not_yet(
+                    &mut rt.state,
+                    "Horde can't send photos and files from Android yet.",
+                ),
+                Request::OpenSettings | Request::OpenMachines | Request::ImportFont => not_yet(
+                    &mut rt.state,
+                    "Horde has no settings screens on Android yet.",
+                ),
             }
         }
         asked

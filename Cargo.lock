@@ -1820,7 +1820,6 @@ version = "0.15.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
- "herdr-client",
  "herdr-frontend",
  "herdr-frontend-mobile",
  "objc2 0.6.5",
@@ -1831,7 +1830,6 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit 0.3.2",
  "rune",
- "serde_json",
 ]
 
 [[package]]
