@@ -7,6 +7,7 @@ for var in $(compgen -e); do [[ $var == HC_* ]] && unset "$var"; done
 phone_core_start() {
     local name=$1 seeded
     port=$2
+    shift 2
     scratch=$(mktemp -d "/tmp/horde-$name.XXXXXX")
     core_env=(
         HC_SESSION="test-$name-$$" SHELL=/bin/bash
@@ -16,7 +17,7 @@ phone_core_start() {
     mkdir -p "$scratch"/core/{state,config,run,data,cache} "$scratch/home/.local/bin" "$scratch/ssh"
     ln -s "$(realpath "$hc")" "$scratch/home/.local/bin/hc"
     chmod 700 "$scratch/core/run"
-    seeded=$(timeout 60 env "${core_env[@]}" python3 -I scripts/phone_seed_core.py "$hc" "$scratch/home") ||
+    seeded=$(timeout 60 env "${core_env[@]}" python3 -I scripts/phone_seed_core.py "$hc" "$scratch/home" "$@") ||
         { echo "$name: seeding the core failed" >&2; return 1; }
     read -r terminal space <<<"$seeded"
 }

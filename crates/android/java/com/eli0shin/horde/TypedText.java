@@ -14,25 +14,36 @@ final class TypedText extends BaseInputConnection {
 
     @Override
     public boolean commitText(CharSequence text, int cursor) {
+        replaceComposing(text.toString());
         composing = "";
-        view.typed(text.toString());
         return true;
     }
 
     @Override
     public boolean setComposingText(CharSequence text, int cursor) {
+        replaceComposing(text.toString());
         composing = text.toString();
         return true;
     }
 
     @Override
     public boolean finishComposingText() {
-        String text = composing;
         composing = "";
-        if (!text.isEmpty()) {
-            view.typed(text);
-        }
         return true;
+    }
+
+    // The terminal gets each character as it's typed, even from a keyboard that composes words.
+    private void replaceComposing(String text) {
+        int same = 0;
+        while (same < Math.min(composing.length(), text.length())
+            && composing.codePointAt(same) == text.codePointAt(same)) {
+            same += Character.charCount(text.codePointAt(same));
+        }
+        int gone = composing.codePointCount(same, composing.length());
+        String typed = "\b".repeat(gone) + text.substring(same);
+        if (!typed.isEmpty()) {
+            view.typed(typed);
+        }
     }
 
     @Override
@@ -54,6 +65,6 @@ final class TypedText extends BaseInputConnection {
 
     @Override
     public boolean sendKeyEvent(KeyEvent event) {
-        return view.key(event) || super.sendKeyEvent(event);
+        return view.typedKey(event) || super.sendKeyEvent(event);
     }
 }

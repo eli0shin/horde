@@ -286,7 +286,14 @@ impl State {
     pub fn mobile_finger(&mut self, finger: bool) {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.finger = finger;
+            mobile.flung = None;
             mobile.strip_coast = None;
+        }
+    }
+
+    pub fn mobile_flung(&mut self, velocity: f32) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.flung = Some(velocity);
         }
     }
 
@@ -676,6 +683,73 @@ impl State {
         if self.sidebar.shown().is_some() != shown {
             self.act(model::Action::App(model::AppCommand::ToggleSidebar), tx);
         }
+    }
+
+    pub fn mobile_back(&mut self, tx: &mut rune::Tx) {
+        if !self.mobile_close_top(tx) {
+            self.mobile_sidebar(true, tx);
+        }
+    }
+
+    fn mobile_close_top(&mut self, tx: &mut rune::Tx) -> bool {
+        use model::{Action, CopyAction, Mode, PopupAction};
+        let Some(mobile) = self.mobile.as_ref() else {
+            return false;
+        };
+        if mobile.selection.is_some() {
+            self.mobile_clear_selection();
+            self.after_input(tx);
+            return true;
+        }
+        if self.reader_touch().is_some() {
+            self.reader_tap();
+            return true;
+        }
+        if mobile.keybar.active() && crate::view::which_key::shown(self).is_some() {
+            if let Some(mobile) = self.mobile.as_mut() {
+                mobile.keybar.clear();
+            }
+            self.arm_which_key();
+            self.after_input(tx);
+            return true;
+        }
+        match self.model.mode() {
+            Mode::Popup(_) => {
+                self.act(Action::Popup(PopupAction::Close), tx);
+                return true;
+            }
+            Mode::Copy(_) => {
+                self.act(Action::Copy(CopyAction::Quit), tx);
+                return true;
+            }
+            Mode::Prefix { .. } => {
+                let escape = KeyEvent {
+                    key: Key::Escape,
+                    mods: Default::default(),
+                };
+                return self.keymap_key(&escape, true, tx);
+            }
+            Mode::Normal => {}
+        }
+        if self.mobile_drawer() && self.sidebar.shown().is_some() {
+            self.mobile_sidebar(false, tx);
+            return true;
+        }
+        let surface = self.keyboard_surface();
+        let address = surface.and_then(|pane| self.surface_address(&pane));
+        let finding = address.filter(|a| {
+            let bar = self.viewers.get(a).and_then(|v| v.find.as_ref());
+            bar.is_some_and(|b| b.open)
+        });
+        if let Some(address) = finding {
+            self.close_find(&address, tx);
+            return true;
+        }
+        if self.model.peeked().is_some() {
+            self.act(Action::ClosePeek, tx);
+            return true;
+        }
+        false
     }
 
     pub fn mobile_swiped_left(&mut self, x: f32, tx: &mut rune::Tx) {

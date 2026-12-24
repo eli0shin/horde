@@ -48,11 +48,33 @@ pub struct Ends {
     pub height: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Momentum {
+    Ios,
+    Android,
+}
+
+impl Momentum {
+    pub const HERE: Momentum = if cfg!(target_os = "android") {
+        Momentum::Android
+    } else {
+        Momentum::Ios
+    };
+
+    pub fn max_flick(self) -> f32 {
+        match self {
+            Momentum::Ios => Coast::MAX_SPEED,
+            Momentum::Android => Fling::MAX_FLICK,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Coast {
     pub pane: String,
     pub velocity: f32,
     pub at: f64,
+    pub fling: Option<Fling>,
 }
 
 impl Coast {
@@ -61,7 +83,22 @@ impl Coast {
     pub const STOP: f32 = 15.0;
     pub const MAX_SPEED: f32 = 30_000.0;
 
+    pub fn new(pane: &str, velocity: f32, now: f64, momentum: Momentum) -> Coast {
+        Coast {
+            pane: pane.to_owned(),
+            velocity,
+            at: now,
+            fling: (momentum == Momentum::Android).then(|| Fling::new(velocity, now)),
+        }
+    }
+
     pub fn step(&mut self, now: f64) -> Option<(String, f32)> {
+        if let Some(fling) = &mut self.fling {
+            self.at = now;
+            let dy = fling.step(now)?;
+            self.velocity = fling.speed(now);
+            return Some((self.pane.clone(), dy));
+        }
         let dt = ((now - self.at) as f32).clamp(0.0, 0.1);
         self.at = now;
         let decay = Self::DECELERATION.powf(dt * 1000.0);
@@ -69,6 +106,76 @@ impl Coast {
         let dy = self.velocity * (decay - 1.0) / ln;
         self.velocity *= decay;
         (self.velocity.abs() >= Self::STOP).then(|| (self.pane.clone(), dy))
+    }
+}
+
+/// `android.widget.OverScroller`'s fling, in dp.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fling {
+    from: f64,
+    pub distance: f32,
+    pub seconds: f32,
+    travelled: f32,
+}
+
+impl Fling {
+    pub const MAX_FLICK: f32 = 8000.0;
+    const INFLEXION: f32 = 0.35;
+    const FRICTION: f32 = 0.015;
+    // Gravity in inches per second squared, at 160 dp an inch, times Android's "look and feel" 0.84.
+    const PHYSICAL: f32 = 9.80665 * 39.37 * 160.0 * 0.84;
+
+    pub fn new(velocity: f32, now: f64) -> Fling {
+        let rate = 0.78_f32.ln() / 0.9_f32.ln();
+        let drag = Self::FRICTION * Self::PHYSICAL;
+        let l = (Self::INFLEXION * velocity.abs().max(1.0) / drag).ln();
+        Fling {
+            from: now,
+            distance: velocity.signum() * drag * (rate / (rate - 1.0) * l).exp(),
+            seconds: (l / (rate - 1.0)).exp(),
+            travelled: 0.0,
+        }
+    }
+
+    fn step(&mut self, now: f64) -> Option<f32> {
+        if self.travelled == self.distance {
+            return None;
+        }
+        let at = self.distance * Self::share(self.elapsed(now));
+        let dy = at - self.travelled;
+        self.travelled = at;
+        Some(dy)
+    }
+
+    fn speed(&self, now: f64) -> f32 {
+        const D: f32 = 0.005;
+        let t = self.elapsed(now);
+        let (a, b) = ((t - D).max(0.0), (t + D).min(1.0));
+        self.distance * (Self::share(b) - Self::share(a)) / ((b - a) * self.seconds)
+    }
+
+    fn elapsed(&self, now: f64) -> f32 {
+        (((now - self.from) as f32) / self.seconds).clamp(0.0, 1.0)
+    }
+
+    fn share(time: f32) -> f32 {
+        if time >= 1.0 {
+            return 1.0;
+        }
+        const START: f32 = 0.5;
+        let (p1, p2) = (START * Fling::INFLEXION, Fling::INFLEXION);
+        let (mut low, mut high) = (0.0_f32, 1.0_f32);
+        for _ in 0..24 {
+            let x = (low + high) / 2.0;
+            let t = 3.0 * x * (1.0 - x) * ((1.0 - x) * p1 + x * p2) + x * x * x;
+            if t < time {
+                low = x;
+            } else {
+                high = x;
+            }
+        }
+        let x = (low + high) / 2.0;
+        3.0 * x * (1.0 - x) * ((1.0 - x) * START + x) + x * x * x
     }
 }
 
@@ -150,6 +257,8 @@ pub struct Mobile {
     pub moved_at: f64,
     pub caught: Option<f32>,
     pub coast: Option<Coast>,
+    pub momentum: Momentum,
+    pub flung: Option<f32>,
     pub tapped_link: Option<String>,
     pub selection: Option<String>,
     pub handle: Option<(Handle, (f32, f32))>,
@@ -269,6 +378,8 @@ impl Mobile {
             moved_at: 0.0,
             caught: None,
             coast: None,
+            momentum: Momentum::HERE,
+            flung: None,
             tapped_link: None,
             selection: None,
             handle: None,
@@ -307,18 +418,19 @@ impl Mobile {
 
     pub fn flick(&mut self, pane: &str, now: f64) -> Option<Coast> {
         let caught = self.caught.take();
-        if now - self.moved_at > 0.05 || self.velocity.abs() < Coast::MIN_FLICK {
-            return None;
-        }
-        let mut velocity = self.velocity;
+        let measured = match self.momentum {
+            Momentum::Ios => (now - self.moved_at <= 0.05).then_some(self.velocity),
+            Momentum::Android => self.flung.take(),
+        };
+        let most = self.momentum.max_flick();
+        let mut velocity = measured
+            .filter(|v| v.abs() >= Coast::MIN_FLICK)?
+            .clamp(-most, most);
         if let Some(c) = caught.filter(|c| c.signum() == velocity.signum()) {
             velocity += c;
         }
-        Some(Coast {
-            pane: pane.to_owned(),
-            velocity: velocity.clamp(-Coast::MAX_SPEED, Coast::MAX_SPEED),
-            at: now,
-        })
+        let velocity = velocity.clamp(-Coast::MAX_SPEED, Coast::MAX_SPEED);
+        Some(Coast::new(pane, velocity, now, self.momentum))
     }
 
     pub fn typed(&mut self, event: KeyEvent) -> Vec<Press> {
@@ -438,6 +550,48 @@ mod tests {
         assert!(mobile.flick("p", 1.03).unwrap().velocity > 3500.0);
         mobile.track(20.0, 2.0);
         assert_eq!(mobile.flick("p", 2.5), None);
+    }
+
+    #[test]
+    fn an_android_flick_travels_and_stops_as_overscroller_does() {
+        let fling = Fling::new(4000.0, 0.0);
+        assert!((fling.distance - 2157.0).abs() < 1.0, "{}", fling.distance);
+        assert!((fling.seconds - 1.541).abs() < 0.001, "{}", fling.seconds);
+        for (time, share) in [(0.0, 0.0), (0.1, 0.274), (0.5, 0.858), (1.0, 1.0)] {
+            let at = Fling::share(time);
+            assert!((at - share).abs() < 0.001, "{time}: {at}");
+        }
+
+        let mut mobile = mobile();
+        mobile.momentum = Momentum::Android;
+        mobile.flung = Some(-4000.0);
+        let mut coast = mobile.flick("p", 0.0).expect("a flick");
+        let (mut now, mut travelled, mut last) = (0.0, 0.0, f32::MAX);
+        while let Some((_, dy)) = {
+            now += 1.0 / 60.0;
+            coast.step(now)
+        } {
+            assert!(dy <= 0.0 && dy.abs() <= last + 0.1, "it only slows");
+            last = dy.abs();
+            travelled += dy;
+            assert!(now < 2.0, "it stops");
+        }
+        assert!((travelled + fling.distance).abs() < 0.5, "{travelled}");
+    }
+
+    #[test]
+    fn an_android_flick_that_catches_a_coasting_one_adds_its_speed() {
+        let mut mobile = mobile();
+        mobile.momentum = Momentum::Android;
+        mobile.flung = Some(20_000.0);
+        let mut coast = mobile.flick("p", 0.0).unwrap();
+        assert_eq!(coast.velocity, Fling::MAX_FLICK);
+        coast.step(0.2);
+        let left = coast.velocity;
+        assert!(left > 1000.0 && left < Fling::MAX_FLICK, "{left}");
+        mobile.flung = Some(4000.0);
+        mobile.caught = Some(left);
+        assert_eq!(mobile.flick("p", 0.0).unwrap().velocity, 4000.0 + left);
     }
 
     fn coast_distance(v: f32) -> f32 {

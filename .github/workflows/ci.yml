@@ -216,7 +216,7 @@ jobs:
           overwrite: true
           retention-days: 14
       - name: android-emulator
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           sudo chmod 666 /dev/kvm
           scripts/android-emulator "${{ steps.emulator-apk.outputs.apk }}" target/android-emulator

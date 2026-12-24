@@ -789,6 +789,161 @@ fn on_iphone_the_drawer_scrolls_and_opens_agents_and_a_swipe_across_it_closes_it
     );
 }
 
+fn close_drawer(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| {
+        if s.mobile_drawer() {
+            s.mobile_sidebar(false, tx);
+        }
+    });
+    frames(rt, 2);
+}
+
+fn back(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.mobile_back(tx));
+    frames(rt, 2);
+}
+
+#[test]
+fn back_opens_the_agents_drawer_over_the_terminal_and_closes_it() {
+    let (mut rt, _, _) = runtime_on("back-drawer", (402.0, 520.0), fixtures::agents_core());
+    close_drawer(&mut rt);
+    assert!(rt.find("mobile-drawer").is_none());
+    back(&mut rt);
+    assert!(rt.find("mobile-drawer").is_some());
+    back(&mut rt);
+    assert!(rt.find("mobile-drawer").is_none());
+}
+
+#[test]
+fn back_closes_what_is_open_one_at_a_time_before_the_drawer() {
+    use herdr_frontend::mobile::Modifier;
+    use model::{Action, Mode, Popup};
+    let (mut rt, _, _) = runtime_on("back-open", (402.0, 874.0), fixtures::agents_core());
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
+    rt.update(|s, tx| s.act(Action::Open(Popup::SpacePicker), tx));
+    frames(&mut rt, 2);
+    back(&mut rt);
+    assert_eq!(*rt.state.model.mode(), Mode::Normal, "the popup closed");
+    assert!(rt.find("mobile-drawer").is_some(), "the drawer stayed");
+    back(&mut rt);
+    assert!(rt.find("mobile-drawer").is_none());
+
+    let pane = rt.state.model.focused_pane().unwrap();
+    rt.update(|s, tx| s.act(Action::TerminalMenu(pane), tx));
+    frames(&mut rt, 2);
+    assert!(rt.find("menu").is_some());
+    back(&mut rt);
+    assert!(rt.find("menu").is_none());
+    assert!(rt.find("mobile-drawer").is_none());
+
+    rt.update(|s, tx| s.act(Action::CopyMode, tx));
+    assert!(matches!(rt.state.model.mode(), Mode::Copy(_)));
+    back(&mut rt);
+    assert_eq!(*rt.state.model.mode(), Mode::Normal, "copy mode ended");
+
+    rt.update(|s, tx| s.act(Action::Peek("t11".into()), tx));
+    frames(&mut rt, 2);
+    assert!(rt.state.model.peeked().is_some());
+    back(&mut rt);
+    assert!(rt.state.model.peeked().is_none());
+
+    let search = Action::Terminal(model::TerminalAction::Search);
+    rt.update(|s, tx| s.act(search, tx));
+    frames(&mut rt, 2);
+    assert!(rt.find("find-close").is_some());
+    back(&mut rt);
+    assert!(rt.find("find-close").is_none());
+
+    let now = clock(&mut rt);
+    rt.state.mobile_tap_modifier(Modifier::Prefix, now);
+    hold(&mut rt, 0.7);
+    assert!(rt.find("which-key").is_some());
+    back(&mut rt);
+    assert!(rt.find("which-key").is_none());
+    assert!(!rt.state.mobile().unwrap().keybar.active());
+    assert!(rt.find("mobile-drawer").is_none());
+
+    back(&mut rt);
+    assert!(
+        rt.find("mobile-drawer").is_some(),
+        "only the terminal shows"
+    );
+}
+
+#[test]
+fn an_android_flick_coasts_at_its_measured_speed_however_the_frames_fall() {
+    use herdr_frontend::mobile::Momentum;
+    for every in [1, 2, 4, 100] {
+        let (mut rt, _, _) = runtime_at("flick-frames", (402.0, 874.0));
+        rt.state.mobile.as_mut().unwrap().momentum = Momentum::Android;
+        close_drawer(&mut rt);
+        let (x, y) = rt.find(&focused_pane_key(&rt)).unwrap();
+        rt.state.mobile_finger(true);
+        rt.touch(1, TouchPhase::Started, x, y, 0.0);
+        for i in 1..=8 {
+            rt.touch(
+                1,
+                TouchPhase::Moved,
+                x,
+                y + 30.0 * i as f32,
+                0.012 * f64::from(i),
+            );
+            if i % every == 0 {
+                rt.frame(1.0 / 60.0);
+            }
+        }
+        rt.state.mobile_flung(2500.0);
+        rt.touch(1, TouchPhase::Ended, x, y + 240.0, 0.1);
+        rt.frame(1.0 / 60.0);
+        let mobile = rt.state.mobile().unwrap();
+        assert!(!mobile.keyboard, "a frame every {every} moves: not a tap");
+        let speed = mobile.coast.as_ref().map_or(0.0, |c| c.velocity);
+        assert!(
+            (speed - 2500.0).abs() < 25.0,
+            "a frame every {every} moves: {speed}"
+        );
+
+        rt.state.mobile_finger(true);
+        assert_eq!(rt.state.mobile().unwrap().flung, None, "the next finger");
+    }
+}
+
+#[test]
+fn a_double_tap_latches_a_key_bar_modifier_however_the_frames_fall() {
+    use TouchPhase::{Ended, Started};
+    use herdr_frontend::mobile::{Hold, Modifier};
+    for frames_after in [&[][..], &[0], &[1], &[2], &[0, 1, 2]] {
+        let (mut rt, _, _) = runtime_at("latch-frames", (402.0, 874.0));
+        close_drawer(&mut rt);
+        let (x, y) = rt.find("keybar-ctrl").unwrap();
+        for (i, phase) in [Started, Ended, Started, Ended].into_iter().enumerate() {
+            rt.touch(9, phase, x, y, 0.03 * i as f64);
+            if frames_after.contains(&i) {
+                rt.frame(1.0 / 60.0);
+            }
+        }
+        frames(&mut rt, 2);
+        let hold = rt.state.mobile().unwrap().keybar.hold(Modifier::Ctrl);
+        assert_eq!(hold, Hold::Latched, "frames after {frames_after:?}");
+    }
+}
+
+#[test]
+fn back_puts_a_touch_selection_away() {
+    let (mut rt, _, _) = runtime_at("back-selection", (402.0, 874.0));
+    close_drawer(&mut rt);
+    let key = focused_pane_key(&rt);
+    let (x, y) = rt.find(&key).unwrap();
+    rt.touch(1, TouchPhase::Started, x, y, 0.0);
+    hold(&mut rt, 0.8);
+    rt.touch(1, TouchPhase::Ended, x, y, 0.9);
+    frames(&mut rt, 2);
+    assert!(rt.state.mobile().unwrap().selection.is_some());
+    back(&mut rt);
+    assert!(rt.state.mobile().unwrap().selection.is_none());
+    assert!(rt.find("mobile-drawer").is_none());
+}
+
 #[test]
 fn a_finger_on_the_drawers_empty_part_never_reaches_the_terminal_under_it() {
     for (name, size) in [
