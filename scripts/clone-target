@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+
+# A worktree's first build would otherwise compile every dependency again.
+
+import fcntl
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+CLONE = ["cp", "-c", "-p", "-R"] if sys.platform == "darwin" else ["cp", "-p", "-R", "--reflink=always"]
+LOCKS = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"]
+SKIP = {"incremental", *LOCKS}
+
+
+def say(message):
+    print(f"clone-target: {message}", file=sys.stderr)
+
+
+def git(*args):
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+def builds(here):
+    found = []
+    for line in git("worktree", "list", "--porcelain").splitlines():
+        if not line.startswith("worktree "):
+            continue
+        root = Path(line.removeprefix("worktree "))
+        app = root / "target/debug/horde"
+        if root.resolve() != here and app.is_file():
+            found.append((app.stat().st_mtime, root / "target/debug"))
+    return [debug for _, debug in sorted(found, reverse=True)]
+
+
+def lock(debug):
+    held = []
+    for name in LOCKS:
+        if not (debug / name).exists():
+            continue
+        file = open(debug / name)
+        held.append(file)
+        try:
+            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            for file in held:
+                file.close()
+            return None
+    return held
+
+
+def clone(source, target):
+    part = target / "debug.part"
+    shutil.rmtree(part, ignore_errors=True)
+    part.mkdir(parents=True)
+    entries = [str(entry) for entry in source.iterdir() if entry.name not in SKIP]
+    done = subprocess.run([*CLONE, *entries, str(part)], capture_output=True, text=True)
+    if done.returncode:
+        shutil.rmtree(part, ignore_errors=True)
+        say(f"can't clone {source}: {done.stderr.strip().splitlines()[-1]}")
+        return False
+    part.rename(target / "debug")
+    return True
+
+
+def main():
+    here = Path(git("rev-parse", "--show-toplevel").strip()).resolve()
+    target = here / "target"
+    if (target / "debug").exists():
+        say("this worktree has a build already")
+        return 0
+    for source in builds(here):
+        held = lock(source)
+        if held is None:
+            say(f"{source} is building, trying the next one")
+            continue
+        try:
+            cloned = clone(source, target)
+        finally:
+            for file in held:
+                file.close()
+        if cloned:
+            subprocess.run(["cargo", "clean", "--quiet", "--workspace", "--offline"], cwd=here)
+            say(f"cloned {source}")
+            return 0
+    say("no finished build to clone")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
