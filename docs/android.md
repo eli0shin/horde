@@ -7,8 +7,9 @@ here, except for what this page says.
 
 Back, by gesture or button, closes what's open, one thing at a time: a popup, a selection, the
 sidebar. With only the terminal showing it opens the Agents sidebar, as iPhone's swipe in from the
-left edge does. The on-screen keyboard never takes a Back for itself: it stays up as the sidebar
-opens and closes, and the key bar's keyboard button puts it away.
+left edge does. The on-screen keyboard doesn't take that Back: it stays up as the sidebar opens and
+closes, and the key bar's keyboard button puts it away. Settings has no key bar, so in a machine's
+form the first Back puts the keyboard away and the next closes the form.
 
 ## Settings
 
