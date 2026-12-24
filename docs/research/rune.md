@@ -159,9 +159,9 @@ sluggish.
 
 `just bundle` and `just install` ship `[profile.release]` in the root `Cargo.toml`. It was
 opencode-rune's release profile, `lto = "fat"`, `codegen-units = 1`, `incremental = false`
-([opencode-rune `Cargo.toml`][ocr-cargo]), until ticket 153 dropped the LTO. Symbols stay: Cargo strips only debug info, so a
-panic's backtrace still names functions, which matters while a view panic kills the process
-(rune#1003). The app crate turns on Rune's `tooling`, so the release binary keeps `--snap`,
+([opencode-rune `Cargo.toml`][ocr-cargo]), until ticket 153 dropped the LTO. Symbols stay: Cargo
+strips only debug info, so a panic's backtrace still names functions, which matters while a view
+panic kills the process (rune#1003). The app crate turns on Rune's `tooling`, so the release binary keeps `--snap`,
 `--tree` and `--script`. Without it, Rune parses none of its flags in release, and
 `herdr-frontend --snap` would open a window on the real core. `embedded-fonts` stays on: the shell
 UI's labels draw with Rune's bundled Inter until the theme ticket registers the UI font.
@@ -179,6 +179,10 @@ On `just pane-budget`, fat LTO cut the UI's p50 frame time by 10-15% on the heav
 200×60 pane scrolling a screenful: 4.13 ms to 3.51 ms) and was level on the light ones. Its p95 and
 p99 were noisier in that run, on a machine busy with other builds. Thin LTO cost a minute and
 saved nothing, so it isn't used. `just pane-budget` builds with the shipped profile.
+
+Ticket 153 dropped fat LTO because it recompiles the whole app on every release build, which no cache
+can save. The profile that replaced it, with one codegen unit for each dependency, took 41 s with
+dependencies saved against 5 m 05 s, for frames up to 5% slower (Linux arm64, run 51485743642).
 
 ## 2. App architecture on Rune
 
