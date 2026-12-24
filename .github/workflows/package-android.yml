@@ -1,0 +1,78 @@
+name: package android
+
+on:
+  pull_request:
+    paths:
+      - scripts/release-android
+      - scripts/bundle-android
+      - scripts/android-bundletool
+      - scripts/android-env
+      - scripts/android-upload-key
+      - justfile
+      - .github/workflows/package-android.yml
+      - .github/workflows/release-artifacts.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/config.toml
+      - crates/*/Cargo.toml
+      - crates/*/build.rs
+      - crates/android/AndroidManifest.xml
+      - crates/android/res/**
+      - assets/**
+      - THIRD-PARTY-NOTICES.md
+      - LICENSE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request' && github.head_ref != 'changeset-release/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # LTO takes most of a release build and this checks the packaging; the release itself keeps it.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+      - name: package, signed with a throwaway key
+        run: scripts/release-android --dry-run target/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horde-android-dry-run
+          path: target/dist/horde-*-android.*
+          if-no-files-found: error
+          retention-days: 7
+
+  signed:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    environment: signed-release
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+      - name: build and sign
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: scripts/release-android target/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horde-android
+          path: target/dist/horde-*-android.*
+          if-no-files-found: error

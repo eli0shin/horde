@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# == 0 && -n ${ANDROID_UPLOAD_KEYSTORE_PASSWORD:-} ]] || {
+    echo 'usage: ANDROID_UPLOAD_KEYSTORE_PASSWORD=... scripts/android-upload-key  (prints a new upload key, a base64 PKCS#12)' >&2
+    exit 2
+}
+export ANDROID_UPLOAD_KEYSTORE_PASSWORD
+key=$(openssl genrsa 4096 2>/dev/null)
+certificate=$(openssl req -x509 -new -sha256 -days 18250 -subj '/CN=Horde upload key' -key /dev/stdin <<<"$key")
+printf '%s\n' "$key" "$certificate" |
+    openssl pkcs12 -export -name upload -passout env:ANDROID_UPLOAD_KEYSTORE_PASSWORD | openssl base64 -A

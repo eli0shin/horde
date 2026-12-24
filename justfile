@@ -12,6 +12,7 @@ build:
 test: check-pins
     scripts/sync-version --check
     python3 scripts/rerun_unacquired_test.py
+    python3 scripts/play_upload_test.py
     cargo fmt --all -- --check
     cargo clippy --all-targets --locked -- -D warnings
     cargo test --locked
@@ -81,6 +82,10 @@ package-macos:
 # Dry-run `just package-macos`'s signing with a throwaway identity, into target/dist-dry-run/.
 package-dry-run:
     scripts/release-signing-dry-run
+
+# Build the release Android bundle and APK into target/dist, signed with a throwaway key.
+package-android:
+    scripts/release-android --dry-run
 
 # Install Horde.app to ~/Applications and the horde and herdr-frontend commands to ~/.local/bin.
 install:

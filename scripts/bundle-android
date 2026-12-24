@@ -4,15 +4,17 @@ set -euo pipefail
 platform=android-36
 build_tools=36.1.0
 
-usage() { echo 'usage: scripts/bundle-android arm64-v8a|x86_64 [--release]' >&2; exit 2; }
+usage() { echo 'usage: scripts/bundle-android arm64-v8a|x86_64 [--release] [--aab]' >&2; exit 2; }
 fail() { echo "bundle-android: $*" >&2; exit 1; }
 (($# >= 1)) || usage
 abi=$1
 shift
 profile=debug
+aab=false
 for arg in "$@"; do
     case $arg in
         --release) profile=release ;;
+        --aab) aab=true ;;
         *) usage ;;
     esac
 done
@@ -29,7 +31,7 @@ jar=$ANDROID_HOME/platforms/$platform/android.jar
 tools=$ANDROID_HOME/build-tools/$build_tools
 [[ -f $jar ]] || fail "the SDK has no $platform: sdkmanager 'platforms;$platform'"
 [[ -x $tools/aapt2 ]] || fail "the SDK has no build-tools $build_tools: sdkmanager 'build-tools;$build_tools'"
-for tool in javac jar keytool zip; do
+for tool in javac jar keytool zip unzip; do
     command -v "$tool" >/dev/null || fail "needs $tool, which isn't on PATH"
 done
 
@@ -56,6 +58,7 @@ cp LICENSE THIRD-PARTY-NOTICES.md "$work/assets/"
 link=(--manifest crates/android/AndroidManifest.xml -I "$jar" -A "$work/assets"
     --version-name "$version" --version-code "$build" -o "$work/unaligned.apk")
 [[ $profile == debug ]] && link+=(--debug-mode)
+$aab && link+=(--proto-format)
 "$tools/aapt2" link "${link[@]}" "$work/res.zip"
 
 javac --release 17 -Xlint:all,-options -Werror -cp "$jar" -d "$work/classes" \
@@ -67,6 +70,22 @@ d8_args=(--lib "$jar" --min-api 33 --output "$work/dex")
 
 strip=$(dirname "$(grep '^AR_aarch64' <<<"$env" | cut -d= -f2)")/llvm-strip
 "$strip" --strip-unneeded -o "$work/apk/lib/$abi/libhorde_android.so" "$lib"
+
+if $aab; then
+    module=$work/module
+    mkdir -p "$module"/{manifest,dex}
+    unzip -q "$work/unaligned.apk" -d "$module"
+    mv "$module/AndroidManifest.xml" "$module/manifest/"
+    cp "$work/dex/classes.dex" "$module/dex/"
+    cp -R "$work/apk/lib" "$module/"
+    (cd "$module" && zip -qrX ../base.zip .)
+    bundle=target/android/horde-$abi-$profile.aab
+    rm -f "$bundle"
+    scripts/android-bundletool build-bundle --modules="$work/base.zip" --output="$bundle" >&2
+    echo "$bundle"
+    exit 0
+fi
+
 cp "$work/dex/classes.dex" "$work/apk/"
 (cd "$work/apk" && zip -q ../unaligned.apk classes.dex && zip -q -0 ../unaligned.apk "lib/$abi/libhorde_android.so")
 "$tools/zipalign" -f -P 16 4 "$work/unaligned.apk" "$work/aligned.apk"
