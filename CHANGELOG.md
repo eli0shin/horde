@@ -1,5 +1,17 @@
 # herdr-frontend
 
+## 0.17.0
+
+### Minor Changes
+
+- [#267](https://github.com/eli0shin/horde/pull/267) [`9390bc8`](https://github.com/eli0shin/horde/commit/9390bc8dc6871f147eea4d5767060e397df294a9) Thanks [@eli0shin](https://github.com/eli0shin)! - Horde for Android has Settings: pick a font or add one from your files, change the font size, and add, edit, delete and connect to machines.
+
+### Patch Changes
+
+- [#267](https://github.com/eli0shin/horde/pull/267) [`9390bc8`](https://github.com/eli0shin/horde/commit/9390bc8dc6871f147eea4d5767060e397df294a9) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, Horde opens on the machine you last tapped in Machines, even one you had connected to before.
+
+- [#267](https://github.com/eli0shin/horde/pull/267) [`9390bc8`](https://github.com/eli0shin/horde/commit/9390bc8dc6871f147eea4d5767060e397df294a9) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, a terminal always gets the screen's size after you connect to another machine, even when it connects quickly.
+
 ## 0.16.0
 
 ### Minor Changes
