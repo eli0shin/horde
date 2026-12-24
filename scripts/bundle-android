@@ -24,7 +24,7 @@ esac
 
 cd "$(dirname "$0")/.."
 env=$(scripts/android-env)
-while IFS== read -r key value; do export "$key=$value"; done <<<"$env"
+while IFS='=' read -r key value; do export "$key=$value"; done <<<"$env"
 jar=$ANDROID_HOME/platforms/$platform/android.jar
 tools=$ANDROID_HOME/build-tools/$build_tools
 [[ -f $jar ]] || fail "the SDK has no $platform: sdkmanager 'platforms;$platform'"
@@ -34,7 +34,12 @@ for tool in javac jar keytool zip; do
 done
 
 cargo_args=(build --locked -p herdr-frontend-android --target "$target")
-[[ $profile == release ]] && cargo_args+=(--release)
+if [[ $profile == release ]]; then
+    cargo_args+=(--release)
+else
+    # The emulator's Vulkan driver crashes on the object names wgpu sets when its debug flags are on.
+    cargo_args+=(--config 'profile.dev.package.wgpu-types.debug-assertions=false')
+fi
 cargo "${cargo_args[@]}" >&2
 lib=${CARGO_TARGET_DIR:-target}/$target/$profile/libhorde_android.so
 

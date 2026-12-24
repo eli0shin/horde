@@ -74,7 +74,8 @@ cleanup() {
         adb logcat -d >"$out/logcat.txt" 2>&1
         if ((${#failures[@]})); then
             say "the app's log:"
-            grep -E ' (Horde|AndroidRuntime|DEBUG|libc) *:' "$out/logcat.txt" | tail -60
+            grep -E ' (Horde|AndroidRuntime|DEBUG|libc) *:' "$out/logcat.txt" |
+                grep -vE 'libart\.so|framework\.jar' | cut -c1-240 | head -60
         fi
         kill "$emulator" 2>/dev/null
         sleep 2
@@ -102,6 +103,9 @@ export ANDROID_AVD_HOME=$scratch/avd
 mkdir -p "$ANDROID_AVD_HOME"
 step 'creating the device' 30 "$out/avd.log" \
     "$tools/avdmanager" create avd --name horde --package "$image" --device pixel_7 || exit 1
+# A phone has no hardware keyboard, and the key bar only shows without one.
+config=$ANDROID_AVD_HOME/horde.avd/config.ini
+sed -i '/^hw\.keyboard *=/d' "$config" && echo 'hw.keyboard=no' >>"$config" || die 'the device has no config.ini'
 
 "$sdk/emulator/emulator" -avd horde -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
     -gpu swiftshader_indirect -memory 4096 >"$out/emulator.log" 2>&1 </dev/null &
@@ -113,12 +117,11 @@ booted() {
 wait_for 'the emulator to boot' 180 booted || { tail -30 "$out/emulator.log"; exit 1; }
 mark booted
 adb shell settings put global window_animation_scale 0
-adb shell settings put secure show_ime_with_hard_keyboard 1
 
 step 'installing the app' 60 "$out/install.log" \
     "$sdk/platform-tools/adb" -s emulator-5554 install -r "$apk" || exit 1
 say "seeding the app's machine and key"
-adb push "$scratch/app/horde" /data/local/tmp/ >/dev/null && adb shell chmod -R a+rX /data/local/tmp/horde ||
+{ adb push "$scratch/app/horde" /data/local/tmp/ >/dev/null && adb shell chmod -R a+rX /data/local/tmp/horde; } ||
     die "pushing the app's files failed"
 adb shell "run-as $app sh -c 'mkdir -p files && cp -r /data/local/tmp/horde files/ && chmod 600 files/horde/state/ssh/id_ed25519'" ||
     die "seeding the app's files failed"
@@ -164,6 +167,7 @@ sleep 1
 shot 04-typed
 grep -q "$want" "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show $want"
 grep -q 'bash-' "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the shell's prompt"
+grep -qiE '\b(esc|ctrl|tab)\b' "$out/04-typed.ocr.txt" 2>/dev/null || fail "the screen doesn't show the key bar"
 mark typed
 
 adb logcat -d >"$out/logcat-1.txt"
