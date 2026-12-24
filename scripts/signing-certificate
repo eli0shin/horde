@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+(($# == 3)) || { echo 'usage: scripts/signing-certificate <base64 variable> <password variable> <dir>' >&2; exit 2; }
+base64_name=$1 password_name=$2 dir=$3
+
+fail() {
+    echo "signing-certificate: $*" >&2
+    exit 1
+}
+umask 077
+p12=$dir/certificate.p12
+trap 'rm -f "$p12"' EXIT
+
+printf '%s' "${!base64_name:-}" | base64 --decode >"$p12" 2>/dev/null || fail "$base64_name is not base64"
+pkcs12() {
+    P12_PASSWORD=${!password_name:-} openssl pkcs12 -in "$p12" -passin env:P12_PASSWORD "$@" 2>/dev/null ||
+        P12_PASSWORD=${!password_name:-} openssl pkcs12 -legacy -in "$p12" -passin env:P12_PASSWORD "$@" 2>/dev/null
+}
+{ pkcs12 -nokeys -clcerts -out "$dir/certificate.pem" && pkcs12 -nocerts -nodes -out "$dir/key.pem"; } ||
+    fail "the certificate did not open: check $password_name"
+certificates=$(grep -c 'BEGIN CERTIFICATE' "$dir/certificate.pem" || true)
+keys=$(grep -c 'BEGIN .*PRIVATE KEY' "$dir/key.pem" || true)
+((certificates == 1 && keys == 1)) ||
+    fail "$base64_name holds $certificates certificates with a key and $keys private keys, not one of each"

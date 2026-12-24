@@ -22,6 +22,14 @@ on:
         required: false
       APP_STORE_CONNECT_API_KEY_P8:
         required: false
+      APPLE_DISTRIBUTION_CERTIFICATE_BASE64:
+        required: false
+      APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD:
+        required: false
+      APP_STORE_PROVISIONING_PROFILE_BASE64:
+        required: false
+      XCODE_SDK_DEPLOY_KEY:
+        required: false
       ANDROID_UPLOAD_KEYSTORE_BASE64:
         required: false
       ANDROID_UPLOAD_KEYSTORE_PASSWORD:
@@ -165,7 +173,7 @@ jobs:
 
   testflight:
     needs: check
-    runs-on: xcode-27
+    runs-on: ubuntu-24.04-arm
     environment: signed-release
     timeout-minutes: 120
     concurrency:
@@ -176,52 +184,73 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag }}
-      - name: toolchain
-        run: rustup toolchain install
-      - if: hashFiles('.github/actions/rust/action.yml') != ''
-        uses: ./.github/actions/rust
-        with:
-          cache: release-ios
-      - name: TestFlight (build, sign, upload)
-        id: testflight
+      - name: source
+        id: source
         env:
           TAG: ${{ inputs.tag }}
+          APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APP_STORE_PROVISIONING_PROFILE_BASE64 }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
         run: |
           set -euo pipefail
-          if [[ ! -x scripts/ios-testflight ]]; then
-            echo "::notice title=No TestFlight build::$TAG predates scripts/ios-testflight, so it has no TestFlight build."
-            echo "$TAG predates the TestFlight upload: no TestFlight build." >> "$GITHUB_STEP_SUMMARY"
+          if [[ ! -x scripts/signing-certificate ]]; then
+            echo "::notice title=No TestFlight build::$TAG predates the TestFlight release's Linux build; its TestFlight build, if it has one, came from a Mac."
+            echo "$TAG predates the TestFlight release's Linux build: nothing uploaded to TestFlight." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ -z $APP_STORE_CONNECT_API_KEY_ID && -z $APP_STORE_CONNECT_API_ISSUER_ID && -z $APP_STORE_CONNECT_API_KEY_P8 ]]; then
-            echo "::warning title=No TestFlight build::$TAG wasn't uploaded to TestFlight: the App Store Connect API key secrets are missing (scripts/bootstrap-testflight-secrets sets them)."
-            echo "$TAG wasn't uploaded to TestFlight: the App Store Connect API key secrets are missing." >> "$GITHUB_STEP_SUMMARY"
+          missing=()
+          secrets=(APPLE_DISTRIBUTION_CERTIFICATE_BASE64 APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD APP_STORE_PROVISIONING_PROFILE_BASE64
+            APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8)
+          for secret in "${secrets[@]}"; do [[ -n ${!secret} ]] || missing+=("$secret"); done
+          if ((${#missing[@]} == ${#secrets[@]})); then
+            echo "::warning title=No TestFlight build::$TAG wasn't uploaded to TestFlight: its secrets are missing."
+            echo "$TAG wasn't uploaded to TestFlight: its secrets are missing." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          rustup target add aarch64-apple-ios
-          scripts/ios-testflight | tee -a "$GITHUB_OUTPUT"
-      - name: TestFlight summary
-        if: steps.testflight.outputs.build != ''
+          if ((${#missing[@]} > 0)); then
+            echo "::error title=No TestFlight build::missing secrets: ${missing[*]}"
+            exit 1
+          fi
+          scripts/testflight-upload --check
+          echo "build=true" >> "$GITHUB_OUTPUT"
+      - if: steps.source.outputs.build == 'true'
+        uses: ./.github/actions/rust
+        with:
+          cache: release-ios
+      - if: steps.source.outputs.build == 'true'
+        uses: ./.github/actions/ios-sdk
+        with:
+          deploy-key: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
+      - name: build and sign
+        id: package
+        if: steps.source.outputs.build == 'true'
+        env:
+          APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APP_STORE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/release-ios target/dist
+      - name: everything compiled
+        if: steps.package.outputs.ipa != ''
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - name: upload to TestFlight
+        if: steps.package.outputs.ipa != ''
         env:
           TAG: ${{ inputs.tag }}
-          VERSION: ${{ steps.testflight.outputs.version }}
-          BUILD: ${{ steps.testflight.outputs.build }}
+          IPA: ${{ steps.package.outputs.ipa }}
+          VERSION: ${{ steps.package.outputs.version }}
+          BUILD: ${{ steps.package.outputs.build }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
         run: |
-          {
-            echo "## $TAG: TestFlight"
-            echo
-            echo "Uploaded Horde $VERSION ($BUILD) for iPhone and iPad to App Store Connect. TestFlight offers it to the internal testers once Apple has processed it."
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: xcodebuild log
-        if: failure() && steps.testflight.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: testflight-xcodebuild-log
-          path: target/ios/testflight/xcodebuild.log
-          if-no-files-found: ignore
+          set -euo pipefail
+          scripts/testflight-upload "$IPA"
+          printf '## %s: TestFlight\n\nUploaded Horde %s (%s) for iPhone and iPad to TestFlight, for the internal testers.\n' \
+            "$TAG" "$VERSION" "$BUILD" >> "$GITHUB_STEP_SUMMARY"
 
   play:
     needs: check

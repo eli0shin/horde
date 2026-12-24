@@ -260,21 +260,20 @@ Eli's iPhone and iPad get the app from TestFlight, as an internal tester of the 
 with no App Review. Every release uploads a build (`docs/release.md` "TestFlight"), and
 `just testflight` uploads one from this Mac.
 
-Uploads sign the way Xcode's Organizer does (Product › Archive, then Distribute App › App Store
+Uploads from a Mac sign the way Xcode's Organizer does (Product › Archive, then Distribute App › App Store
 Connect), which is how Eli's MyGoLinks app reached TestFlight, with automatic signing:
 
 - the App ID `com.eli0shin.horde` is registered if it's missing, with the App Store profile
   "iOS Team Store Provisioning Profile: com.eli0shin.horde";
 - builds are signed with the team's **cloud-managed** Apple Distribution certificate, whose
-  private key stays with Apple. No distribution certificate or profile lives on the Mac or in
-  CI, and Apple renews the certificate itself;
+  private key stays with Apple. No distribution certificate or profile lives on the Mac,
+  and Apple renews the certificate itself;
 - uploads are internal testing only, so a build can't reach external testers or the App Store by
   accident. A build keeps its own version and build number.
 
 Xcode signs in with the Apple ID in its Settings › Accounts, or with an App Store Connect API key
 when `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and
-`APP_STORE_CONNECT_API_KEY_P8` (the `.p8` file's contents) are all set, as the release job sets
-them. Cloud signing with an API key needs the key's **Admin** access: App Manager or Developer
+`APP_STORE_CONNECT_API_KEY_P8` (the `.p8` file's contents) are all set. Cloud signing with an API key needs the key's **Admin** access: App Manager or Developer
 fails with "Cloud signing permission error". `target/ios/testflight/xcodebuild.log` has Xcode's
 output.
 

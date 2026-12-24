@@ -9,9 +9,11 @@ on:
       - scripts/bundle-ios
       - scripts/ios-sdk
       - scripts/rcodesign
+      - scripts/signing-certificate
       - .github/actions/rust/**
       - .github/actions/ios-sdk/**
       - .github/workflows/package-ios.yml
+      - .github/workflows/release-artifacts.yml
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml

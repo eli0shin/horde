@@ -4,8 +4,8 @@ Horde is versioned with [Changesets](https://changesets.dev), as Eli's other rep
 (eli0shin/repos, eli0shin/code-review-tui) are: each user-visible PR adds a changeset, a bot PR
 gathers them into a version bump and changelog, and merging that PR tags the version and creates
 its GitHub Release. A Linux job builds, signs, notarizes and uploads the release's .dmg, another
-uploads the Android app to Google Play, and one macOS job uploads the iOS and iPadOS app to
-TestFlight. Everything but TestFlight runs on Linux.
+uploads the Android app to Google Play, and a third uploads the iOS and iPadOS app to
+TestFlight. No release job needs a Mac.
 All of it is free: standard GitHub-hosted runners, macOS included, cost nothing in a public
 repository.
 
@@ -90,16 +90,6 @@ release's existing files; a run from any other branch can't sign.
 
 The release notes get an **Install** section that says whether the download is notarized, and
 the job summary says the same. The .dmg is built on Linux ([Where it builds](#where-it-builds)).
-
-### One macOS runner
-
-A release takes one macOS runner, for TestFlight alone: the `testflight` job, on `xcode-27`
-(macOS 27 on Apple silicon, with Xcode 27). The `macos` job builds the .dmg and the `linux` job
-the tarball, each on its own Linux runner, and neither waits for it. GitHub's arm64 macOS pool
-sometimes never hands a queued job a runner and cancels it about 15 minutes later ("The job was
-not acquired by Runner of type hosted even after multiple attempts"); that holds back only
-TestFlight, and the job is re-run by itself, at most twice per run (`docs/ci.md` "Jobs GitHub
-never started").
 
 The macOS and Linux install sections of the release notes are never edited at once.
 
@@ -262,34 +252,29 @@ Every PR that changes what goes into the tarball builds it too, and uploads noth
 ### TestFlight
 
 Every release uploads its iOS and iPadOS app to TestFlight, for the team's internal testers
-(`docs/ios.md` "TestFlight"), from the release's `testflight` job on a macOS runner ([One macOS
-runner](#one-macos-runner)), signed with the team's cloud-managed Apple Distribution certificate.
-The build is the tag's version, its build number the UTC time of the build. When it fails, the
-job keeps Xcode's log as an artifact.
-
-On the runner, Xcode signs in with an App Store Connect API key, three more secrets of the
-`signed-release` environment, which `version.yml` passes by name like the others:
+(`docs/ios.md` "TestFlight"), from the release's `testflight` job. It needs six secrets of the
+`signed-release` environment besides `APPLE_TEAM_ID`, and the repository's `XCODE_SDK_DEPLOY_KEY`:
 
 | Secret | What |
 | --- | --- |
 | `APP_STORE_CONNECT_API_KEY_ID` | The key's 10-character ID |
 | `APP_STORE_CONNECT_API_ISSUER_ID` | The team's issuer ID, a UUID |
 | `APP_STORE_CONNECT_API_KEY_P8` | The `.p8` file's contents |
+| `APPLE_DISTRIBUTION_CERTIFICATE_BASE64` | The Apple Distribution certificate and its private key, a .p12, base64 |
+| `APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD` | The .p12's password |
+| `APP_STORE_PROVISIONING_PROFILE_BASE64` | The App Store profile for `com.eli0shin.horde` made with that certificate, base64 |
 
-The key is a team key with **Admin** access (App Store Connect > Users and Access > Integrations >
-App Store Connect API > Team Keys): signing with the cloud-managed distribution certificate
-through an API key needs Admin, and App Manager fails with "Cloud signing permission error". No
-certificate or profile is a secret: Xcode makes or reuses the App Store profile and Apple keeps
-the certificate's key.
+The certificate and the profile last a year; after that a release's TestFlight job fails and says
+which one expired.
 
-- **All three set:** it builds, signs and uploads. A failed signing or upload fails the job; the
+- **All set:** it builds, signs and uploads. A failed signing or upload fails the job; the
   .dmg still ships.
 - **None set:** it builds nothing and uploads nothing. The job summary and a warning
   annotation say the secrets are missing; the release's downloads still ship.
 - **Some set:** the TestFlight step fails and names them.
 
 Running the release again for a tag uploads a new build of the same version with a later build
-number. `scripts/bootstrap-testflight-secrets <AuthKey_XXXXXXXXXX.p8>` sets the three, asking for
+number. `scripts/bootstrap-testflight-secrets <AuthKey_XXXXXXXXXX.p8>` sets the API key's three, asking for
 the key ID and the issuer ID (above the list of team keys), and only into an environment `main`
 alone can deploy to. Delete the `.p8` afterwards: App Store Connect lets it be downloaded once,
 and revoking the key there cuts off the job.

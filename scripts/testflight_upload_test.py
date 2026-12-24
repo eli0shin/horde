@@ -1,17 +1,37 @@
 #!/usr/bin/env python3
 
 import http.server
+import io
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "testflight-upload"
-IPA = bytes(range(256)) * 40
+
+
+def make_ipa(**changes):
+    info = {
+        "CFBundleIdentifier": "com.eli0shin.horde",
+        "CFBundleShortVersionString": "1.2.3",
+        "CFBundleVersion": "20261223.1",
+        "TFInternalTestingOnly": True,
+        **changes,
+    }
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as ipa:
+        ipa.writestr("Payload/Horde.app/Info.plist", plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+        ipa.writestr("Payload/Horde.app/horde", bytes(range(256)) * 40)
+    return data.getvalue()
+
+
+IPA = make_ipa()
 
 
 class AppStoreConnect(http.server.BaseHTTPRequestHandler):
@@ -102,11 +122,11 @@ class TestFlightUpload(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def upload(self, fake):
+    def upload(self, fake, data=IPA):
         with tempfile.TemporaryDirectory() as folder:
             ipa = Path(folder) / "horde-1.2.3-ios.ipa"
-            ipa.write_bytes(IPA)
-            return self.run_script(fake, str(ipa), "com.eli0shin.horde", "1.2.3", "20261223.1")
+            ipa.write_bytes(data)
+            return self.run_script(fake, str(ipa))
 
     def test_uploads_every_part_and_waits_for_processing(self):
         fake = Fake()
@@ -134,6 +154,19 @@ class TestFlightUpload(unittest.TestCase):
         result = self.upload(Fake(audience="APP_STORE_ELIGIBLE"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("APP_STORE_ELIGIBLE", result.stderr)
+
+    def test_an_ipa_without_the_internal_only_mark_is_never_sent(self):
+        fake = Fake()
+        result = self.upload(fake, make_ipa(TFInternalTestingOnly=False))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("isn't marked for internal testing only", result.stderr)
+        self.assertEqual(fake.calls, [])
+
+    def test_another_app_is_never_sent(self):
+        fake = Fake()
+        result = self.upload(fake, make_ipa(CFBundleIdentifier="com.example.other"))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(fake.calls, [])
 
     def test_check_uploads_nothing(self):
         fake = Fake()
