@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use jni::objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{GlobalRef, JClass, JIntArray, JObject, JObjectArray, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use ndk::native_window::NativeWindow;
@@ -132,6 +132,21 @@ fn perform(env: &mut JNIEnv, effects: Vec<Effect>) {
                     read(env, &view, target, uris, false);
                 } else {
                     with_host(env, |host| host.pasted(Some(&target.address), text));
+                }
+            }
+            Effect::KeepFromBack(rects) => {
+                let made = env.new_int_array(rects.len() as i32);
+                if let Some(array) = settled(env, "keepFromBack", made) {
+                    let filled = env.set_int_array_region(&array, 0, &rects);
+                    if settled(env, "keepFromBack", filled).is_some() {
+                        call(
+                            env,
+                            &view,
+                            "keepFromBack",
+                            "([I)V",
+                            &[JValue::Object(&array)],
+                        );
+                    }
                 }
             }
             Effect::PasteImage(target) => {
@@ -314,18 +329,50 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeWake(mut env: JNIEnv,
 extern "system" fn Java_com_eli0shin_horde_HordeView_nativeInsets(
     mut env: JNIEnv,
     _: JObject,
-    top: jint,
-    right: jint,
-    bottom: jint,
-    left: jint,
+    bars: JIntArray,
+    corners: JIntArray,
     keyboard: jint,
     density: jfloat,
 ) {
+    let mut sides = |array: &JIntArray| {
+        let mut px = [0; 4];
+        let read = env.get_int_array_region(array, 0, &mut px);
+        settled(&mut env, "insets", read);
+        px.map(|px| px as f32 / density)
+    };
     let insets = Insets {
-        safe: [top, right, bottom, left].map(|px| px as f32 / density),
+        bars: sides(&bars),
+        corners: sides(&corners),
         keyboard: keyboard as f32 / density,
     };
     with_host(&mut env, |host| host.insets(insets));
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeBackPressed(
+    mut env: JNIEnv,
+    _: JObject,
+) {
+    with_host(&mut env, Host::back_pressed);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeFlung(
+    mut env: JNIEnv,
+    _: JObject,
+    velocity: jfloat,
+) {
+    with_host(&mut env, |host| host.flung(velocity));
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeSwipedLeft(
+    mut env: JNIEnv,
+    _: JObject,
+    from: jfloat,
+    by: jfloat,
+) {
+    with_host(&mut env, |host| host.swiped_left(from, by));
 }
 
 #[unsafe(no_mangle)]
@@ -334,8 +381,10 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeConfiguration(
     _: JObject,
     dark: jboolean,
     hardware_keyboard: jboolean,
+    long_press_ms: jint,
 ) {
     with_host(&mut env, |host| {
+        host.long_press(f64::from(long_press_ms) / 1000.0);
         host.dark(dark != 0);
         host.hardware_keyboard(hardware_keyboard != 0);
     });
@@ -359,6 +408,7 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeTouch(
     x: jfloat,
     y: jfloat,
     time_ms: jlong,
+    sample_ends: jboolean,
 ) {
     let phase = match phase {
         0 => TouchPhase::Started,
@@ -368,7 +418,7 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeTouch(
     };
     let time = time_ms as f64 / 1000.0;
     with_host(&mut env, |host| {
-        host.touch(pointer as u64, phase, (x, y), time)
+        host.touch(pointer as u64, phase, (x, y), time, sample_ends != 0)
     });
 }
 
@@ -382,11 +432,15 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeKey(
     unmodified: jint,
     down: jboolean,
     repeat: jboolean,
+    on_screen: jboolean,
 ) -> jboolean {
     let raw = keys::raw(key_code, meta, typed, unmodified);
-    with_host(&mut env, |host| host.key(&raw, down != 0, repeat != 0))
-        .unwrap_or(false)
-        .into()
+    with_host(&mut env, |host| match on_screen != 0 {
+        true => host.typed_key(&raw, down != 0),
+        false => host.key(&raw, down != 0, repeat != 0),
+    })
+    .unwrap_or(false)
+    .into()
 }
 
 #[unsafe(no_mangle)]

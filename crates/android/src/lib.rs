@@ -1,4 +1,6 @@
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod corners;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod files;
 #[cfg(target_os = "android")]
 mod host;
@@ -12,5 +14,7 @@ mod logcat;
 mod native;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod networks;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod pinch;
 #[cfg(target_os = "android")]
 mod send;

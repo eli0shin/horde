@@ -72,6 +72,10 @@ impl KeyBar {
         self.holds.iter().any(|h| *h != Hold::Off)
     }
 
+    pub fn clear(&mut self) {
+        self.holds = Default::default();
+    }
+
     pub fn armed(&self) -> (model::Mods, bool) {
         let on = |m: Modifier| self.hold(m) != Hold::Off;
         let mods = model::Mods {

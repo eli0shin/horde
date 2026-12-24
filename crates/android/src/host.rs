@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use herdr_frontend::State;
+use herdr_frontend::mobile::view::SWIPE;
 use herdr_frontend::mobile::{Device, Link, Request};
 use herdr_frontend::state::{Attach, Status};
 use herdr_frontend_mobile::boot::Boot;
@@ -17,13 +18,16 @@ use ndk::native_window::NativeWindow;
 use rune::embed::LayerHost;
 use rune::{AppSpec, TouchPhase, Waker};
 
+use crate::corners::clear_of_corners;
 use crate::keep;
+use crate::pinch::{Pinch, Step};
 
 pub enum Effect {
     Frame,
     WakeAfter(f64),
     Keyboard(bool),
     Copy(String),
+    KeepFromBack(Vec<i32>),
     OpenSettings(Vec<Page>),
     SettingsChanged,
     PickFonts,
@@ -44,7 +48,8 @@ pub struct Target {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Insets {
-    pub safe: [f32; 4],
+    pub bars: [f32; 4],
+    pub corners: [f32; 4],
     pub keyboard: f32,
 }
 
@@ -64,6 +69,11 @@ pub struct Host {
     scale: f32,
     waker: Waker,
     insets: Insets,
+    safe: [f32; 4],
+    long_press: f64,
+    pinch: Pinch,
+    pinched_from: f32,
+    kept_from_back: Vec<i32>,
     keyboard: bool,
     hardware_keyboard: bool,
     focused: bool,
@@ -101,6 +111,11 @@ impl Host {
             scale: 1.0,
             waker,
             insets: Insets::default(),
+            safe: [0.0; 4],
+            long_press: 0.0,
+            pinch: Pinch::default(),
+            pinched_from: 0.0,
+            kept_from_back: Vec::new(),
             keyboard: false,
             hardware_keyboard: false,
             focused: false,
@@ -119,6 +134,8 @@ impl Host {
 
     pub fn view_replaced(&mut self) {
         self.keyboard = false;
+        self.kept_from_back.clear();
+        self.pinch = Pinch::default();
     }
 
     pub fn wake(&mut self) {
@@ -163,7 +180,7 @@ impl Host {
             }
         }
         self.resize(size, scale);
-        self.apply_insets();
+        self.apply_long_press();
         self.apply_hardware_keyboard();
         self.apply_focus();
     }
@@ -182,7 +199,7 @@ impl Host {
             layer.resize(size, scale);
             layer.runtime_mut().state.window_sized(size.0, size.1);
         }
-        self.wake();
+        self.apply_insets();
     }
 
     pub fn insets(&mut self, insets: Insets) {
@@ -203,15 +220,30 @@ impl Host {
     }
 
     fn apply_insets(&mut self) {
+        self.safe = clear_of_corners(self.size, self.insets.bars, self.insets.corners);
         if let Some(layer) = &mut self.layer {
             let rt = layer.runtime_mut();
-            rt.set_safe_area(self.insets.safe);
+            rt.set_safe_area(self.safe);
             rt.set_keyboard_inset(self.insets.keyboard);
         }
         self.wake();
     }
 
+    pub fn long_press(&mut self, secs: f64) {
+        self.long_press = secs;
+        self.apply_long_press();
+    }
+
+    fn apply_long_press(&mut self) {
+        if let Some(layer) = &mut self.layer {
+            layer.runtime_mut().set_touch_long_press(self.long_press);
+        }
+    }
+
     pub fn hardware_keyboard(&mut self, connected: bool) {
+        if self.hardware_keyboard && !connected {
+            self.ask_for_keyboard_again();
+        }
         self.hardware_keyboard = connected;
         self.apply_hardware_keyboard();
     }
@@ -239,11 +271,18 @@ impl Host {
         self.wake();
     }
 
-    pub fn focus(&mut self, focused: bool) {
-        self.focused = focused;
-        if focused && self.insets.keyboard <= 0.0 {
+    // Android put it away for a reason of its own, so it's shown again if it's still wanted.
+    fn ask_for_keyboard_again(&mut self) {
+        if self.insets.keyboard <= 0.0 {
             self.keyboard = false;
         }
+    }
+
+    pub fn focus(&mut self, focused: bool) {
+        if focused {
+            self.ask_for_keyboard_again();
+        }
+        self.focused = focused;
         self.apply_focus();
     }
 
@@ -325,11 +364,76 @@ impl Host {
         self.wake();
     }
 
-    pub fn touch(&mut self, id: u64, phase: TouchPhase, at: (f32, f32), time: f64) {
-        if let Some(layer) = &mut self.layer {
-            self.session.touch(layer.runtime_mut(), id, phase, at, time);
+    pub fn touch(
+        &mut self,
+        id: u64,
+        phase: TouchPhase,
+        at: (f32, f32),
+        time: f64,
+        sample_ends: bool,
+    ) {
+        let Some(layer) = &mut self.layer else {
+            return;
+        };
+        let rt = layer.runtime_mut();
+        match self.pinch.touch(id, phase, at, sample_ends) {
+            Step::Pass => self.session.touch(rt, id, phase, at, time),
+            Step::Began(fingers) => {
+                for (id, at) in fingers {
+                    self.session.touch(rt, id, TouchPhase::Cancelled, at, time);
+                }
+                self.pinched_from = rt.state.config.settings.font_size;
+            }
+            Step::Scaled(scale) => rt.state.mobile_font_size(self.pinched_from * scale),
+            Step::Taken => {}
         }
         self.wake();
+    }
+
+    pub fn swiped_left(&mut self, from: f32, by: f32) {
+        if by < SWIPE || self.pinch.pinching() {
+            return;
+        }
+        if let Some(layer) = &mut self.layer {
+            let rt = layer.runtime_mut();
+            let x = from - self.safe[3];
+            rt.update(|s, tx| s.mobile_swiped_left(x, tx));
+        }
+        self.wake();
+    }
+
+    pub fn flung(&mut self, velocity: f32) {
+        if let Some(layer) = &mut self.layer {
+            layer.runtime_mut().state.mobile_flung(velocity);
+        }
+    }
+
+    pub fn back_pressed(&mut self) {
+        if let Some(layer) = &mut self.layer {
+            layer.runtime_mut().update(|s, tx| s.mobile_back(tx));
+        }
+        self.wake();
+    }
+
+    pub fn typed_key(&mut self, raw: &Raw, down: bool) -> bool {
+        let Some(layer) = &mut self.layer else {
+            return false;
+        };
+        let rt = layer.runtime_mut();
+        match keys::press(raw) {
+            Some(keys::Press::Modifiers(_)) => return true,
+            Some(_) if !down => return true,
+            Some(keys::Press::Key { event, .. }) => {
+                for press in rt.state.mobile_typed(event) {
+                    session::send(rt, press);
+                }
+            }
+            None if raw.characters.is_empty() => return false,
+            None if down => session::type_text(rt, &raw.characters),
+            None => return true,
+        }
+        self.wake();
+        true
     }
 
     pub fn key(&mut self, raw: &Raw, down: bool, repeat: bool) -> bool {
@@ -378,6 +482,7 @@ impl Host {
         let frame = layer.frame();
         let mut asked = self.serve();
         self.see_connections();
+        self.keep_from_back();
         let Some(layer) = &mut self.layer else {
             return;
         };
@@ -402,6 +507,24 @@ impl Host {
             self.effects.push(Effect::Frame);
         } else if let Some(after) = frame.wake_after_secs {
             self.effects.push(Effect::WakeAfter(after));
+        }
+    }
+
+    fn keep_from_back(&mut self) {
+        let Some(layer) = &self.layer else {
+            return;
+        };
+        let rt = layer.runtime();
+        let handles = ["mobile-handle-start", "mobile-handle-end"];
+        let kept: Vec<i32> = handles
+            .iter()
+            .filter_map(|key| rt.presented(key))
+            .flat_map(|([x, y, w, h], _)| [x, y, x + w, y + h])
+            .map(|at| (at * self.scale).round() as i32)
+            .collect();
+        if kept != self.kept_from_back {
+            self.kept_from_back.clone_from(&kept);
+            self.effects.push(Effect::KeepFromBack(kept));
         }
     }
 

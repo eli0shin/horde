@@ -200,7 +200,7 @@ jobs:
       - name: packages
         uses: ./.github/actions/packages
         with:
-          packages: tesseract-ocr openssh-server
+          packages: openssh-server
       - name: just android-apk x86_64
         if: steps.emulator-apk.outputs.found != 'true'
         run: just android-apk x86_64

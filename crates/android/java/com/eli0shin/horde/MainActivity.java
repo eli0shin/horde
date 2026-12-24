@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.window.OnBackInvokedDispatcher;
 
 public final class MainActivity extends Activity {
     private HordeView view;
@@ -20,6 +21,8 @@ public final class MainActivity extends Activity {
         setContentView(view);
         view.requestFocus();
         networks = new Networks(this);
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT, view::backPressed);
     }
 
     @Override
