@@ -23,15 +23,19 @@ start=$SECONDS
 mark() { printf '%s\t%s\n' "$1" "$((SECONDS - start))" >>"$out/times.tsv"; echo "== $1 at $((SECONDS - start)) s"; }
 failures=()
 fail() { failures+=("$1"); echo "FAIL: $1" >&2; }
-adb() { "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
+# Without a device adb waits for one forever.
+adb() { timeout 120 "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
 shot() {
     adb exec-out screencap -p >"$out/$1.png" || echo "no screenshot $1" >&2
     tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
 }
 cleanup() {
-    adb logcat -d >"$out/logcat.txt" 2>&1
-    adb emu kill >/dev/null 2>&1
-    [[ -n ${emulator:-} ]] && { timeout 20 tail --pid="$emulator" -f /dev/null || kill -9 "$emulator"; } 2>/dev/null
+    if [[ -n ${emulator:-} ]]; then
+        adb logcat -d >"$out/logcat.txt" 2>&1
+        adb emu kill >/dev/null 2>&1
+        timeout 20 tail --pid="$emulator" -f /dev/null || kill -9 "$emulator" 2>/dev/null
+        "$sdk/platform-tools/adb" kill-server >/dev/null 2>&1
+    fi
     phone_core_stop
 }
 trap cleanup EXIT
@@ -42,8 +46,8 @@ phone_app_files "$scratch/app/horde" 10.0.2.2
 mark core
 
 tools=$sdk/cmdline-tools/latest/bin
-yes 2>/dev/null | "$tools/sdkmanager" --install emulator platform-tools "$image" >"$out/sdkmanager.log" 2>&1 ||
-    { tail -20 "$out/sdkmanager.log" >&2; exit 1; }
+"$tools/sdkmanager" --install emulator platform-tools "$image" < <(yes 2>/dev/null) >"$out/sdkmanager.log" 2>&1 ||
+    { tail -c 2000 "$out/sdkmanager.log" >&2; exit 1; }
 mark installed
 export ANDROID_AVD_HOME=$scratch/avd
 mkdir -p "$ANDROID_AVD_HOME"
@@ -52,7 +56,7 @@ mkdir -p "$ANDROID_AVD_HOME"
 "$sdk/emulator/emulator" -avd horde -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
     -gpu swiftshader_indirect -memory 4096 >"$out/emulator.log" 2>&1 &
 emulator=$!
-booted() { [[ $(adb shell getprop sys.boot_completed 2>/dev/null) == 1* ]]; }
+booted() { [[ $(timeout 5 "$sdk/platform-tools/adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null) == 1* ]]; }
 for _ in $(seq 300); do
     booted && break
     kill -0 "$emulator" 2>/dev/null || break
@@ -64,7 +68,7 @@ adb shell settings put secure show_ime_with_hard_keyboard 1
 mark booted
 
 adb install -r "$apk" >"$out/install.log" 2>&1 || { cat "$out/install.log" >&2; exit 1; }
-adb push "$scratch/app/horde" /data/local/tmp/ >/dev/null || exit 1
+adb push "$scratch/app/horde" /data/local/tmp/ >/dev/null && adb shell chmod -R a+rX /data/local/tmp/horde || exit 1
 adb shell "run-as $app sh -c 'mkdir -p files && cp -r /data/local/tmp/horde files/ && chmod 600 files/horde/state/ssh/id_ed25519'" ||
     { echo 'android-emulator: seeding the app failed' >&2; exit 1; }
 adb logcat -c
