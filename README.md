@@ -84,10 +84,8 @@ The app has its own name and bundle identifier (`com.eli0shin.horde`), so it ins
 Herdr.app and never replaces it. Opened from the Dock or Finder, it finds `hc` as Herdr app does: on
 `PATH`, in the usual install places, then on your login shell's `PATH`.
 
-`just bundle` builds `target/release/Horde.app` without installing it. The release
-profile links the whole program as one (fat LTO): a cold build takes about 6 minutes, and a rebuild
-after an edit about 2. The ad hoc signature runs a local build, but Gatekeeper would stop a copy
-downloaded from elsewhere.
+`just bundle` builds `target/release/Horde.app` without installing it. The ad hoc signature runs a
+local build, but Gatekeeper would stop a copy downloaded from elsewhere.
 
 ### With AeroSpace
 

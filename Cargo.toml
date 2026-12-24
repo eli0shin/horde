@@ -61,12 +61,19 @@ opt-level = 3
 opt-level = 3
 
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = false
+codegen-units = 16
 incremental = false
+
+# The slower, better optimized build, paid only when a dependency changes.
+[profile.release.package."*"]
+codegen-units = 1
 
 [profile.link-check]
 inherits = "release"
 opt-level = 0
 lto = "off"
+codegen-units = 256
+
+[profile.link-check.package."*"]
 codegen-units = 256

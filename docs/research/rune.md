@@ -157,9 +157,9 @@ sluggish.
 
 ### The release profile as built
 
-`just bundle` and `just install` ship `[profile.release]` in the root `Cargo.toml`: opencode-rune's
-release profile, `lto = "fat"`, `codegen-units = 1`, `incremental = false`
-([opencode-rune `Cargo.toml`][ocr-cargo]). Symbols stay: Cargo strips only debug info, so a
+`just bundle` and `just install` ship `[profile.release]` in the root `Cargo.toml`. It was
+opencode-rune's release profile, `lto = "fat"`, `codegen-units = 1`, `incremental = false`
+([opencode-rune `Cargo.toml`][ocr-cargo]), until ticket 153 dropped the LTO. Symbols stay: Cargo strips only debug info, so a
 panic's backtrace still names functions, which matters while a view panic kills the process
 (rune#1003). The app crate turns on Rune's `tooling`, so the release binary keeps `--snap`,
 `--tree` and `--script`. Without it, Rune parses none of its flags in release, and
@@ -173,7 +173,7 @@ are without `tooling`, which adds 1.5 MB (30.0 MB with fat LTO):
 | --- | --- | --- | --- |
 | Cargo's default release | 1 m 53 s | 7 s | 36.6 MB |
 | `lto = "thin"` | 3 m 00 s | not measured | 36.8 MB |
-| `lto = "fat"`, `codegen-units = 1` (shipped) | 5 m 52 s | 2 m 17 s | 28.5 MB |
+| `lto = "fat"`, `codegen-units = 1` (shipped until ticket 153) | 5 m 52 s | 2 m 17 s | 28.5 MB |
 
 On `just pane-budget`, fat LTO cut the UI's p50 frame time by 10-15% on the heavy loads (a
 200×60 pane scrolling a screenful: 4.13 ms to 3.51 ms) and was level on the light ones. Its p95 and
