@@ -790,6 +790,47 @@ fn on_iphone_the_drawer_scrolls_and_opens_agents_and_a_swipe_across_it_closes_it
 }
 
 #[test]
+fn a_finger_on_the_drawers_empty_part_never_reaches_the_terminal_under_it() {
+    for (name, size) in [
+        ("drawer-empty-phone", (402.0, 874.0)),
+        ("drawer-empty-pad", PAD_PORTRAIT),
+    ] {
+        let (mut rt, _, _) = runtime_at(name, size);
+        rt.update(|s, tx| s.mobile_sidebar(true, tx));
+        frames(&mut rt, 3);
+        let pane = focused_pane_key(&rt);
+        rt.update(|_: &mut State, tx| tx.focus(pane.clone(), false));
+        frames(&mut rt, 2);
+        assert_eq!(rt.presented_focus_key(), Some(pane.as_str()), "{name}");
+        let at = (150.0, size.1 - 170.0);
+
+        rt.touch(1, TouchPhase::Started, at.0, at.1, 0.0);
+        rt.touch(1, TouchPhase::Ended, at.0, at.1, 0.05);
+        frames(&mut rt, 2);
+        assert!(!rt.state.mobile().unwrap().keyboard, "{name}: a tap");
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some(pane.as_str()),
+            "{name}: a tap leaves the keys where they go"
+        );
+
+        swipe(&mut rt, 2, at, (0.0, -200.0));
+        let mobile = rt.state.mobile().unwrap();
+        assert!(!mobile.moved && mobile.coast.is_none(), "{name}: a swipe");
+
+        rt.touch(3, TouchPhase::Started, at.0, at.1, 1.0);
+        hold(&mut rt, 0.8);
+        rt.touch(3, TouchPhase::Ended, at.0, at.1, 1.9);
+        frames(&mut rt, 2);
+        assert!(
+            rt.state.mobile().unwrap().selection.is_none(),
+            "{name}: a long press"
+        );
+        assert!(rt.find("mobile-drawer").is_some(), "{name}: still open");
+    }
+}
+
+#[test]
 fn the_drawer_closes_on_any_jump_pick_and_on_a_peek() {
     let (mut rt, _, _) = runtime_on("drawer-jump", (402.0, 520.0), fixtures::agents_core());
     rt.update(|s, tx| s.mobile_sidebar(true, tx));
@@ -1999,6 +2040,10 @@ fn a_hardware_keyboard_hides_the_key_bar_until_it_goes_away() {
         ("hardware-phone", (402.0, 874.0), 336.0),
     ] {
         let (mut rt, _, _) = runtime_at(name, size);
+        if rt.state.mobile_drawer() {
+            rt.update(|s, tx| s.mobile_sidebar(false, tx));
+            frames(&mut rt, 2);
+        }
         let key = focused_pane_key(&rt);
         for keyboard in [false, true] {
             if keyboard {
@@ -2137,6 +2182,10 @@ fn a_tap_on_a_file_link_opens_neovim_in_a_new_tab_on_iphone_and_in_a_split_on_ip
         let fake = fixtures::demo_core();
         fake.core().terminals.get_mut("t1").unwrap().argv = vec!["pi".into()];
         let (mut rt, fake, _) = runtime_on(name, size, fake);
+        if rt.state.mobile_drawer() {
+            rt.update(|s, tx| s.mobile_sidebar(false, tx));
+            frames(&mut rt, 2);
+        }
         let cwd = rt.state.model.world().folder_of("t1").unwrap_or("");
         let argv = model::links::Lookup::of(link).unwrap().argv(cwd);
         fixtures::exec_answers(
