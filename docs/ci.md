@@ -55,7 +55,7 @@ it in Frostline, Apple's iOS 26.5 simulator runtime on Darling, on an iPhone 17.
 its path. It's advisory (`continue-on-error`): Frostline is alpha. `scripts/ios-frostline` starts an isolated core with
 one bash pane, a private sshd on 127.0.0.1 with the app's key, and the app with that machine in
 its `machines.json`; it then runs `crates/ios/flows/type-in-a-terminal.yaml` (Maestro, so a Mac
-runs it too) and checks the core's terminal and the screen's text (tesseract) for the echo.
+runs it too) and checks the core's terminal for the echo.
 
 - **SHA3.** Darling answers no `hw.optional` sysctls and cpufeatures panics without them, so
   `.cargo/config.toml` builds the simulator target with `+sha3`. Never a device build: iOS 18
