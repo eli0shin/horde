@@ -301,8 +301,9 @@ The one-time setup in App Store Connect, done once by the account holder:
    `CFBundleDisplayName`, Horde, either way. The bundle ID is new with the rename (it was
    `dev.herdr.frontend`), so this is a new app record, with its own TestFlight builds and testers.
 2. An internal testing group with Eli's Apple ID, under the app's TestFlight tab.
-3. For the release job: the App Store Connect API team key, with Admin access, in the
-   `signed-release` environment (`docs/release.md` "TestFlight").
+3. For the release job: the App Store Connect API team key, with Admin access, an Apple
+   Distribution certificate and an App Store profile made with it, in the `signed-release`
+   environment (`docs/release.md` "TestFlight").
 
 ## Testing
 

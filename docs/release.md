@@ -218,6 +218,7 @@ stapling, and Gatekeeper's verdict on a Mac.
    redone with `gh workflow run release-artifacts.yml -f tag=v<version>`.
 3. For TestFlight: make an App Store Connect API team key with Admin access and run
    `scripts/bootstrap-testflight-secrets` with its `.p8` ([TestFlight](#testflight)); the .dmg's notarization signs in with it too.
+   Then set the certificate's and the profile's three secrets listed there.
 
 No Actions budget is needed while the repository is public.
 
