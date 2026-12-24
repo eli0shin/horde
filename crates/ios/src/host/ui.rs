@@ -10,7 +10,7 @@ use objc2_ui_kit::{
     UIDocumentPickerViewController, UIPasteboard, UIView,
 };
 
-use herdr_frontend::config::fonts::files;
+use herdr_frontend_mobile::settings::import_fonts;
 
 pub fn copy(text: &str) {
     let board = UIPasteboard::generalPasteboard();
@@ -54,17 +54,8 @@ define_class!(
     unsafe impl UIDocumentPickerDelegate for FontPicker {
         #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
         fn picked(&self, _picker: &UIDocumentPickerViewController, urls: &NSArray<NSURL>) {
-            let folder = self.ivars().folder.clone();
-            let mut family = None;
-            for url in urls.iter() {
-                let Some(path) = url.to_file_path() else {
-                    continue;
-                };
-                if let Some(copied) = import(&path, &folder) {
-                    family = family.or_else(|| files::family_of(&copied));
-                }
-            }
-            if let Some(family) = family {
+            let picked: Vec<PathBuf> = urls.iter().filter_map(|url| url.to_file_path()).collect();
+            if let Some(family) = import_fonts(&picked, &self.ivars().folder) {
                 super::with_host(|host| host.fonts_imported(family));
             }
             super::settings::refresh();
@@ -77,21 +68,6 @@ define_class!(
         }
     }
 );
-
-fn import(from: &std::path::Path, folder: &std::path::Path) -> Option<PathBuf> {
-    if !files::is_font_file(from) {
-        return None;
-    }
-    std::fs::create_dir_all(folder).ok()?;
-    let to = folder.join(from.file_name()?);
-    match std::fs::copy(from, &to) {
-        Ok(_) => Some(to),
-        Err(e) => {
-            eprintln!("herdr-frontend-ios: can't import {}: {e}", from.display());
-            None
-        }
-    }
-}
 
 pub fn pick_fonts(view: &UIView, folder: PathBuf) {
     if let Some(controller) = view.window().and_then(|w| w.rootViewController()) {

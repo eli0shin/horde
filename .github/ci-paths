@@ -82,7 +82,9 @@ crates/ios/flows/**                                 ios
 crates/ios/**                                       linux macos ios darwin
 crates/mobile/**                                    linux macos ios darwin android
 crates/android/src/host.rs                          android linux
+crates/android/src/host/**                          android linux
 crates/android/src/native.rs                        android linux
+crates/android/src/native/**                        android linux
 crates/android/src/logcat.rs                        android linux
 crates/android/src/**                               linux macos darwin android
 crates/android/**                                   android

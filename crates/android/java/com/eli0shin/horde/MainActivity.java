@@ -1,6 +1,7 @@
 package com.eli0shin.horde;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 
@@ -27,5 +28,17 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         view.windowFocused(focused);
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        view.settings.result(request, result, data);
+    }
+
+    @Override
+    protected void onDestroy() {
+        view.settings.close();
+        super.onDestroy();
     }
 }

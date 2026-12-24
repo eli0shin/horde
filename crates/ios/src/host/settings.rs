@@ -13,9 +13,8 @@ use objc2_ui_kit::{
     UITableViewStyle, UITextField, UITextFieldViewMode, UIUserInterfaceStyle, UIViewController,
 };
 
-use crate::settings::{
-    Accessory, Act, Dot, Kind, Page, Row, SIZE_MAX, SIZE_MIN, SIZE_STEP, Section, destination,
-    sections,
+use herdr_frontend_mobile::settings::{
+    Accessory, Act, Dot, Kind, Page, Row, SIZE_MAX, SIZE_MIN, SIZE_STEP, Section, sections,
 };
 
 thread_local! {
@@ -55,12 +54,11 @@ define_class!(
                 .iter()
                 .map(|f| f.text().map(|t| t.to_string()).unwrap_or_default())
                 .collect();
-            let (name, destination) = destination(&fields);
             let old = match &*self.ivars().page.borrow() {
                 Page::Form(m) => m.as_ref().map(|m| m.name.clone()),
                 _ => None,
             };
-            let result = super::with_host(|host| host.save_machine(old.as_deref(), &name, &destination))
+            let result = super::with_host(|host| host.save_machine(old.as_deref(), &fields))
                 .unwrap_or_else(|| Err("The app is busy; try again.".into()));
             match result {
                 Ok(()) => {
@@ -163,14 +161,8 @@ define_class!(
 
 impl Page_ {
     pub fn new(mtm: MainThreadMarker, page: Page) -> Retained<Page_> {
-        let title = match &page {
-            Page::Settings => "Settings",
-            Page::Font => "Font",
-            Page::Machines => "Machines",
-            Page::Form(None) => "Add Machine",
-            Page::Form(Some(_)) => "Edit Machine",
-        };
-        let form = matches!(page, Page::Form(_));
+        let title = page.title();
+        let save = page.save_label();
         let adding = matches!(page, Page::Form(None));
         let settings = matches!(page, Page::Settings);
         let this = Page_::alloc(mtm).set_ivars(PageIvars {
@@ -196,12 +188,8 @@ impl Page_ {
         if settings {
             item.setRightBarButtonItem(Some(&button("Done", sel!(done:), true)));
         }
-        if form {
-            item.setRightBarButtonItem(Some(&button(
-                if adding { "Add" } else { "Save" },
-                sel!(save:),
-                true,
-            )));
+        if let Some(save) = save {
+            item.setRightBarButtonItem(Some(&button(save, sel!(save:), true)));
             if adding {
                 item.setLeftBarButtonItem(Some(&button("Cancel", sel!(cancel:), false)));
             }
@@ -365,13 +353,9 @@ impl Page_ {
 
     fn perform(&self, act: Act) {
         match act {
-            Act::OpenFont => self.push(Page::Font),
-            Act::OpenMachines => self.push(Page::Machines),
-            Act::Add => self.push(Page::Form(None)),
-            Act::Edit(name) => {
-                let machine = super::with_host(|host| host.machine(&name)).flatten();
-                if let Some(machine) = machine {
-                    self.push(Page::Form(Some(machine)));
+            Act::OpenFont | Act::OpenMachines | Act::Add | Act::Edit(_) => {
+                if let Some(page) = super::with_host(|host| host.settings_open(&act)).flatten() {
+                    self.push(page);
                 }
             }
             Act::AddFontFiles => {

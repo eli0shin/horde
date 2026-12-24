@@ -13,7 +13,8 @@ phone_core_start() {
         XDG_STATE_HOME="$scratch/core/state" XDG_CONFIG_HOME="$scratch/core/config"
         XDG_RUNTIME_DIR="$scratch/core/run" XDG_DATA_HOME="$scratch/core/data" XDG_CACHE_HOME="$scratch/core/cache"
     )
-    mkdir -p "$scratch"/core/{state,config,run,data,cache} "$scratch/home" "$scratch/ssh"
+    mkdir -p "$scratch"/core/{state,config,run,data,cache} "$scratch/home/.local/bin" "$scratch/ssh"
+    ln -s "$(realpath "$hc")" "$scratch/home/.local/bin/hc"
     chmod 700 "$scratch/core/run"
     terminal=$(timeout 60 env "${core_env[@]}" python3 -I scripts/phone_seed_core.py "$hc" "$scratch/home") ||
         { echo "$name: seeding the core failed" >&2; return 1; }
@@ -36,6 +37,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 StrictModes no
 AllowUsers $(id -un)
+SetEnv HOME=$scratch/home ${core_env[*]}
 CONFIG
     /usr/sbin/sshd -f "$scratch/ssh/sshd_config" -E "$out/sshd.log" || { echo 'sshd did not start' >&2; return 1; }
     timeout 30 ssh -i "$scratch/ssh/app_key" -p "$port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes \
@@ -59,6 +61,10 @@ PY
 phone_core_attached() {
     hcx get "$terminal" --json >"$out/terminal.json" 2>/dev/null
     python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("cols") == 200)' "$out/terminal.json"
+}
+
+phone_core_cols() {
+    hcx get "$terminal" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("cols") or 0)'
 }
 
 phone_core_printed() {

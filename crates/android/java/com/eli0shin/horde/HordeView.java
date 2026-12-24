@@ -1,8 +1,8 @@
 package com.eli0shin.horde;
 
+import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.os.Handler;
@@ -39,9 +39,11 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private final Runnable timer = this::nativeWake;
     private boolean frameScheduled;
     private boolean keyboardShown;
+    final SettingsScreens settings;
 
-    HordeView(Context context) {
+    HordeView(Activity context) {
         super(context);
+        settings = new SettingsScreens(context);
         setFocusable(true);
         setFocusableInTouchMode(true);
         getHolder().addCallback(this);
@@ -135,6 +137,18 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     void copy(String text) {
         getContext().getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Horde", text));
+    }
+
+    void openSettings(String pages) {
+        settings.open(pages);
+    }
+
+    void settingsChanged() {
+        settings.refresh();
+    }
+
+    void pickFonts() {
+        settings.pickFonts();
     }
 
     String clipboardText() {
