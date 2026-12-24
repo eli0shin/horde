@@ -200,7 +200,7 @@ jobs:
       - name: packages
         uses: ./.github/actions/packages
         with:
-          packages: tesseract-ocr openssh-server
+          packages: openssh-server
       - name: just android-apk x86_64
         if: steps.emulator-apk.outputs.found != 'true'
         run: just android-apk x86_64
@@ -216,7 +216,7 @@ jobs:
           overwrite: true
           retention-days: 14
       - name: android-emulator
-        timeout-minutes: 15
+        timeout-minutes: 10
         run: |
           sudo chmod 666 /dev/kvm
           scripts/android-emulator "${{ steps.emulator-apk.outputs.apk }}" target/android-emulator

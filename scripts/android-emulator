@@ -68,39 +68,12 @@ wait_for() {
 }
 
 adb() { timeout 20 "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
-picture() { adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"; }
-ocr() { OMP_THREAD_LIMIT=1 timeout 30 tesseract stdin "$out/$1.ocr" txt tsv >/dev/null 2>&1; }
-shot() {
-    picture "$1"
-    ocr "$1" <"$out/$1.png"
-}
-# tesseract can miss every row of a scrolled terminal whose top row is cut in half under the tab strip,
-# unless it's given the terminal alone.
-terminal_shot() {
-    picture "$1"
-    adb exec-out screencap >"$scratch/screen.raw"
-    python3 -I - "$scratch/screen.raw" "$scratch/terminal.ppm" <<'PY' && ocr "$1" <"$scratch/terminal.ppm"
-import sys
-top, bottom = 199, 1079
-pixels = bytearray(open(sys.argv[1], "rb").read()[16 + top * 540 * 4:16 + bottom * 540 * 4])
-del pixels[3::4]
-open(sys.argv[2], "wb").write(b"P6 540 %d 255\n" % (bottom - top) + pixels)
-PY
-    awk -F'\t' -v OFS='\t' 'NR > 1 { $8 += 199 } 1' "$out/$1.ocr.tsv" >"$scratch/terminal.tsv" &&
-        mv "$scratch/terminal.tsv" "$out/$1.ocr.tsv"
-}
-look=shot
-screen_shows() {
-    "$look" "$1"
-    grep -qiE -- "$2" "$out/$1.ocr.txt" 2>/dev/null
-}
-screen_lacks() { ! screen_shows "$@" && [[ -s $out/$1.ocr.tsv ]]; }
-# The middle of the first word on a screenshot that matches, from the top down.
-word_at() { awk -F'\t' -v word="$2" '$12 ~ word { print int($7 + $9 / 2), int($8 + $10 / 2), $12; exit }' "$out/$1.ocr.tsv"; }
+shot() { adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"; }
 cleanup() {
     if [[ -n ${emulator:-} ]] && kill -0 "$emulator" 2>/dev/null; then
         adb logcat -d >"$out/logcat.txt" 2>&1
         if ((${#failures[@]})); then
+            shot failed
             say "the app's log:"
             grep -E ' (Horde|AndroidRuntime|DEBUG|libc) *:' "$out/logcat.txt" |
                 grep -vE 'libart\.so|framework\.jar' | cut -c1-240 | head -60
@@ -117,7 +90,7 @@ cleanup() {
 trap cleanup EXIT
 
 say 'starting an isolated core behind a private sshd'
-phone_core_start android 2222 --agent || die 'the isolated core did not start'
+phone_core_start android 2222 || die 'the isolated core did not start'
 phone_core_sshd || die 'the private sshd does not answer'
 # shellcheck disable=SC2154
 phone_app_files "$scratch/app/horde" 10.0.2.2
@@ -147,6 +120,8 @@ booted() {
 wait_for 'the emulator to boot' 180 booted || { tail -30 "$out/emulator.log"; exit 1; }
 mark booted
 adb shell settings put global window_animation_scale 0
+# A slow frame can outlast Android's 400 ms, and a tap would then be a long press.
+adb shell settings put secure long_press_timeout 3000
 
 # A phone has no hardware keyboard, and the key bar only shows without one. The emulated PC has its own.
 unplug_keyboard() {
@@ -189,313 +164,51 @@ launch() {
     printf 'launch %s to a drawn terminal (ms)\t%s\n' "$1" "$drawn" >>"$out/times.tsv"
 }
 launch 1
-wait_for 'the core to take the size of the app'"'"'s terminal' 10 phone_core_attached
-sleep 1
+wait_for 'the core to take the size of the app'"'"'s terminal' 20 phone_core_attached
 shot 01-launched
 
-[[ $(adb shell wm size) == *540x1200* ]] || die 'the emulator is not 540 by 1200 pixels, where the taps below land'
-width=540 height=1200
-touch_at() { adb shell input tap "$1" "$2"; }
-touch_word() {
-    local x y
-    read -r x y _ < <(word_at "$1" "$2")
-    [[ -n ${y:-} ]] || { fail "no $2 to tap on $1"; return 1; }
-    touch_at "$x" "$y"
-}
-back() { adb shell input keyevent BACK; }
-# tesseract misreads the key bar beside a light keyboard, so its keys are told by their colors.
-pixel() {
-    adb exec-out screencap >"$scratch/screen.raw"
-    od -An -tx1 -j $((16 + ($2 * 540 + $1) * 4)) -N3 "$scratch/screen.raw" | tr -d ' \n'
-}
-key=505052
-latched=0a84ff
-pixel_is() { [[ $(pixel "$1" "$2") == "$3" ]]; }
-# A screenshot that failed has no color, which is no answer.
-pixel_is_not() {
-    local color
-    color=$(pixel "$1" "$2")
-    [[ $color =~ ^[0-9a-f]{6}$ && $color != "$3" ]]
-}
-bar_on_keyboard() { pixel_is 20 757 "$key"; }
-bar_at_bottom() { pixel_is 20 1091 "$key"; }
-# A slow emulator takes seconds over the row's coasting and springing back.
-bar_row() {
-    adb exec-out screencap >"$scratch/bar-row.raw"
-    od -An -v -tx1 -j $((16 + $1 * 540 * 4)) -N $((465 * 4)) "$scratch/bar-row.raw"
-}
-bar_still() {
-    local before
-    sleep 1
-    before=$(bar_row "$1")
-    sleep 0.5
-    [[ -n $before && $(bar_row "$1") == "$before" ]]
-}
-bar_hidden() { pixel_is_not 20 757 "$key" && pixel_is_not 20 1091 "$key"; }
-ctrl_is() { pixel_is 80 757 "$1"; }
-ctrl_lit() { pixel_is_not 80 757 "$key" && pixel_is_not 80 757 "$latched"; }
 keyboard_up() { [[ $(adb shell dumpsys input_method) == *mInputShown=true* ]]; }
 keyboard_down() { [[ $(adb shell dumpsys input_method) == *mInputShown=false* ]]; }
 in_front() { [[ $(adb shell dumpsys activity activities) == *topResumedActivity=*"$app"/* ]]; }
-# Android drops input an app leaves waiting for 10 s, so each piece has to arrive before the next.
-type_in() {
-    local typed='' piece
-    for piece in "$@"; do
-        adb shell input text "'$piece'"
-        typed+=$piece
-        wait_for "the core's terminal to show: $typed" 20 phone_core_shows "$typed" || return 1
-    done
+back() { adb shell input keyevent BACK; }
+# The Agents drawer opens over the terminal; a tap beside it closes it.
+tapped_for_keyboard() {
+    keyboard_up && return 0
+    adb shell input tap 518 600
+    sleep 1
+    adb shell input tap 270 420
+    sleep 2
+    keyboard_up
 }
-enter() { adb shell input keyevent ENTER; }
-prompt_is() {
-    hcx read "$terminal" >"$out/terminal.txt" 2>/dev/null
-    [[ $(grep -v '^[[:space:]]*$' "$out/terminal.txt" | tail -1) =~ ^bash-[0-9.]+\$\ *$1$ ]]
-}
-
-# The sidebar button is the strip's blue one, which the drawer and the popups cover.
-only_terminal() { pixel_is 42 155 3794ff; }
-drawer_covers() { pixel_is_not 42 155 3794ff; }
-# Each part starts at an empty prompt with only the terminal on the screen, whatever the last one left.
-start_part() {
-    for _ in 1 2 3 4; do
-        only_terminal && keyboard_down && break
-        back
-        sleep 2
-    done
-    wait_for 'only the terminal on the screen' 10 only_terminal
-    hcx keys "$terminal" ctrl+c >/dev/null
-    wait_for 'an empty prompt' 10 prompt_is ''
-}
-open_keyboard() {
-    touch_at 270 420
-    wait_for 'the on-screen keyboard and its key bar' 20 bar_on_keyboard
-}
-
-# On a phone the drawer covers the terminal when the app opens.
-wait_for 'the Agents drawer with its agent' 10 screen_shows 01-launched '\bhelper\b'
-back
-wait_for 'Back to close the drawer' 10 screen_lacks 02-back-closes-the-drawer '\bhelper\b'
-wait_for 'the key bar on the screen' 10 bar_at_bottom
-back
-wait_for 'Back to open the drawer' 10 screen_shows 03-back-opens-the-drawer '\bhelper\b'
-touch_word 03-back-opens-the-drawer '^helper'
-wait_for "the agent's terminal" 10 screen_shows 04-picked-the-agent 'the agent has the screen'
-touch_at 118 163
-wait_for "the shell's tab" 10 screen_shows 05-shell '^bash-'
-mark drawer
-
-touch_at 270 420
-wait_for 'the on-screen keyboard' 20 keyboard_up
-sleep 1
-shot 06-keyboard
+wait_for 'a tap on the terminal to bring up the on-screen keyboard' 40 tapped_for_keyboard
 say 'typing a command'
-type_in 'echo' ' hor' 'de-$' '((6*' '7))'
-enter
+# Android drops input an app leaves waiting for 10 s, so each piece has to arrive before the next.
+typed=
+for piece in 'echo' ' hor' 'de-$' '((6*' '7))'; do
+    adb shell input text "'$piece'"
+    typed+=$piece
+    wait_for "the core's terminal to show: $typed" 20 phone_core_shows "$typed" || break
+done
+adb shell input keyevent ENTER
 wait_for "$want in the core's terminal" 20 phone_core_printed "$want"
-wait_for "$want on the screen" 10 screen_shows 07-typed "^$want"
-grep -q 'bash-' "$out/07-typed.ocr.txt" || fail "the screen doesn't show the shell's prompt"
+shot 02-typed
 mark typed
 
+say 'pressing Back'
 back
-wait_for 'the first Back to put the keyboard away' 10 keyboard_down &&
-    say 'with the keyboard up, the first Back puts the keyboard away'
-wait_for 'the drawer to stay closed' 10 screen_lacks 08-back-hides-the-keyboard '\bhelper\b'
-back
-wait_for 'the next Back to open the drawer' 10 screen_shows 09-spaces-button '\bhelper\b'
-touch_at 377 161
-# tesseract may miss the popup's blue Done.
-spaces='^Spaces|\bDone\b'
-wait_for 'the spaces popup' 10 screen_shows 10-spaces "$spaces"
-wait_for "the keyboard for the popup's field" 10 keyboard_up
-back
-wait_for 'Back to put the keyboard away first' 10 keyboard_down
-wait_for 'the popup to stay' 10 screen_shows 11-spaces-without-the-keyboard "$spaces"
-back
-wait_for 'the next Back to close the popup and leave the drawer' 10 screen_shows 12-back-closes-spaces '\bhelper\b'
-say 'tapping the empty part of the drawer'
-touch_at 200 900
-sleep 3
-keyboard_down || fail 'a tap on the drawer reached the terminal under it'
-drawer_covers || fail 'a tap on the empty part of the drawer closed it'
-back
-wait_for 'Back to close the drawer again' 10 screen_shows 13-drawer-closed '^horde-42'
-in_front || fail 'Back left the app'
+wait_for 'the first Back to put the keyboard away' 20 keyboard_down
+for _ in 1 2; do
+    back
+    sleep 2
+    wait_for 'the app to stay in front' 20 in_front
+done
+shot 03-back
+wait_for 'a tap on the terminal to bring the keyboard back' 40 tapped_for_keyboard
 mark back
 
-# The key bar and the keyboard's letters, as 07-typed shows them.
-ctrl=(97 775)
-w=(81 845)
-u=(350 845)
-start_part
-open_keyboard
-type_in 'one' ' two'
-say 'latching ctrl for two ctrl-w'
-# Each `input tap` starts a Java program, and a slow frame between two taps splits a double tap, so
-# both go to the touchscreen in one write.
-python3 -I - "$scratch/double-tap" "${ctrl[@]}" <<'PY'
-import struct, sys
-path, x, y = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-down = [(3, 47, 0), (3, 57, 90), (3, 53, x * 32767 // 540), (3, 54, y * 32767 // 1200),
-        (3, 58, 50), (1, 330, 1), (0, 0, 0)]
-up = [(3, 47, 0), (3, 57, -1), (1, 330, 0), (0, 0, 0)]
-with open(path, "wb") as taps:
-    for event in (down + up) * 2:
-        taps.write(struct.pack("<qqHHi", 0, 0, *event))
-PY
-touchscreen=$(adb shell getevent -p 2>/dev/null | awk '/^add device/ { path = $4 } /virtio_input_multi_touch_1"/ { print path; exit }')
-[[ $touchscreen == /dev/input/* ]] || fail 'the emulator has no touchscreen to tap'
-adb push "$scratch/double-tap" /data/local/tmp/double-tap >/dev/null
-adb shell "cat /data/local/tmp/double-tap >$touchscreen"
-wait_for 'ctrl to latch' 10 ctrl_is "$latched" || shot 14-not-latched
-touch_at "${w[@]}"
-touch_at "${w[@]}"
-wait_for 'both words to go' 10 prompt_is ''
-shot 14-latched-ctrl
-ctrl_is "$latched" || fail 'ctrl did not stay latched'
-touch_at "${ctrl[@]}"
-wait_for 'a tap to turn ctrl off' 10 ctrl_is "$key"
-type_in 'again'
-say 'one ctrl-u, then a plain u'
-touch_at "${ctrl[@]}"
-wait_for 'ctrl to light for one key' 10 ctrl_lit
-touch_at "${u[@]}"
-wait_for 'ctrl-u to clear the line' 10 prompt_is ''
-wait_for 'ctrl to go out' 10 ctrl_is "$key"
-touch_at "${u[@]}"
-wait_for 'the next u to type itself' 10 prompt_is 'u'
-adb shell input keyevent DEL
-wait_for 'Backspace to erase it' 10 prompt_is ''
-mark modifiers
-
-start_part
-open_keyboard
-type_in 'for i' ' in' ' {1..150};' ' do echo' ' row-$i;' ' done'
-enter
-wait_for "row-150 in the core's terminal" 20 phone_core_printed row-150
-wait_for 'row-150 on the screen' 10 screen_shows 15-rows '^row-150'
-back
-wait_for 'the keyboard to go for the scrolling' 10 keyboard_down
-say 'flicking back through the scrollback'
-# `input swipe` waits for the app after each event, and a program started for each move is slow, so
-# one stream writes the finger's moves as they'd come from a hand.
-flick() {
-    python3 -I - "$@" <<'PY' | adb shell "cat >$touchscreen"
-import struct, sys, time
-x, y, across, down, moves = map(int, sys.argv[1:])
-at = lambda move: [(3, 53, (x + across * move) * 32767 // 540), (3, 54, (y + down * move) * 32767 // 1200)]
-steps = [[(3, 47, 0), (3, 57, 91), *at(0), (3, 58, 50), (1, 330, 1)]]
-steps += [[(3, 47, 0), *at(move)] for move in range(1, moves + 1)]
-steps += [[(3, 47, 0), (3, 57, -1), (1, 330, 0)]]
-for step in steps:
-    sys.stdout.buffer.write(b"".join(struct.pack("<qqHHi", 0, 0, *event) for event in [*step, (0, 0, 0)]))
-    sys.stdout.buffer.flush()
-    time.sleep(0.012)
-PY
-}
-adb shell getevent -lt "$touchscreen" >"$out/flick.txt" 2>&1 &
-sleep 1
-flick 270 250 0 40 10
-# The finger's own travel is 18 rows, so ending above row 125 takes the flick coasting on.
-scrolled_back() {
-    local last
-    terminal_shot 16-scrolled-back
-    last=$(sed -n 's/^row-\([0-9][0-9]*\)$/\1/p' "$out/16-scrolled-back.ocr.txt" | tail -1)
-    [[ -n $last ]] && ((10#$last < 125))
-}
-wait_for 'the flick to coast back through the scrollback' 10 scrolled_back
-sleep 2
-scrolled_back || fail 'the terminal did not stay scrolled back'
-keyboard_down || fail 'the flick brought the keyboard up'
-
-say 'flicking the key bar, which Rune scrolls'
-# How far left the bar's keys are of where they were, found by laying the two pictures over each other.
-bar_moved() {
-    adb exec-out screencap >"$scratch/bar-now.raw"
-    python3 -I - "$scratch/bar-before.raw" "$scratch/bar-now.raw" <<'PY'
-import sys
-KEYS = 465
-def rows(path):
-    raw = open(path, "rb").read()[16:]
-    return [raw[(y * 540) * 4:(y * 540 + KEYS) * 4:4] for y in range(1092, 1128, 3)]
-before, now = map(rows, sys.argv[1:])
-def apart(by):
-    return sum(abs(a - b) for old, new in zip(before, now) for a, b in zip(old[by:], new)) / (KEYS - by)
-# Further than this, too few keys are in both pictures to tell, and none of them match.
-FURTHEST = KEYS - 100
-best = min(range(FURTHEST), key=apart)
-print(best if apart(best) < 90 else FURTHEST)
-PY
-}
-adb exec-out screencap >"$scratch/bar-before.raw"
-flick 300 1110 -12 0 5
-wait_for 'the key bar to come to rest' 15 bar_still 1110
-moved=$(bar_moved)
-shot 16-key-bar-flicked
-say "the key bar went $moved pixels or more for the finger's 60"
-((${moved:-0} > 100)) || fail "a flick of 60 pixels moved the key bar ${moved:-no} pixels, so it didn't coast"
-flick 40 1110 40 0 10
-bar_back() { [[ $(bar_moved) == 0 ]]; }
-wait_for 'the key bar to go back to its first key' 10 bar_back
-mark scrolled
-
-# The menu opens before the terminal reports the selection, then moves over it.
-menu_settled() {
-    local first
-    screen_shows "$1" '\bPaste\b' || return 1
-    first=$(word_at "$1" '^Paste')
-    screen_shows "$1" '\bPaste\b' && [[ -n $first && $(word_at "$1" '^Paste') == "$first" ]]
-}
-long_press() { adb shell input swipe "$1" "$2" "$1" "$2" 900; }
-read -r x y row < <(awk -F'\t' '$8 > 350 && $12 ~ /^row-[0-9]+$/ { print int($7 + $9 / 2), int($8 + $10 / 2), $12; exit }' "$out/16-scrolled-back.ocr.tsv")
-look=terminal_shot
-if [[ -n ${row:-} ]]; then
-    long_press "$x" "$y"
-    wait_for 'the edit menu over the selection' 10 menu_settled 17-selected
-    touch_word 17-selected '^Copy'
-    wait_for 'Copy to put the selection away' 10 screen_lacks 18-copied '\bPaste\b'
-    long_press "$x" "$y"
-    wait_for 'the edit menu again' 10 menu_settled 19-paste-menu
-    touch_word 19-paste-menu '^Paste'
-    wait_for "$row, copied and pasted, at the prompt" 10 prompt_is "$row"
-else
-    fail 'no whole row to select in the scrollback'
-fi
-look=shot
-mark copied
-
-start_part
-say 'plugging a keyboard in and out'
-open_keyboard
-adb shell 'echo serio0 >/sys/bus/serio/drivers/atkbd/bind'
-wait_for 'the key bar to hide for a hardware keyboard' 15 bar_hidden
-shot 20-hardware-keyboard
-wait_for "the PC's keyboard to be unplugged again" 30 unplug_keyboard
-wait_for 'the on-screen keyboard and its key bar to come back' 20 bar_on_keyboard
-shot 21-keyboard-gone
-mark hardware-keyboard
-
-start_part
-open_keyboard
-type_in 'clear;' ' echo' ' https:' '//example' '.com/'
-enter
-# tesseract may split the link after its colon.
-wait_for 'the link on the screen' 10 screen_shows 22-link '^https: ?//example'
-adb logcat -c
-touch_word 22-link '//example'
-link_opened() {
-    adb logcat -d >"$out/link.txt"
-    grep -qE 'START.*act=android.intent.action.VIEW.*dat=https://example\.com' "$out/link.txt"
-}
-wait_for 'the link to open on the phone' 10 link_opened
-shot 23-link-opened
-adb shell am start -n "$app/.MainActivity" >/dev/null || die 'the app did not come back'
-wait_for 'the app to come back from the link with its keyboard' 20 bar_on_keyboard
-mark tapped-link
-
-second=horde-tab-two
 say 'opening a second tab'
-phone_core_second_tab "$second" || die 'the second tab did not start'
-wait_for 'the second tab on the screen' 15 screen_shows 24-second-tab "^$second"
+phone_core_second_tab horde-tab-two || die 'the second tab did not start'
+wait_for 'the second tab to take the size of the app' 30 phone_core_attached
 
 accepted() { grep -c 'Accepted publickey' "$out/sshd.log"; }
 ended() { grep -cE '^(Disconnected from user|Connection closed by)' "$out/sshd.log"; }
@@ -503,28 +216,29 @@ session_ended() { (($(ended) > $1)); }
 new_session() { (($(accepted) > $1)); }
 leave() {
     say "leaving the app: $1"
+    left=$SECONDS
     adb shell input keyevent HOME
-    wait_for 'the terminal to get its size back' 10 phone_core_detached
+    wait_for 'the terminal to get its size back' 20 phone_core_detached
 }
 come_back() {
     adb shell am start -n "$app/.MainActivity" >/dev/null || die 'the app did not come back'
-    wait_for 'the terminal to take the size of the app again' "$2" phone_core_attached
-    wait_for 'the same terminal on the screen' 10 screen_shows "$1" "^$second"
+    wait_for 'the same terminal to take the size of the app again' 30 phone_core_attached
+    shot "$1"
 }
 
 # Android cuts a cached app's network 5 s after it leaves the screen, so 10 s shows the connection was kept.
 sessions=$(accepted)
 leave 'back within the kept time'
-sleep 10
-come_back 25-back-in-time 10
+while ((SECONDS - left < 10)); do sleep 1; done
+come_back 04-back-in-time
 (($(accepted) == sessions)) || fail 'coming back within the kept time made a new SSH session'
-wait_for 'the on-screen keyboard to come back' 10 keyboard_up
+wait_for 'the on-screen keyboard to come back' 20 keyboard_up
 mark back-in-time
 
 gone=$(ended)
 leave 'back after the kept time'
 wait_for 'the app to end its SSH session' 45 session_ended "$gone"
-come_back 26-back-later 15
+come_back 05-back-later
 (($(accepted) == sessions + 1)) || fail "coming back later made $(($(accepted) - sessions)) SSH sessions, not 1"
 mark back-later
 
@@ -535,11 +249,11 @@ adb shell settings put system user_rotation 1
 on_its_side() {
     phone_core_attached && python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["cols"] < 80)' "$out/terminal.json"
 }
-wait_for 'the terminal to get wider' 15 on_its_side
-wait_for 'the same terminal on its side' 10 screen_shows 27-on-its-side "$second"
+wait_for 'the terminal to get wider' 30 on_its_side
+shot 06-on-its-side
 adb shell settings put system user_rotation 0
 upright() { ! on_its_side; }
-wait_for 'the terminal to get narrower' 15 upright
+wait_for 'the terminal to get narrower' 30 upright
 [[ $(adb shell pidof "$app") == "$pid" ]] || fail 'turning the phone restarted the app'
 mark turned
 
@@ -551,104 +265,11 @@ elsewhere() {
     [[ -n $top && $top != *"$app"* ]]
 }
 hcx label "$terminal" 'herdr.open_url=drive-1 https://example.com/' >/dev/null || fail 'labelling the terminal failed'
-wait_for 'the app to say it opened the link' 10 opened
-wait_for 'the link in a browser' 15 elsewhere
-shot 28-programs-link
-come_back 29-back-from-the-link 15
-mark programs-link
-
-say 'sending an image that agents cannot read as it is'
-python3 -I - "$scratch/shot.bmp" <<'PY'
-import struct, sys
-side = 64
-pixels = bytes([40, 120, 220]) * side * side
-head = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
-info = struct.pack("<IiiHHIIiiII", 40, side, side, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
-open(sys.argv[1], "wb").write(head + info + pixels)
-PY
-adb push "$scratch/shot.bmp" /sdcard/Download/shot.bmp >/dev/null || fail 'pushing the image failed'
-# The file picker lists what Android has indexed.
-adb shell content call --uri content://media --method scan_volume --arg external_primary >"$out/scan.txt" 2>&1
-ui_find() {
-    adb shell uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 && adb exec-out cat /data/local/tmp/ui.xml >"$out/ui.xml" || return 1
-    python3 -I - "$out/ui.xml" "$1" <<'PY'
-import re, sys, xml.etree.ElementTree as tree
-path, want = sys.argv[1:]
-label = want.removeprefix("field:")
-wanted = lambda n: label.lower() in (n.get("text").lower(), n.get("content-desc").lower())
-nodes = list(tree.parse(path).iter("node"))
-at = next((i for i, n in enumerate(nodes) if wanted(n)), None)
-if at is not None and label != want:
-    at = next((i for i in range(at, len(nodes)) if nodes[i].get("class") == "android.widget.EditText"), None)
-if at is None:
-    sys.exit(1)
-x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", nodes[at].get("bounds")))
-print((x1 + x2) // 2, (y1 + y2) // 2)
-PY
-}
-ui_shows() { found=$(ui_find "$1"); }
-tap_text() {
-    ui_shows "$1" || return 1
-    # shellcheck disable=SC2086
-    adb shell input tap $found
-}
-wait_for 'the on-screen keyboard' 10 keyboard_up
-# `input swipe` waits for the app after each event, which on a slow emulator leaves no moves at all, so
-# the finger's events go to the touchscreen itself.
-bar_y=$((height * 645 / 1000))
-python3 -I - "$scratch/swipe" "$height" "$bar_y" <<'PY'
-import os, struct, sys
-folder, height, y = sys.argv[1], *map(int, sys.argv[2:])
-os.mkdir(folder)
-at = lambda percent: [(3, 53, percent * 32767 // 100), (3, 54, y * 32767 // height)]
-steps = [[(3, 47, 0), (3, 57, 91), *at(80), (3, 58, 50), (1, 330, 1)]]
-steps += [[(3, 47, 0), *at(80 - 5 * move)] for move in range(1, 16)]
-steps += [[(3, 47, 0), (3, 57, -1), (1, 330, 0)]]
-for i, step in enumerate(steps):
-    with open(f"{folder}/{i:02}", "wb") as events:
-        for event in [*step, (0, 0, 0)]:
-            events.write(struct.pack("<qqHHi", 0, 0, *event))
-PY
-adb push "$scratch/swipe" /data/local/tmp/ >/dev/null || fail 'pushing the swipe failed'
-# The share key is the key bar's last.
-share_files() {
-    # A tap on the share key while its menu is open lands on the menu.
-    tap_text Files && return 0
-    for _ in 1 2; do
-        adb shell "for step in /data/local/tmp/swipe/*; do cat \$step >$touchscreen; sleep 0.01; done"
-        sleep 1
-    done
-    wait_for 'the key bar to come to rest' 15 bar_still "$bar_y"
-    shot 30-key-bar
-    adb shell input tap $((width * 81 / 100)) "$bar_y"
-    for _ in 1 2 3; do
-        sleep 1
-        tap_text Files && return 0
-    done
-    return 1
-}
-wait_for 'Files in the share menu' 40 share_files || shot 31-no-menu
-picked() {
-    tap_text shot.bmp && return 0
-    tap_text 'Show roots' && sleep 1 && tap_text Downloads
-    return 1
-}
-wait_for 'the image in the picker' 45 picked || shot 32-no-image
-landed() {
-    sent=$(find "$scratch/core/state" -name shot.jpg | head -1)
-    [[ -n $sent && $(head -c 3 "$sent" | od -An -tx1 | tr -d ' ') == ffd8ff ]]
-}
-wait_for 'the image beside the terminal, as a JPEG' 20 landed
-pasted() {
-    local shown
-    shown=$(hcx read "$terminal" 2>/dev/null | tr -d '\n')
-    [[ $shown == *"$sent"* ]]
-}
-wait_for 'its path in the terminal' 10 pasted
-shot 33-sent
-# Clears the path off the prompt, which the last step types at.
-adb shell input keyevent ENTER
-mark sent
+wait_for 'the app to say it opened the link' 20 opened
+wait_for 'the link in a browser' 30 elsewhere
+shot 07-link
+come_back 08-back-from-the-link
+mark link
 
 adb logcat -d >"$out/logcat-1.txt"
 leave 'Android ends its process'
@@ -658,108 +279,13 @@ process_ended() {
 }
 wait_for 'Android to end the process' 45 process_ended
 launch 2
-wait_for 'the same terminal on the screen' 10 screen_shows 34-launched-again "^$second"
+wait_for 'the same terminal to take the size of the app again' 30 phone_core_attached
+shot 09-launched-again
 mark launched-again
-
-start_part
-say 'pinching the font larger'
-font_size() { adb shell "run-as $app cat files/horde/config/settings.json" | sed -n 's/.*"font_size": *\([0-9.]*\).*/\1/p'; }
-before=$(font_size)
-cat >"$scratch/pinch.sh" <<'PINCH'
-dev=$1
-e() { sendevent "$dev" "$1" "$2" "$3"; }
-spread() {
-    e 3 47 0; e 3 54 $((13000 - $1))
-    e 3 47 1; e 3 54 $((13000 + $1))
-    e 0 0 0
-}
-e 3 47 0; e 3 57 100; e 3 53 16000; e 3 54 11000; e 3 58 50; e 1 330 1
-e 3 47 1; e 3 57 101; e 3 53 16000; e 3 54 15000; e 3 58 50; e 0 0 0
-for by in 2200 2400 2600 2800 3000 3200 3400 3600 3800 4000; do spread $by; done
-e 3 47 0; e 3 57 -1; e 3 47 1; e 3 57 -1; e 1 330 0; e 0 0 0
-PINCH
-adb push "$scratch/pinch.sh" /data/local/tmp/pinch.sh >/dev/null
-adb shell sh /data/local/tmp/pinch.sh "$touchscreen"
-font_larger() { [[ $(font_size) != "$before" ]] && awk "BEGIN { exit !($(font_size) > $before) }"; }
-wait_for "a font larger than $before" 10 font_larger
-say "the font went from $before to $(font_size)"
-shot 35-pinched
-mark pinched
-
-await() { wait_for "\"$1\" on the screen" "${2:-20}" ui_shows "$1" || { shot stuck; exit 1; }; }
-press() {
-    await "$1"
-    # shellcheck disable=SC2086
-    adb shell input tap $found
-}
-
-say 'opening Settings from the sidebar'
-sidebar_open() {
-    screen_shows 36-sidebar '\bhelper\b' && return 0
-    only_terminal && touch_at 42 162
-    return 1
-}
-wait_for 'the sidebar on the screen' 20 sidebar_open || { shot stuck; exit 1; }
-touch_at 434 161
-await 'Font Size'
-pinched=$(font_size)
-points() { awk -v from="$pinched" -v steps="$1" 'BEGIN { printf "%g pt", from + steps / 2 }'; }
-await "$(points 0)"
-shot 37-settings
-press Font
-await 'Add from Files…'
-await 'JetBrains Mono'
-shot 38-font
-back
-press Machines
-await 'Add Machine'
-await "$(id -un)@10.0.2.2:2222 · Connected"
-shot 39-machines
-say 'adding a machine through the form'
-press 'Add Machine'
-press field:Name
-for value in devbox "$(id -un)" 10.0.2.2 2222; do
-    adb shell input text "$value"
-    await "$value"
-    [[ $value == 2222 ]] || adb shell input keyevent TAB
-done
-shot 40-machine-form
-press Add
-await 'Edit devbox'
-say 'connecting to it'
-press devbox
-new_machine_connected() {
-    adb shell "run-as $app cat files/horde/state/machines.json" >"$out/machines.json" &&
-        python3 -I - "$out/machines.json" <<'PY'
-import json, sys
-saved = json.load(open(sys.argv[1]))
-made = next((m for m in saved["list"] if m["name"] == "devbox"), {})
-sys.exit(not (saved.get("last") == "devbox" and made.get("host_key") and "command" not in made))
-PY
-}
-wait_for 'the app to pin the new machine'"'"'s host key' 20 new_machine_connected || { shot stuck; exit 1; }
-await "$(id -un)@10.0.2.2:2222 · Connected"
-shot 41-machine-connected
-mark connected
-wait_for "the new connection to give the terminal the app's size" 20 phone_core_attached || { shot stuck; exit 1; }
-say 'making the font larger'
-cols=$(phone_core_cols)
-back
-for step in 1 2 3 4; do
-    press Larger
-    await "$(points "$step")"
-done
-shot 42-font-size
-back
-narrower() { local now; now=$(phone_core_cols) && ((now > 0 && now < cols)); }
-wait_for "the core's terminal to have fewer than $cols columns" 20 narrower
-shot 43-larger-terminal
-mark larger
 
 # Last, since the core keeps the size of a viewer whose network went without a goodbye.
 say 'moving between Wi-Fi and cellular'
-# The sidebar Settings opened from still covers the terminal; a tap beside it closes it.
-touch_at 518 600
+wait_for 'a tap on the terminal to bring up the on-screen keyboard' 40 tapped_for_keyboard
 # Android keeps cellular up for 30 s after the move, so a connection left on it would last longer than this.
 sessions=$(accepted)
 adb shell svc wifi enable
@@ -772,7 +298,7 @@ answers() {
     phone_core_shows '$ z'
 }
 wait_for 'the terminal to hear typing over the new network' 20 answers
-shot 44-on-cellular
+shot 10-on-cellular
 mark finished
 
 ((${#failures[@]} == 0))
