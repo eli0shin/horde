@@ -219,6 +219,18 @@ pixel_is_not() {
 }
 bar_on_keyboard() { pixel_is 20 757 "$key"; }
 bar_at_bottom() { pixel_is 20 1091 "$key"; }
+# A slow emulator takes seconds over the row's coasting and springing back.
+bar_row() {
+    adb exec-out screencap >"$scratch/bar-row.raw"
+    od -An -v -tx1 -j $((16 + $1 * 540 * 4)) -N $((465 * 4)) "$scratch/bar-row.raw"
+}
+bar_still() {
+    local before
+    sleep 1
+    before=$(bar_row "$1")
+    sleep 0.5
+    [[ -n $before && $(bar_row "$1") == "$before" ]]
+}
 bar_hidden() { pixel_is_not 20 757 "$key" && pixel_is_not 20 1091 "$key"; }
 ctrl_is() { pixel_is 80 757 "$1"; }
 ctrl_lit() { pixel_is_not 80 757 "$key" && pixel_is_not 80 757 "$latched"; }
@@ -291,11 +303,13 @@ wait_for 'the drawer to stay closed' 10 screen_lacks 08-back-hides-the-keyboard 
 back
 wait_for 'the next Back to open the drawer' 10 screen_shows 09-spaces-button '\bhelper\b'
 touch_at 377 161
-wait_for 'the spaces popup' 10 screen_shows 10-spaces '\bDone\b'
+# tesseract may miss the popup's blue Done.
+spaces='^Spaces|\bDone\b'
+wait_for 'the spaces popup' 10 screen_shows 10-spaces "$spaces"
 wait_for "the keyboard for the popup's field" 10 keyboard_up
 back
 wait_for 'Back to put the keyboard away first' 10 keyboard_down
-wait_for 'the popup to stay' 10 screen_shows 11-spaces-without-the-keyboard '\bDone\b'
+wait_for 'the popup to stay' 10 screen_shows 11-spaces-without-the-keyboard "$spaces"
 back
 wait_for 'the next Back to close the popup and leave the drawer' 10 screen_shows 12-back-closes-spaces '\bhelper\b'
 say 'tapping the empty part of the drawer'
@@ -406,15 +420,18 @@ def rows(path):
 before, now = map(rows, sys.argv[1:])
 def apart(by):
     return sum(abs(a - b) for old, new in zip(before, now) for a, b in zip(old[by:], new)) / (KEYS - by)
-print(min(range(KEYS - 60), key=apart))
+# Further than this, too few keys are in both pictures to tell, and none of them match.
+FURTHEST = KEYS - 100
+best = min(range(FURTHEST), key=apart)
+print(best if apart(best) < 90 else FURTHEST)
 PY
 }
 adb exec-out screencap >"$scratch/bar-before.raw"
 flick 300 1110 -12 0 5
-sleep 3
+wait_for 'the key bar to come to rest' 15 bar_still 1110
 moved=$(bar_moved)
 shot 16-key-bar-flicked
-say "the key bar went $moved pixels for the finger's 60"
+say "the key bar went $moved pixels or more for the finger's 60"
 ((${moved:-0} > 100)) || fail "a flick of 60 pixels moved the key bar ${moved:-no} pixels, so it didn't coast"
 flick 40 1110 40 0 10
 bar_back() { [[ $(bar_moved) == 0 ]]; }
@@ -595,14 +612,20 @@ PY
 adb push "$scratch/swipe" /data/local/tmp/ >/dev/null || fail 'pushing the swipe failed'
 # The share key is the key bar's last.
 share_files() {
+    # A tap on the share key while its menu is open lands on the menu.
+    tap_text Files && return 0
     for _ in 1 2; do
         adb shell "for step in /data/local/tmp/swipe/*; do cat \$step >$touchscreen; sleep 0.01; done"
         sleep 1
     done
+    wait_for 'the key bar to come to rest' 15 bar_still "$bar_y"
     shot 30-key-bar
     adb shell input tap $((width * 81 / 100)) "$bar_y"
-    sleep 1
-    tap_text Files
+    for _ in 1 2 3; do
+        sleep 1
+        tap_text Files && return 0
+    done
+    return 1
 }
 wait_for 'Files in the share menu' 40 share_files || shot 31-no-menu
 picked() {
