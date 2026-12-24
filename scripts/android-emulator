@@ -52,12 +52,15 @@ step() {
     fail "$what: exit $code"
     return 1
 }
+# A look can take longer than the limit on a busy runner, so it only fails once a look that began after the limit does.
 wait_for() {
-    local what=$1 limit=$2 began=$SECONDS
+    local what=$1 limit=$2 began=$SECONDS looked took
     shift 2
     say "waiting for $what (at most $limit s)"
-    until "$@"; do
-        ((SECONDS - began >= limit)) && { fail "$what: not there after $limit s"; return 1; }
+    until looked=$SECONDS; "$@"; do
+        took=$((SECONDS - looked))
+        ((took >= 5)) && say "  one look for $what took $took s"
+        ((looked - began >= limit)) && { fail "$what: not there after $limit s"; return 1; }
         sleep 1
         (((SECONDS - began) % 5 == 0)) && say "  still waiting for $what"
     done
@@ -67,7 +70,7 @@ wait_for() {
 adb() { timeout 20 "$sdk/platform-tools/adb" -s emulator-5554 "$@"; }
 shot() {
     adb exec-out screencap -p >"$out/$1.png" || say "no screenshot $1"
-    timeout 30 tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
+    OMP_THREAD_LIMIT=1 timeout 30 tesseract "$out/$1.png" "$out/$1.ocr" >/dev/null 2>&1
 }
 screen_shows() {
     shot "$1"
