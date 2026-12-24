@@ -1,5 +1,15 @@
 # herdr-frontend
 
+## 0.16.0
+
+### Minor Changes
+
+- [#266](https://github.com/eli0shin/horde/pull/266) [`0be4d3b`](https://github.com/eli0shin/horde/commit/0be4d3b16ac0502e12dfb71ab18fe88cfe9854e3) Thanks [@eli0shin](https://github.com/eli0shin)! - Every release uploads Horde for Android to Google Play's internal testing, as TestFlight gets the iPhone and iPad app.
+
+### Patch Changes
+
+- [#271](https://github.com/eli0shin/horde/pull/271) [`a33c3b0`](https://github.com/eli0shin/horde/commit/a33c3b072b552f5174b30f98ea5d39bea6d20947) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, and iPad in portrait, touching the empty part of the Agents sidebar no longer brings up the keyboard, scrolls or selects in the terminal behind it.
+
 ## 0.15.0
 
 ### Minor Changes
