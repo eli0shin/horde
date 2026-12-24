@@ -16,7 +16,7 @@ RESULTS = {
     "linux": ("check", None),
     "linux-e2e": ("e2e (linux)", None),
     "darwin": ("darwin", None),
-    "android": ("android", None),
+    "android": ("android (phone)", None),
     "macos": ("macos", "macos (just test)"),
     "macos-e2e": ("macos", "e2e (just e2e)"),
     "ios": ("macos", "ios (just ios-check)"),

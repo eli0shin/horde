@@ -191,15 +191,12 @@ jobs:
       - id: emulator-apk
         name: an earlier emulator APK
         run: scripts/android-apk-artifact x86_64
-      - id: phone-apk
-        name: an earlier phone APK
-        run: scripts/android-apk-artifact arm64-v8a
       - uses: ./.github/actions/herdr-core
-        if: steps.emulator-apk.outputs.found == 'true' && steps.phone-apk.outputs.found == 'true'
+        if: steps.emulator-apk.outputs.found == 'true'
       - uses: ./.github/actions/setup
-        if: steps.emulator-apk.outputs.found != 'true' || steps.phone-apk.outputs.found != 'true'
+        if: steps.emulator-apk.outputs.found != 'true'
         with:
-          cache: android
+          cache: android-x86_64
       - name: packages
         uses: ./.github/actions/packages
         with:
@@ -207,6 +204,8 @@ jobs:
       - name: just android-apk x86_64
         if: steps.emulator-apk.outputs.found != 'true'
         run: just android-apk x86_64
+      - name: everything compiled
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: keep the emulator APK
         if: steps.emulator-apk.outputs.found != 'true'
         uses: actions/upload-artifact@v4
@@ -229,6 +228,27 @@ jobs:
           path: target/android-emulator/
           if-no-files-found: ignore
           retention-days: 14
+
+  android-phone:
+    name: android (phone)
+    needs: android
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: phone-apk
+        name: an earlier phone APK
+        run: scripts/android-apk-artifact arm64-v8a
+      - uses: ./.github/actions/setup
+        if: steps.phone-apk.outputs.found != 'true'
+        with:
+          cache: android-arm64
       - name: just android-check
         if: steps.phone-apk.outputs.found != 'true'
         run: just android-check
