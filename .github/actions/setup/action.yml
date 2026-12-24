@@ -12,28 +12,16 @@ inputs:
     required: true
   save-cache:
     description: >
-      Whether this job saves the Cargo cache, when it passes. A PR restores its own, else main's. A
-      cache is saved once per Cargo.lock, so a run that stops before everything compiled must not save
-      one; a job that can fail after its last compile sets CACHE_ON_FAILURE=true there.
+      Whether this job saves the Cargo cache (.github/actions/rust).
     default: "true"
 
 runs:
   using: composite
   steps:
-    - name: toolchain
-      shell: bash
-      run: |
-        rustup toolchain install
-        pinned=$(rustup show active-toolchain | cut -d' ' -f1)
-        rustup default "$pinned"
-        for toolchain in $(rustup toolchain list --quiet); do
-          [[ $toolchain == "$pinned" ]] || rustup toolchain uninstall "$toolchain"
-        done
-        rustup show
-    - uses: Swatinem/rust-cache@v2
+    - uses: ./.github/actions/rust
       with:
-        shared-key: ${{ inputs.cache }}
-        save-if: ${{ inputs.save-cache == 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
+        cache: ${{ inputs.cache }}
+        save-cache: ${{ inputs.save-cache }}
     - name: libghostty-vt cache
       uses: actions/cache@v6
       with:

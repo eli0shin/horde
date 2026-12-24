@@ -74,8 +74,11 @@ jobs:
             exit 0
           fi
           echo "linux=true" >> "$GITHUB_OUTPUT"
-      - if: steps.source.outputs.linux == 'true'
-        uses: ./.github/actions/setup
+      - name: toolchain
+        if: steps.source.outputs.linux == 'true'
+        run: rustup toolchain install
+      - if: steps.source.outputs.linux == 'true' && hashFiles('.github/actions/rust/action.yml') != ''
+        uses: ./.github/actions/rust
         with:
           cache: release-macos
       - if: steps.source.outputs.linux == 'true'
@@ -167,8 +170,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag }}
-      - if: hashFiles('.github/actions/setup/action.yml') != ''
-        uses: ./.github/actions/setup
+      - name: toolchain
+        run: rustup toolchain install
+      - if: hashFiles('.github/actions/rust/action.yml') != ''
+        uses: ./.github/actions/rust
         with:
           cache: release-ios
       - name: TestFlight (build, sign, upload)
@@ -232,8 +237,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev desktop-file-utils
-      - if: hashFiles('.github/actions/setup/action.yml') != ''
-        uses: ./.github/actions/setup
+      - name: toolchain
+        run: rustup toolchain install
+      - if: hashFiles('.github/actions/rust/action.yml') != ''
+        uses: ./.github/actions/rust
         with:
           cache: release-linux
       - name: build

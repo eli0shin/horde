@@ -5,6 +5,7 @@ on:
     paths:
       - scripts/release-linux
       - justfile
+      - .github/actions/rust/**
       - .github/workflows/package-linux.yml
       - .github/workflows/release-artifacts.yml
       - Cargo.toml
@@ -39,7 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev desktop-file-utils
-      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/rust
         with:
           cache: release-linux
       - name: package

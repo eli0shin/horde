@@ -9,6 +9,7 @@ on:
       - scripts/release-signing-dry-run
       - scripts/darwin-sdk
       - justfile
+      - .github/actions/rust/**
       - .github/actions/darwin-sdk/**
       - .github/actions/macos-release-tools/**
       - .github/workflows/package-macos.yml
@@ -42,7 +43,7 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/rust
         with:
           cache: release-macos
       - uses: ./.github/actions/darwin-sdk
@@ -62,7 +63,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/rust
         with:
           cache: release-macos
       - uses: ./.github/actions/darwin-sdk

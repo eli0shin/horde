@@ -97,12 +97,14 @@ jobs:
         uses: ./.github/actions/setup
         with:
           cache: macos-ios
+          save-cache: ${{ env.RUN_MACOS_TESTS == 'true' && env.RUN_IOS == 'true' }}
       - id: build
         name: build (just test-build)
         if: env.RUN_MACOS_TESTS == 'true' || env.RUN_MACOS_E2E == 'true'
         timeout-minutes: 30
         run: just test-build
-      - name: macos (just test)
+      - id: test
+        name: macos (just test)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && env.RUN_MACOS_TESTS == 'true' }}
         timeout-minutes: 45
         run: just test
@@ -113,10 +115,14 @@ jobs:
           name: frames-failures-macos
           path: target/tmp/frames-failures
           if-no-files-found: ignore
-      - name: ios (just ios-check)
+      - id: ios
+        name: ios (just ios-check)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && env.RUN_IOS == 'true' }}
         timeout-minutes: 30
         run: just ios-check
+      - name: everything compiled
+        if: ${{ !cancelled() && steps.test.outcome == 'success' && steps.ios.outcome == 'success' }}
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: e2e (just e2e)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.RUN_MACOS_E2E == 'true' }}
         timeout-minutes: 30
