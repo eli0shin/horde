@@ -181,8 +181,9 @@ p99 were noisier in that run, on a machine busy with other builds. Thin LTO cost
 saved nothing, so it isn't used. `just pane-budget` builds with the shipped profile.
 
 Ticket 153 dropped fat LTO because it recompiles the whole app on every release build, which no cache
-can save. The profile that replaced it, with one codegen unit for each dependency, took 41 s with
-dependencies saved against 5 m 05 s, for frames up to 5% slower (Linux arm64, run 51485743642).
+can save. The profile that replaced it, with one codegen unit for each dependency, took
+1 m 14 s with dependencies saved against 5 m 18 s on Apple silicon (run 51491090853). Heavy screens
+draw about 10% slower there, which Eli chose for the faster builds.
 
 ## 2. App architecture on Rune
 
