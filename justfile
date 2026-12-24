@@ -36,7 +36,7 @@ test-build:
 
 # Open the app window.
 run *args:
-    cargo run -p herdr-frontend -- {{args}}
+    cargo run --bin horde -- {{args}}
 
 # Render a scene headless to target/snap/<scene>.png (`just snap --list` lists scenes).
 snap scene="hello" *args: build

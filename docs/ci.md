@@ -339,7 +339,7 @@ then again with the caches the first run saved, as a PR restores main's.
 | `ios` as its own job | 9 min out of the macOS job's critical path | until ticket 088 |
 | Caches saved on `main` only, only the pinned rustc in the key | PRs restore main's cache instead of starting cold | yes |
 | apt cache | "Need to get 0 B/21.3 MB": `packages` 10–15 s, and a slow mirror no longer costs minutes | yes |
-| `[profile.test] debug = "line-tables-only"` | warm `cargo test` build: Linux 1 m 17 s → 44 s, macOS 1 m 44 s → 1 m 38 s | yes |
+| `[profile.test] debug = "line-tables-only"` | warm `cargo test` build: Linux 1 m 17 s → 44 s, macOS 1 m 44 s → 1 m 38 s | yes, in `[profile.dev]` |
 | cargo-nextest | test run: Linux 2 m 02 s → 1 m 28 s, macOS 2 m 19 s → 1 m 51 s | no |
 | macOS e2e as a third macOS job | warm run 11 m 29 s → 7 m 29 s (run 46810305811) | no |
 | `just ios-check` in `macos`, `just e2e` as `e2e (macos)` in place of `ios` (ticket 088) | warm run 10 m 35 s–11 m 31 s → 7 m 21 s (run 46828807286), still two macOS jobs | until ticket 090 |
