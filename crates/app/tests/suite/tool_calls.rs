@@ -8,6 +8,7 @@ use crate::window::{
 use herdr_frontend::State;
 use herdr_frontend::fixtures::{pane, split, tab};
 use herdr_proto::methods::{TerminalKill, TerminalLabel};
+use model::JumpList;
 use rune::Runtime;
 use serde_json::{Value, json};
 
@@ -775,6 +776,7 @@ fn a_review_tab_closed_from_the_window_goes_back_to_the_review_queue() {
         home,
         &["do", "agent.focus", &json!({"terminal": queue}).to_string()],
     );
+    rt.frame(JumpList::DWELL);
     let tab_id = fresh("tb", 0xd1);
     let diff = hc_run(
         &core,
