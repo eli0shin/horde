@@ -1,6 +1,5 @@
 use std::fmt;
 use std::io::{self, Write};
-use std::net::IpAddr;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -11,6 +10,7 @@ use russh::{ChannelMsg, Preferred, compression};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::error::Error;
+use crate::net::{Route, unmapped};
 use crate::transport::{Closer, Opened, StderrLog};
 
 pub const HC_CONNECT: &str = r#"sh -c 'for hc in "$HOME/.local/bin/hc" /opt/homebrew/bin/hc /usr/local/bin/hc "$HOME/.local/share/herdr-core/current/Contents/MacOS/herdr-core" "$HOME/.cargo/bin/hc"; do [ -x "$hc" ] && exec "$hc" connect; done; exec "${SHELL:-/bin/sh}" -lc "exec hc connect"'"#;
@@ -161,7 +161,15 @@ impl Target {
         };
         let socket = tokio::net::TcpStream::connect((self.host.as_str(), self.port)).await?;
         socket.set_nodelay(config.nodelay)?;
-        let local = socket.local_addr().ok().map(|a| a.ip());
+        let route = socket
+            .local_addr()
+            .and_then(|local| {
+                Ok(Route {
+                    local: unmapped(local.ip()),
+                    peer: socket.peer_addr()?,
+                })
+            })
+            .ok();
         let mut session = client::connect_stream(config, socket, checker)
             .await
             .map_err(ssh_error)?;
@@ -198,7 +206,7 @@ impl Target {
             write: Box::new(write),
             closer: Box::new(SocketCloser(ours)),
             stderr: Some(stderr),
-            local: local.map(unmapped),
+            route,
         })
     }
 }
@@ -257,13 +265,6 @@ async fn bridge(
     let _ = session
         .disconnect(russh::Disconnect::ByApplication, "", "en")
         .await;
-}
-
-fn unmapped(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
-        v4 => v4,
-    }
 }
 
 struct SocketCloser(UnixStream);
@@ -542,7 +543,7 @@ mod tests {
             assert_eq!(connection.hello().version.to_string(), "0.1.22");
             assert_eq!(
                 connection.local_ip(),
-                Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+                Some(std::net::Ipv4Addr::LOCALHOST.into())
             );
             connection.close();
         }

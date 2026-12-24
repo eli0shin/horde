@@ -116,7 +116,7 @@ impl HcCommand {
             write: Box::new(stdin),
             closer: Box::new(ChildCloser(Some(child))),
             stderr: Some(stderr),
-            local: None,
+            route: None,
         })
     }
 }
@@ -147,7 +147,7 @@ impl Transport {
                     write: Box::new(write),
                     closer: Box::new(SocketCloser(stream)),
                     stderr: None,
-                    local: None,
+                    route: None,
                 })
             }
         }
@@ -159,7 +159,7 @@ pub(crate) struct Opened {
     pub write: Box<dyn Write + Send>,
     pub closer: Box<dyn Closer>,
     pub stderr: Option<StderrLog>,
-    pub local: Option<std::net::IpAddr>,
+    pub route: Option<crate::net::Route>,
 }
 
 pub(crate) trait Closer: Send {

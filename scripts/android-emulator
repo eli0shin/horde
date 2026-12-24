@@ -135,6 +135,15 @@ unplug_keyboard() {
 adb root >/dev/null
 wait_for "the emulated PC's keyboard to be unplugged" 30 unplug_keyboard || exit 1
 
+# On a busy runner the emulated Wi-Fi drops now and then, and a drop makes a new SSH session.
+say 'staying on cellular'
+adb shell svc wifi disable
+on_cellular() {
+    [[ $(adb shell settings get global wifi_on) == 0* ]] &&
+        [[ $(adb shell 'echo | nc -w 2 10.0.2.2 2222') == SSH-* ]]
+}
+wait_for 'the runner to answer over cellular' 40 on_cellular || exit 1
+
 step 'installing the app' 60 "$out/install.log" \
     "$sdk/platform-tools/adb" -s emulator-5554 install -r "$apk" || exit 1
 say "seeding the app's machine and key"
@@ -421,12 +430,16 @@ shot 23-larger-terminal
 mark larger
 
 # Last, since the core keeps the size of a viewer whose network went without a goodbye.
-say 'moving from Wi-Fi to cellular'
+say 'moving between Wi-Fi and cellular'
 # The sidebar Settings opened from still covers the terminal; a tap beside it closes it.
 tap 96 50
+# Android keeps cellular up for 30 s after the move, so a connection left on it would last longer than this.
+sessions=$(accepted)
+adb shell svc wifi enable
+wait_for 'an SSH session over Wi-Fi' 25 new_session "$sessions"
 sessions=$(accepted)
 adb shell svc wifi disable
-wait_for 'an SSH session over the new network' 20 new_session "$sessions"
+wait_for 'an SSH session over cellular' 20 new_session "$sessions"
 answers() {
     adb shell input text z
     phone_core_shows '$ z'

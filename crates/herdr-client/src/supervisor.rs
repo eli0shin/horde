@@ -201,10 +201,7 @@ impl SupervisorHandle {
             self.shared.renew(None);
             return;
         };
-        if connection
-            .local_ip()
-            .is_some_and(|ip| !crate::net::has_address(ip))
-        {
+        if connection.route().is_some_and(|route| route.left()) {
             self.shared.renew(Some(connection.generation()));
             return;
         }
