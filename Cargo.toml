@@ -36,6 +36,9 @@ accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "15041b21
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "15041b21d7f9728c9c9284be4871d6c0924f11b9" }
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "15041b21d7f9728c9c9284be4871d6c0924f11b9" }
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 debug = false
 opt-level = 1
@@ -56,9 +59,6 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.memchr]
 opt-level = 3
-
-[profile.test]
-debug = "line-tables-only"
 
 [profile.release]
 lto = "fat"
