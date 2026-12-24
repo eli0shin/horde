@@ -22,6 +22,12 @@ on:
         required: false
       APP_STORE_CONNECT_API_KEY_P8:
         required: false
+      ANDROID_UPLOAD_KEYSTORE_BASE64:
+        required: false
+      ANDROID_UPLOAD_KEYSTORE_PASSWORD:
+        required: false
+      PLAY_SERVICE_ACCOUNT_JSON:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -216,6 +222,95 @@ jobs:
           name: testflight-xcodebuild-log
           path: target/ios/testflight/xcodebuild.log
           if-no-files-found: ignore
+
+  play:
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: signed-release
+    timeout-minutes: 90
+    # One at a time over every release, so a later upload's version code is always higher.
+    concurrency:
+      group: release-artifacts-play
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - name: source
+        id: source
+        env:
+          TAG: ${{ inputs.tag }}
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x scripts/release-android ]]; then
+            echo "::notice title=No Android build::$TAG predates scripts/release-android, so it has no Android build."
+            echo "$TAG predates the Google Play upload: no Android build." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ -z $ANDROID_UPLOAD_KEYSTORE_BASE64 && -z $ANDROID_UPLOAD_KEYSTORE_PASSWORD ]]; then
+            echo "::warning title=No Android build::$TAG has no Android build: the upload key's secrets are missing (scripts/bootstrap-play-secrets sets them)."
+            echo "$TAG has no Android build: the upload key's secrets are missing." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+      - if: steps.source.outputs.build == 'true'
+        uses: ./.github/actions/rust
+        with:
+          cache: release-android
+      - name: build and sign
+        id: package
+        if: steps.source.outputs.build == 'true'
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: scripts/release-android target/dist
+      - name: everything compiled
+        if: steps.package.outputs.aab != ''
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - name: keep the APK and the bundle
+        if: steps.package.outputs.aab != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: horde-android
+          path: |
+            ${{ steps.package.outputs.apk }}
+            ${{ steps.package.outputs.aab }}
+          if-no-files-found: error
+          overwrite: true
+      - name: upload to Google Play
+        if: steps.package.outputs.aab != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          AAB: ${{ steps.package.outputs.aab }}
+          VERSION: ${{ steps.package.outputs.version }}
+          CODE: ${{ steps.package.outputs.code }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          summary() { printf '## %s: Android\n\n%s\n' "$TAG" "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          kept="The APK and the bundle are in this run's \`horde-android\` artifact."
+          if [[ -z $PLAY_SERVICE_ACCOUNT_JSON ]]; then
+            echo "::warning title=Not on Google Play::$TAG wasn't uploaded to Google Play: PLAY_SERVICE_ACCOUNT_JSON is missing (scripts/bootstrap-play-secrets sets it)."
+            summary "Built Horde $VERSION ($CODE), but didn't upload it to Google Play: PLAY_SERVICE_ACCOUNT_JSON is missing. $kept"
+            exit 0
+          fi
+          result=$(scripts/play-upload "$AAB")
+          case $result in
+            status=completed)
+              summary "Released Horde $VERSION ($CODE) to Google Play's internal testers. $kept"
+              ;;
+            status=draft)
+              echo "::warning title=Draft on Google Play::Horde $VERSION ($CODE) is a draft release, which testers don't get: Play takes nothing else from its API until the app is set up. Roll it out in Play Console > Internal testing."
+              summary "Uploaded Horde $VERSION ($CODE) to Google Play as a **draft**: roll it out in Play Console > Internal testing. $kept"
+              ;;
+            *)
+              echo "unexpected result: $result" >&2
+              exit 1
+              ;;
+          esac
 
   linux:
     needs: check

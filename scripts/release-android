@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() { echo 'usage: scripts/release-android [--dry-run] [<out-dir>]' >&2; exit 2; }
+fail() { echo "release-android: $*" >&2; exit 1; }
+step() { echo "release-android: $*" >&2; }
+
+dry_run=false
+out=
+for arg in "$@"; do
+    case $arg in
+        --dry-run) dry_run=true ;;
+        -*) usage ;;
+        *) [[ -z $out ]] || usage; out=$arg ;;
+    esac
+done
+cd "$(dirname "$0")/.."
+out=${out:-target/dist}
+package=com.eli0shin.horde
+abi=arm64-v8a
+
+for tool in rustup java jarsigner keytool openssl unzip; do
+    command -v "$tool" >/dev/null || fail "needs $tool, which isn't on PATH"
+done
+sdk=$(scripts/android-env | sed -n 's/^ANDROID_HOME=//p')
+tools=$sdk/build-tools/36.1.0
+[[ -x $tools/apksigner ]] || fail 'the SDK has no build-tools 36.1.0'
+
+if $dry_run; then
+    step 'signing with a throwaway key'
+    ANDROID_UPLOAD_KEYSTORE_PASSWORD=$(openssl rand -hex 24)
+    export ANDROID_UPLOAD_KEYSTORE_PASSWORD
+    ANDROID_UPLOAD_KEYSTORE_BASE64=$(scripts/android-upload-key)
+fi
+for secret in ANDROID_UPLOAD_KEYSTORE_BASE64 ANDROID_UPLOAD_KEYSTORE_PASSWORD; do
+    [[ -n ${!secret:-} ]] || fail "$secret isn't set (scripts/bootstrap-play-secrets sets it; --dry-run needs none)"
+done
+export ANDROID_UPLOAD_KEYSTORE_PASSWORD
+
+tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/horde-release.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+keystore=$tmp/upload.p12
+(
+    umask 077
+    printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | openssl base64 -d -A >"$keystore"
+    printf '%s' "$ANDROID_UPLOAD_KEYSTORE_PASSWORD" >"$tmp/password"
+)
+key=(-keystore "$keystore" -storetype PKCS12 -storepass:env ANDROID_UPLOAD_KEYSTORE_PASSWORD)
+certificate=$(keytool -exportcert -rfc "${key[@]}" -alias upload) ||
+    fail "ANDROID_UPLOAD_KEYSTORE_BASE64 doesn't open with ANDROID_UPLOAD_KEYSTORE_PASSWORD, or has no key named upload"
+fingerprint=$(openssl x509 -noout -fingerprint -sha256 <<<"$certificate" | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[[ -n $version ]] || fail 'no version in Cargo.toml'
+name=horde-$version-android
+rustup target add aarch64-linux-android >&2
+unsigned=$(env -u ANDROID_UPLOAD_KEYSTORE_BASE64 -u ANDROID_UPLOAD_KEYSTORE_PASSWORD \
+    scripts/bundle-android "$abi" --release --aab)
+
+mkdir -p "$out"
+aab=$out/$name.aab
+apk=$out/$name.apk
+rm -f "$aab" "$apk"
+step "signing $aab"
+jarsigner "${key[@]}" -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$aab" "$unsigned" upload >&2
+verified=$(jarsigner -verify "$aab")
+grep -q '^jar verified' <<<"$verified" || fail "$aab's signature doesn't verify"
+
+step "making $apk from it"
+scripts/android-bundletool build-apks --mode=universal --bundle="$aab" --output="$tmp/horde.apks" \
+    --ks="$keystore" --ks-key-alias=upload --ks-pass="file:$tmp/password" >&2
+unzip -qo "$tmp/horde.apks" universal.apk -d "$tmp"
+mv "$tmp/universal.apk" "$apk"
+
+manifest() { scripts/android-bundletool dump manifest --bundle="$aab" --xpath="$1"; }
+[[ $(manifest /manifest/@package) == "$package" ]] || fail "the bundle isn't $package"
+[[ $(manifest /manifest/@android:versionName) == "$version" ]] || fail "the bundle isn't version $version"
+code=$(manifest /manifest/@android:versionCode)
+[[ $code =~ ^[0-9]+$ ]] || fail "the bundle's version code is \"$code\""
+
+badging=$("$tools/aapt2" dump badging "$apk")
+grep -Fq "package: name='$package' versionCode='$code' versionName='$version'" <<<"$badging" ||
+    fail "$apk isn't $package $version ($code)"
+! grep -q '^application-debuggable' <<<"$badging" || fail "$apk is debuggable"
+grep -Fxq "native-code: '$abi'" <<<"$badging" || fail "$apk isn't $abi alone"
+"$tools/zipalign" -c -P 16 4 "$apk" || fail "$apk isn't aligned for 16 KB pages"
+signers=$("$tools/apksigner" verify --print-certs "$apk") || fail "$apk's signature doesn't verify"
+grep -q "certificate SHA-256 digest: $fingerprint" <<<"$signers" || fail "$apk isn't signed with the upload key"
+
+step "Horde $version ($code), upload key SHA-256 $fingerprint"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    printf '%s\n' "aab=$aab" "apk=$apk" "version=$version" "code=$code" >>"$GITHUB_OUTPUT"
+fi
+echo "$aab"
+echo "$apk"

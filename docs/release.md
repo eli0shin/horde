@@ -3,8 +3,9 @@
 Horde is versioned with [Changesets](https://changesets.dev), as Eli's other repos
 (eli0shin/repos, eli0shin/code-review-tui) are: each user-visible PR adds a changeset, a bot PR
 gathers them into a version bump and changelog, and merging that PR tags the version and creates
-its GitHub Release. A Linux job builds, signs, notarizes and uploads the release's .dmg, and one
-macOS job uploads the iOS and iPadOS app to TestFlight. Everything but TestFlight runs on Linux.
+its GitHub Release. A Linux job builds, signs, notarizes and uploads the release's .dmg, another
+uploads the Android app to Google Play, and one macOS job uploads the iOS and iPadOS app to
+TestFlight. Everything but TestFlight runs on Linux.
 All of it is free: standard GitHub-hosted runners, macOS included, cost nothing in a public
 repository.
 
@@ -31,7 +32,7 @@ or write `.changeset/<any-name>.md` by hand:
 
 ```md
 ---
-"Horde": patch
+"herdr-frontend": patch
 ---
 
 Switching tabs keeps the scroll position of each pane.
@@ -80,8 +81,8 @@ Each release gets these downloads:
 - `horde-<version>-macos.dmg.sha256`, its SHA-256 (`shasum -a 256 -c` checks it);
 - `horde-<version>-linux-x86_64.tar.gz` and its `.sha256` ([Linux](#linux)).
 
-The release's iOS and iPadOS app goes to TestFlight ([TestFlight](#testflight)); nothing of that
-goes on the release.
+The release's iOS and iPadOS app goes to TestFlight ([TestFlight](#testflight)) and its Android app
+to Google Play ([Google Play](#google-play)); nothing of either goes on the release.
 
 A release's artifacts can be built again by hand (after setting the secrets, say):
 `gh workflow run release-artifacts.yml -f tag=v<version>`, from `main`. Uploads replace the
@@ -295,6 +296,61 @@ and revoking the key there cuts off the job.
 
 The App Store Connect app record for `com.eli0shin.horde` must exist before the first upload;
 `docs/ios.md` "TestFlight" lists the one-time setup.
+
+### Google Play
+
+Every release goes to Google Play's internal testing track for `com.eli0shin.horde`, from the
+release's `play` job on a Linux runner. No download waits for it, and none is held back when it
+fails. The version name is the release's. The version code is the build's UTC time in minutes, and
+uploads go one at a time across releases, so it always increases. Running an older release again
+therefore puts that older version in front of the testers.
+
+The run keeps the bundle and an APK made from that bundle in its `horde-android` artifact for 90
+days, whether or not the upload works. The APK installs on any arm64 phone with Android 13 or
+later. It's signed with the upload key and Google signs what Play delivers, so Android won't
+update one with the other: moving from the APK to Play means uninstalling Horde first, which
+deletes its SSH key and machines.
+
+Three more secrets of the `signed-release` environment:
+
+| Secret | What |
+| --- | --- |
+| `ANDROID_UPLOAD_KEYSTORE_BASE64` | The upload key, a PKCS#12 keystore, base64 |
+| `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | Its password |
+| `PLAY_SERVICE_ACCOUNT_JSON` | The JSON key of the Google Cloud service account that uploads |
+
+- **All three set:** it builds, signs and uploads.
+- **Only the upload key set:** it builds and signs, keeps the artifact and uploads nothing; a
+  warning says so.
+- **None set:** it builds nothing, and a warning says so.
+
+Until Play counts the app as published once, its API may refuse any release but a draft ("Only
+releases with status draft may be created on draft app"). The job then uploads a draft and warns:
+testers get it once it's rolled out in Play Console > Internal testing.
+
+**The upload key** only proves to Play who is uploading. With Play App Signing, Google holds the
+key phones check, so losing the upload key doesn't lock the app out of updates. No copy is kept
+outside the secrets. To replace it, run `scripts/bootstrap-play-secrets --new-upload-key`, then
+request an upload key reset in Play Console with the certificate it writes.
+
+**One-time setup:**
+
+1. In a Google Cloud project, enable the Google Play Android Developer API and create a service
+   account with no project roles and a JSON key.
+2. In Play Console > Users and permissions, invite the service account's email with access to Horde
+   alone: view app information, and release apps to testing tracks.
+3. Run `scripts/bootstrap-play-secrets`. With no JSON file it makes the upload key and sets its two
+   secrets.
+4. Upload the first build by hand, since Google's API only takes builds for an app that already has
+   one ([Edits](https://developers.google.com/android-publisher/edits)): run
+   `gh workflow run package-android.yml`, then release the `.aab` in its `horde-android` artifact
+   under Play Console > Internal testing, keeping the app signing key Google generates.
+5. Run `scripts/bootstrap-play-secrets <key.json>`. It checks that the service account can edit the
+   app, keeps the upload key and sets the third secret. Delete the JSON file afterwards.
+
+`gh workflow run package-android.yml` builds `main` with the real upload key and keeps the bundle
+and the APK as the run's artifact, on no release and not on Play. `just package-android` does the
+same with a throwaway key, as `package android` does on every PR that changes the packaging.
 
 ## Installing and updating
 

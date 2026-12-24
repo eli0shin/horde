@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+PACKAGE = "com.eli0shin.horde"
+TRACK = "internal"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+API = "https://androidpublisher.googleapis.com"
+SCOPE = "https://www.googleapis.com/auth/androidpublisher"
+SECRET = "PLAY_SERVICE_ACCOUNT_JSON"
+
+
+class PlayError(Exception):
+    pass
+
+
+def request(method, url, *, token=None, body=None, content_type="application/json", timeout=120):
+    headers = {"Content-Type": content_type}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    call = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(call, timeout=timeout) as response:
+            answer = response.read()
+    except urllib.error.HTTPError as e:
+        with e:
+            raise PlayError(f"HTTP {e.code}: {error_message(e.read())}") from None
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise PlayError(f"no answer from {urllib.parse.urlsplit(url).netloc}: {e}") from None
+    return json.loads(answer) if answer.strip() else {}
+
+
+def error_message(body):
+    try:
+        answer = json.loads(body)
+        error = answer["error"]
+        return error["message"] if isinstance(error, dict) else answer.get("error_description", error)
+    except (ValueError, KeyError, TypeError):
+        return body.decode(errors="replace")[:500]
+
+
+def service_account(text):
+    try:
+        account = json.loads(text)
+        if account["type"] == "service_account" and account["client_email"] and account["private_key"]:
+            return account
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise PlayError(f"{SECRET} isn't a service account's JSON key")
+
+
+def sign(private_key, message):
+    with tempfile.NamedTemporaryFile("w", suffix=".pem") as key:
+        key.write(private_key)
+        key.flush()
+        signed = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", key.name], input=message, capture_output=True
+        )
+    if signed.returncode != 0:
+        raise PlayError("the service account's private key doesn't sign")
+    return signed.stdout
+
+
+def access_token(account):
+    def encode(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+    now = int(time.time())
+    claims = {"iss": account["client_email"], "scope": SCOPE, "aud": TOKEN_URL, "iat": now, "exp": now + 3600}
+    message = b".".join(encode(json.dumps(part).encode()) for part in ({"alg": "RS256", "typ": "JWT"}, claims))
+    assertion = message + b"." + encode(sign(account["private_key"], message))
+    form = {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion.decode()}
+    answer = request(
+        "POST",
+        TOKEN_URL,
+        body=urllib.parse.urlencode(form).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    return answer["access_token"]
+
+
+class Edit:
+    def __init__(self, token):
+        self.token = token
+        self.app = f"/androidpublisher/v3/applications/{PACKAGE}/edits"
+        self.id = self.call("POST", "", {})["id"]
+
+    def call(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        return request(method, f"{API}{self.app}{path}", token=self.token, body=data)
+
+    def upload(self, bundle):
+        url = f"{API}/upload{self.app}/{self.id}/bundles?uploadType=media"
+        answer = request(
+            "POST", url, token=self.token, body=bundle, content_type="application/octet-stream", timeout=600
+        )
+        return answer["versionCode"]
+
+    def release(self, code, status):
+        releases = [{"versionCodes": [str(code)], "status": status}]
+        self.call("PUT", f"/{self.id}/tracks/{TRACK}", {"track": TRACK, "releases": releases})
+        self.call("POST", f"/{self.id}:commit")
+
+    def discard(self):
+        self.call("DELETE", f"/{self.id}")
+
+
+def upload(token, bundle):
+    edit = Edit(token)
+    code = edit.upload(bundle)
+    try:
+        edit.release(code, "completed")
+        return code, "completed"
+    except PlayError as e:
+        # Until Play has published an app once, its API may take only draft releases.
+        if "draft app" not in str(e):
+            raise
+    edit.release(code, "draft")
+    return code, "draft"
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="scripts/play-upload",
+        description=f"Release an app bundle to {PACKAGE}'s {TRACK} testing track on Google Play, "
+        f"signed in with the service account key in {SECRET}.",
+    )
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--check", action="store_true", help="only check that the service account can edit the app")
+    what.add_argument("aab", nargs="?", type=Path)
+    args = parser.parse_args()
+    try:
+        token = access_token(service_account(os.environ.get(SECRET, "")))
+        if args.check:
+            Edit(token).discard()
+            print(f"play-upload: the service account can edit {PACKAGE}", file=sys.stderr)
+            return
+        code, status = upload(token, args.aab.read_bytes())
+    except PlayError as e:
+        sys.exit(f"play-upload: {e}")
+    print(f"play-upload: {PACKAGE} ({code}) is on the {TRACK} track, {status}", file=sys.stderr)
+    print(f"status={status}")
+
+
+if __name__ == "__main__":
+    main()

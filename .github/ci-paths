@@ -6,6 +6,7 @@ app = linux linux-e2e macos macos-e2e ios darwin android
 scripts/ci-affected                                 all
 
 .github/workflows/changeset-check.yml               none
+.github/workflows/package-android.yml               none
 .github/workflows/package-linux.yml                 none
 .github/workflows/package-macos.yml                 none
 .github/workflows/prebuild-ghostty-vt.yml           none
@@ -35,6 +36,8 @@ scripts/bundle-android                              android
 scripts/android-apk-artifact                        android
 scripts/android-env                                 android
 scripts/android-emulator                            android
+scripts/play-upload                                 linux
+scripts/play_upload_test.py                         linux
 scripts/ios-sdk                                     ios
 scripts/darwin-sdk                                  darwin
 scripts/rerun-unacquired                            linux

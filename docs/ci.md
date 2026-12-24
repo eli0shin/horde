@@ -191,7 +191,7 @@ when none of its three parts runs. `just test-build` runs for the tests or the s
 and the other jobs start when it's done.
 
 The `changeset check` and the version PR's `version check` aren't in `ci.yml` and run as before.
-`package linux` and `package macos` keep their own `paths` filters.
+`package linux`, `package macos` and `package android` keep their own `paths` filters.
 
 ### Measured
 
