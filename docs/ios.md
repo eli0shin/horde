@@ -72,12 +72,13 @@ desktop. The tab shown scrolls into view in the frame it shows.
 mockups). The layout follows the phone as it opens, closes and turns, from where iOS 27.1 puts bars of its own.
 - **The strip at the side** (closed, open in landscape, and in Split View, on whichever side iOS puts it): the key bar
   is a column in the strip, centered under the clock and as wide as the battery's ring, and nothing is at the bottom.
-  The terminal takes the bar's lines and widens up to the column. From the bottom up the keys are the keyboard button,
-  ↓, ↑, ⌃G, ctrl, esc, tab, →, ←, cmd, shift, end, opt, share and paste; those that don't fit scroll into view above
-  the keyboard button, which stays put. The keys fill the column up to the battery, touching it: the top one is cut
-  off when there are more, and open in landscape they stand a little further apart. With the arrow for location
-  showing, iOS draws the battery a little lower, over the top key, and that's fine too (ticket 167). The column stands
-  on the on-screen keyboard while it's up, and stays the same size at every zoom, as the strip does. A hardware
+  The terminal takes the bar's lines and widens up to the column. The keyboard button is at the bottom and stays put;
+  the keys go up from it in the bottom bar's order, the bar's leftmost lowest. Keys that don't fit carry on up behind
+  the battery and clock, which iOS draws over them, to the top of the screen, with no cut-off. Dragging down brings
+  them out, until the topmost is 15 points below the battery (ticket 168). Open in landscape with the keyboard down
+  they stand a little further apart, so the top one touches the battery. With the arrow for location showing, iOS draws
+  the battery about 10 points lower. The column stands on the on-screen keyboard while it's up, and goes back to its
+  first keys whenever the keyboard comes or goes. It stays the same size at every zoom, as the strip does. A hardware
   keyboard hides it, and the terminal keeps its width.
 - **The strip along the top** (open in portrait): the top bar is centered on the clock's line, the machine's name just
   left of the time, and the terminal starts right below it. The key bar stays at the bottom.

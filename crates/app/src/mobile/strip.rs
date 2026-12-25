@@ -10,6 +10,8 @@ const GAP: f32 = 4.0;
 const GAP_LEAST: f32 = 3.0;
 const GAP_MOST: f32 = 6.0;
 const FOOT: f32 = 20.0;
+/// How far under the battery the top key can be pulled.
+const CLEAR: f32 = 15.0;
 /// Where iOS starts a bar of its own under the clock and battery: closed, below the camera too, and
 /// open in landscape. Anywhere else at the side it shows neither.
 const UNDER_CLOSED: f32 = 174.0;
@@ -28,7 +30,10 @@ pub enum Strip {
     Side {
         side: Side,
         edge: f32,
+        /// Where the battery ends, or iOS's own bar would start.
         top: f32,
+        /// How far under `top` the top key can be pulled.
+        clear: f32,
         bottom: f32,
     },
     Top {
@@ -48,16 +53,16 @@ pub struct Reported {
     pub top_bar: [f32; 4],
 }
 
-/// Where the keys start when iOS's own bar would start at `bar`.
+/// Where the battery ends when iOS's own bar would start at `bar`, if it's above that bar.
 // iOS doesn't say where the battery ends: these are from screenshots of Eli's phone, on 5G. An
 // arrow for location above the clock moves it about 10 lower, over the top key, which is fine.
-fn under_battery(bar: f32) -> f32 {
+fn battery(bar: f32) -> Option<f32> {
     if (bar - UNDER_CLOSED).abs() < 1.0 {
-        445.0 / 3.0
+        Some(445.0 / 3.0)
     } else if (bar - UNDER_LANDSCAPE).abs() < 1.0 {
-        287.0 / 3.0
+        Some(287.0 / 3.0)
     } else {
-        bar
+        None
     }
 }
 
@@ -80,10 +85,12 @@ impl Strip {
             Side::Right => (right, safe_right),
         };
         let within = inset <= 0.0 || edge + COLUMN <= inset;
+        let (top, clear) = battery(top).map_or((top, 0.0), |battery| (battery, CLEAR));
         (safe_top <= 0.0 && edge > 0.0 && within).then_some(Strip::Side {
             side,
             edge,
-            top: under_battery(top),
+            top,
+            clear,
             bottom: if bottom > safe_bottom { bottom } else { FOOT },
         })
     }
@@ -107,18 +114,14 @@ impl Strip {
     }
 }
 
-/// The gap between keys, and how tall the ones above the keyboard button stand, for `keys` of them
-/// in a column `height` tall: those that don't fit are scrolled to, the top one shown cut off.
-pub fn stack(height: f32, keys: usize) -> (f32, f32) {
-    let above = (height - KEY).max(0.0);
-    let tight = above / keys as f32 - KEY;
-    let gap = if (GAP_LEAST..=GAP_MOST).contains(&tight) {
+/// The gap between `keys` keys above the keyboard button in a column `height` tall.
+pub fn gap(height: f32, keys: usize) -> f32 {
+    let tight = (height - KEY) / keys as f32 - KEY;
+    if (GAP_LEAST..=GAP_MOST).contains(&tight) {
         tight
     } else {
         GAP
-    };
-    let all = keys as f32 * (KEY + gap);
-    (gap, (above.min(all) - gap).max(0.0))
+    }
 }
 
 #[cfg(test)]
@@ -146,14 +149,15 @@ mod tests {
         })
     }
 
-    fn side(strip: Option<Strip>) -> (Side, [f32; 3]) {
+    fn side(strip: Option<Strip>) -> (Side, [f32; 4]) {
         match strip {
             Some(Strip::Side {
                 side,
                 edge,
                 top,
+                clear,
                 bottom,
-            }) => (side, [edge, top, bottom].map(f32::round)),
+            }) => (side, [edge, top, clear, bottom].map(f32::round)),
             other => panic!("{other:?}"),
         }
     }
@@ -181,20 +185,20 @@ mod tests {
     #[test]
     fn closed_the_column_stands_under_the_clock_and_the_shell_runs_up_to_it() {
         let strip = closed();
-        assert_eq!(side(strip), (Side::Right, [28.0, 148.0, 20.0]));
+        assert_eq!(side(strip), (Side::Right, [28.0, 148.0, 15.0, 20.0]));
         let [top, right, bottom, left] = strip.unwrap().room([0.0, 84.0, 34.0, 0.0], 1.0);
         assert_eq!((top, bottom, left), (0.0, 34.0, 0.0));
         assert!((466.0 - right - 397.667).abs() < 0.01, "{right}");
-        let (gap, keys) = stack(678.0 - 148.0 - 20.0, KEYS);
-        assert_eq!((gap, keys + gap + KEY), (GAP, 510.0), "up to the battery");
+        assert_eq!(gap(678.0 - 148.0 - 20.0, KEYS), GAP);
     }
 
     #[test]
-    fn open_in_landscape_every_key_shows_up_to_the_battery() {
-        assert_eq!(side(landscape()), (Side::Right, [28.0, 96.0, 20.0]));
-        let (gap, keys) = stack(669.0 - 96.0 - 20.0, KEYS);
+    fn open_in_landscape_the_keys_spread_up_to_the_battery() {
+        assert_eq!(side(landscape()), (Side::Right, [28.0, 96.0, 15.0, 20.0]));
+        let gap = gap(669.0 - 96.0 - 20.0, KEYS);
         assert!((GAP..GAP + 1.5).contains(&gap), "{gap}");
-        assert!((keys + gap + KEY - 553.0).abs() < 0.01, "{keys}");
+        let all = KEY + KEYS as f32 * (KEY + gap);
+        assert!((all - 553.0).abs() < 0.01, "{all}");
     }
 
     #[test]
@@ -206,7 +210,7 @@ mod tests {
             [27.667, 82.0, 40.667, 350.0],
             [84.0, 29.0, 576.667, 38.0],
         );
-        assert_eq!(side(left), (Side::Left, [28.0, 82.0, 20.0]));
+        assert_eq!(side(left), (Side::Left, [28.0, 82.0, 0.0, 20.0]));
         let room = left.unwrap().room([0.0, 0.0, 34.0, 84.0], 1.0);
         assert!((room[3] - 68.334).abs() < 0.01, "{room:?}");
         let right = reported(
@@ -216,7 +220,7 @@ mod tests {
             [609.667, 2.333, 40.667, 381.667],
             [17.333, 29.0, 576.667, 38.0],
         );
-        assert_eq!(side(right), (Side::Right, [28.0, 2.0, 82.0]));
+        assert_eq!(side(right), (Side::Right, [28.0, 2.0, 0.0, 82.0]));
     }
 
     #[test]
@@ -228,9 +232,8 @@ mod tests {
             [27.667, 16.0, 40.667, 619.0],
             [16.0, 29.0, 437.0, 38.0],
         );
-        assert_eq!(side(left), (Side::Left, [28.0, 16.0, 20.0]));
-        let (gap, keys) = stack(669.0 - 16.0 - 20.0, KEYS);
-        assert_eq!((gap, keys), (GAP, 14.0 * 36.0 - 4.0), "no wider apart");
+        assert_eq!(side(left), (Side::Left, [28.0, 16.0, 0.0, 20.0]));
+        assert_eq!(gap(669.0 - 16.0 - 20.0, KEYS), GAP, "no wider apart");
     }
 
     #[test]
@@ -301,19 +304,16 @@ mod tests {
     }
 
     #[test]
-    fn keys_that_do_not_fit_fill_the_column() {
-        for height in [100.0, 200.0, 333.0] {
-            let (gap, keys) = stack(height, KEYS);
-            assert_eq!((gap, keys + gap + KEY), (GAP, height));
+    fn keys_that_do_not_fit_stand_no_closer() {
+        for height in [20.0, 100.0, 200.0, 333.0] {
+            assert_eq!(gap(height, KEYS), GAP);
         }
-        assert_eq!(stack(36.0, KEYS).1, 0.0, "the keyboard button alone");
-        assert_eq!(stack(20.0, KEYS).1, 0.0);
     }
 
     #[test]
     fn keys_that_nearly_fit_stand_closer() {
-        let (gap, keys) = stack(525.0, KEYS);
+        let gap = gap(525.0, KEYS);
         assert!((GAP_LEAST..GAP).contains(&gap), "{gap}");
-        assert!((keys + gap + KEY - 525.0).abs() < 0.01, "{keys}");
+        assert!((KEY + KEYS as f32 * (KEY + gap) - 525.0).abs() < 0.01);
     }
 }

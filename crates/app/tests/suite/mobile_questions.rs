@@ -1068,6 +1068,7 @@ fn on_a_duo_the_key_column_answers_beside_the_popup() {
             side,
             edge: 27.667,
             top: 148.333,
+            clear: 15.0,
             bottom: 20.0,
         };
         rt.update(|s, _| s.mobile_strip(Some(strip)));

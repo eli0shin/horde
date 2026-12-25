@@ -2492,8 +2492,8 @@ const DUO_CLOSED: (f32, f32) = (466.0, 678.0);
 const DUO_PORTRAIT: (f32, f32) = (669.0, 951.0);
 const DUO_LANDSCAPE: (f32, f32) = (951.0, 669.0);
 const COLUMN_FROM_BOTTOM: [&str; 15] = [
-    "keyboard", "down", "up", "prefix", "ctrl", "esc", "tab", "right", "left", "cmd", "shift",
-    "end", "opt", "share", "paste",
+    "keyboard", "esc", "ctrl", "opt", "cmd", "prefix", "tab", "shift", "end", "left", "up", "down",
+    "right", "paste", "share",
 ];
 
 fn close_duo(rt: &mut Runtime<State>) {
@@ -2503,6 +2503,7 @@ fn close_duo(rt: &mut Runtime<State>) {
         side: Side::Right,
         edge: 27.667,
         top: 148.333,
+        clear: 15.0,
         bottom: 20.0,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
@@ -2552,11 +2553,6 @@ fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
     let name = placed(&rt, "tab-machine");
     assert!(near(name[0] + name[2], column[0] - 10.0), "{name:?}");
 
-    let viewport = placed(&rt, "keybar-keys");
-    assert!(
-        near(viewport[1], 148.333),
-        "up to the battery: {viewport:?}"
-    );
     let mut under = 678.0 - 20.0;
     for (i, key) in COLUMN_FROM_BOTTOM.iter().enumerate() {
         let key = placed(&rt, &format!("keybar-{key}"));
@@ -2568,15 +2564,12 @@ fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
             near(key[0], column[0]) && near(key[2], column[2]),
             "{i}: {key:?}"
         );
-        let (whole, part) = (key[1] >= viewport[1], key[1] + key[3] > viewport[1]);
-        let shown = (i < 14, i < 15);
-        assert_eq!((whole, part), shown, "{}: {key:?}", COLUMN_FROM_BOTTOM[i]);
         under = key[1] - 4.0;
     }
 }
 
 #[test]
-fn on_an_open_duo_in_landscape_every_key_shows_and_the_top_one_touches_the_battery() {
+fn on_an_open_duo_in_landscape_the_top_key_touches_the_battery_and_pulls_clear_of_it() {
     for steps in [-1, 0, 3] {
         let (mut rt, _, _) = runtime_at(&format!("duo-landscape{steps}"), DUO_LANDSCAPE);
         rt.update(|s, _| s.zoom_by(steps));
@@ -2585,6 +2578,7 @@ fn on_an_open_duo_in_landscape_every_key_shows_and_the_top_one_touches_the_batte
             side: Side::Right,
             edge: 27.667,
             top: 95.667,
+            clear: 15.0,
             bottom: 20.0,
         };
         rt.update(|s, _| s.mobile_strip(Some(strip)));
@@ -2600,31 +2594,46 @@ fn on_an_open_duo_in_landscape_every_key_shows_and_the_top_one_touches_the_batte
             assert!(near(gap, 5.238), "{steps}: {gap}");
             assert!(near(pair[1][3], 32.0), "{steps}: {pair:?}");
         }
+        let zoom = rt.state.zoom();
+        swipe(
+            &mut rt,
+            7,
+            (900.0 / zoom, 300.0 / zoom),
+            (0.0, 200.0 / zoom),
+        );
+        frames(&mut rt, 60);
+        let share = on_screen(&rt, "keybar-share");
+        assert!(near(share[1], 95.667 + 15.0), "{steps}: {share:?}");
     }
 }
 
 #[test]
-fn the_duos_key_column_scrolls_to_the_rest_under_its_keyboard_button() {
-    let (mut rt, _, _) = runtime_at("duo-scroll", DUO_CLOSED);
-    close_duo(&mut rt);
-    rt.state.take_mobile_requests();
-    let viewport = placed(&rt, "keybar-keys");
-    let button = placed(&rt, "keybar-keyboard");
-    let from = (viewport[0] + 20.0, viewport[1] + 100.0);
-    swipe(&mut rt, 7, from, (0.0, 200.0));
-    frames(&mut rt, 60);
-    let paste = placed(&rt, "keybar-paste");
-    assert!(
-        near(paste[1], viewport[1]),
-        "{paste:?} at the top of {viewport:?}"
-    );
-    assert_eq!(placed(&rt, "keybar-keyboard"), button, "it stays put");
-    assert!(rt.state.take_mobile_requests().is_empty(), "no key sent");
-    tap(&mut rt, "keybar-paste");
-    assert!(matches!(
-        &rt.state.take_mobile_requests()[..],
-        [Request::Paste(_)]
-    ));
+fn the_duos_keys_go_up_to_the_top_of_the_screen_and_pull_clear_of_the_battery() {
+    for keyboard in [0.0, 300.0] {
+        let (mut rt, _, _) = runtime_at(&format!("duo-scroll{keyboard}"), DUO_CLOSED);
+        close_duo(&mut rt);
+        rt.set_keyboard_inset(keyboard);
+        frames(&mut rt, 3);
+        rt.state.take_mobile_requests();
+        let viewport = placed(&rt, "keybar-keys");
+        let button = placed(&rt, "keybar-keyboard");
+        assert!(near(viewport[1], 0.0), "{keyboard}: {viewport:?}");
+        assert!(
+            near(viewport[1] + viewport[3], button[1] - 4.0),
+            "{keyboard}: {viewport:?}"
+        );
+        swipe(&mut rt, 7, (420.0, 200.0), (0.0, 400.0));
+        frames(&mut rt, 60);
+        let share = placed(&rt, "keybar-share");
+        assert!(near(share[1], 148.333 + 15.0), "{keyboard}: {share:?}");
+        assert_eq!(placed(&rt, "keybar-keyboard"), button, "it stays put");
+        assert!(rt.state.take_mobile_requests().is_empty(), "no key sent");
+        tap(&mut rt, "keybar-share");
+        assert!(matches!(
+            &rt.state.take_mobile_requests()[..],
+            [Request::Share(_)]
+        ));
+    }
 }
 
 #[test]
@@ -2638,12 +2647,30 @@ fn the_duos_key_column_stands_on_the_keyboard() {
     let button = placed(&rt, "keybar-keyboard");
     assert!(near(button[1] + button[3], 378.0 - 4.0), "{button:?}");
     assert_eq!(label(&rt, "keybar-keyboard"), "hide keyboard");
-    let down = placed(&rt, "keybar-down");
-    assert!(near(down[1] + down[3], button[1] - 4.0), "{down:?}");
-    let viewport = placed(&rt, "keybar-keys");
-    assert!(near(viewport[1], 148.333), "{viewport:?}");
+    let esc = placed(&rt, "keybar-esc");
+    assert!(near(esc[1] + esc[3], button[1] - 4.0), "{esc:?}");
     let content = placed(&rt, "mobile-content");
     assert!(near(content[1] + content[3], 378.0), "{content:?}");
+}
+
+#[test]
+fn the_duos_column_goes_back_to_its_first_keys_when_the_keyboard_comes_or_goes() {
+    let (mut rt, _, _) = runtime_at("duo-back", DUO_CLOSED);
+    close_duo(&mut rt);
+    for inset in [300.0, 336.0, 0.0] {
+        let before = placed(&rt, "keybar-esc");
+        swipe(&mut rt, 7, (420.0, 200.0), (0.0, 30.0));
+        frames(&mut rt, 60);
+        let scrolled = placed(&rt, "keybar-esc");
+        assert!(scrolled[1] > before[1] + 10.0, "{before:?} {scrolled:?}");
+        rt.set_keyboard_inset(inset);
+        frames(&mut rt, 2);
+        let (esc, button) = (placed(&rt, "keybar-esc"), placed(&rt, "keybar-keyboard"));
+        assert!(
+            near(esc[1] + esc[3], button[1] - 4.0),
+            "{inset}: {esc:?} above {button:?}"
+        );
+    }
 }
 
 #[test]
@@ -2745,7 +2772,7 @@ fn zoomed_the_duos_terminal_still_ends_at_the_column_the_top_bar_and_the_keyboar
         );
         let area = rt.state.model.geometry().area;
         assert!(near(area.w * zoom, 397.667), "{zoom}: {area:?}");
-        for (key, bottom) in [("keyboard", 658.0), ("down", 622.0)] {
+        for (key, bottom) in [("keyboard", 658.0), ("esc", 622.0)] {
             let key = on_screen(&rt, &format!("keybar-{key}"));
             assert!(
                 near(key[0], 397.667) && near(key[2], 40.667),
@@ -2756,10 +2783,7 @@ fn zoomed_the_duos_terminal_still_ends_at_the_column_the_top_bar_and_the_keyboar
                 "{zoom}: {key:?}"
             );
         }
-        assert!(
-            near(on_screen(&rt, "keybar-keys")[1], 148.333),
-            "{zoom}: up to the battery"
-        );
+        assert!(near(on_screen(&rt, "keybar-keys")[1], 0.0), "{zoom}");
 
         rt.set_keyboard_inset(300.0);
         frames(&mut rt, 3);

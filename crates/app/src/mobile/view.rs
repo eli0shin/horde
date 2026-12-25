@@ -145,20 +145,8 @@ fn blue() -> rune::Color {
 }
 
 struct Keys {
-    esc: El,
-    ctrl: El,
-    opt: El,
-    cmd: El,
-    prefix: El,
-    tab: El,
-    shift: El,
-    end: El,
-    left: El,
-    up: El,
-    down: El,
-    right: El,
-    paste: El,
-    share: Option<El>,
+    /// The first is the bottom bar's leftmost and the column's bottom one.
+    keys: Vec<El>,
     toggle: El,
 }
 
@@ -213,25 +201,30 @@ fn keys(
     } else {
         icon("keybar-keyboard", "show keyboard", &icons::KEYBOARD)
     };
-    Keys {
-        esc: named("keybar-esc", "esc", Key::Escape),
+    let mut keys = vec![
+        named("keybar-esc", "esc", Key::Escape),
         ctrl,
         opt,
         cmd,
         prefix,
-        tab: named("keybar-tab", "tab", Key::Tab),
+        named("keybar-tab", "tab", Key::Tab),
         shift,
-        end: named("keybar-end", "end", Key::End),
-        left: named("keybar-left", "←", Key::Left),
-        up: named("keybar-up", "↑", Key::Up),
-        down: named("keybar-down", "↓", Key::Down),
-        right: named("keybar-right", "→", Key::Right),
-        paste: icon("keybar-paste", "paste", &icons::PASTE)
+        named("keybar-end", "end", Key::End),
+        named("keybar-left", "←", Key::Left),
+        named("keybar-up", "↑", Key::Up),
+        named("keybar-down", "↓", Key::Down),
+        named("keybar-right", "→", Key::Right),
+        icon("keybar-paste", "paste", &icons::PASTE)
             .on_press_tx(|s: &mut State, tx| s.mobile_paste(tx.focused())),
-        share: (!matches!(s.model.mode(), model::Mode::Popup(_))).then(|| {
+    ];
+    if !matches!(s.model.mode(), model::Mode::Popup(_)) {
+        keys.push(
             icon("keybar-share", "send a photo or file", &icons::SHARE)
-                .on_press(|s: &mut State| s.mobile_share())
-        }),
+                .on_press(|s: &mut State| s.mobile_share()),
+        );
+    }
+    Keys {
+        keys,
         toggle: toggle
             .on_press_tx(move |s: &mut State, tx| s.mobile_keyboard_button(!up, tx.focused())),
     }
@@ -260,9 +253,7 @@ pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
                         .px(6.0)
                         .gap(6.0)
                         .items_center()
-                        .children([k.esc, k.ctrl, k.opt, k.cmd, k.prefix, k.tab, k.shift])
-                        .children([k.end, k.left, k.up, k.down, k.right, k.paste])
-                        .children(k.share),
+                        .children(k.keys),
                 ),
         )
         .child(
@@ -279,11 +270,12 @@ const ABOVE_KEYBOARD: f32 = 4.0;
 
 /// The same size on screen at every zoom, as the strip it stands in is.
 fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option<El> {
-    use super::strip::{COLUMN, KEY, KEYS, stack};
+    use super::strip::{COLUMN, KEY, KEYS, gap};
     let Strip::Side {
         side,
         edge,
         top,
+        clear,
         bottom,
     } = strip
     else {
@@ -295,8 +287,8 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
         bottom
     };
     let (_, vh) = s.window_points();
-    let height = (vh - top - bottom).max(KEY);
-    let (gap, stacked) = stack(height, KEYS);
+    let gap = gap(vh - top - bottom, KEYS);
+    let height = (vh - bottom).max(KEY);
     let size = 1.0 / s.zoom();
     let cap = |key: El| key.size(COLUMN * size, KEY * size).radius(8.0 * size);
     let k = keys(s, mobile, keyboard > 0.0, size, cap);
@@ -313,18 +305,17 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
             .gap(gap * size)
             .justify_end()
             .preserve_focus_on_press(true)
+            .on_layout_tx(|_: &mut State, _, tx| tx.scroll_to_bottom_instant("keybar-keys"))
             .child(
                 col()
                     .key("keybar-keys")
                     .w_full()
                     .min_h(0.0)
-                    .max_h(stacked * size)
+                    .max_h((height - KEY - gap).max(0.0) * size)
                     .gap(gap * size)
+                    .pt((top + clear) * size)
                     .scroll(rune::ScrollSpec::stick_bottom())
-                    .child(k.paste)
-                    .children(k.share)
-                    .children([k.opt, k.end, k.shift, k.cmd, k.left, k.right])
-                    .children([k.tab, k.esc, k.ctrl, k.prefix, k.up, k.down]),
+                    .children(k.keys.into_iter().rev()),
             )
             .child(k.toggle),
     )
