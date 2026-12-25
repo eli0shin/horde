@@ -36,9 +36,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
-        if (!isChangingConfigurations()) {
-            view.leave();
-        }
+        view.leave();
         super.onStop();
     }
 

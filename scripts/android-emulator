@@ -240,6 +240,7 @@ leave() {
 come_back() {
     adb shell am start -n "$app/.MainActivity" >/dev/null || die 'the app did not come back'
     wait_for 'the same terminal to take the size of the app again' 30 phone_core_attached
+    wait_for 'the app to be in front' 20 in_front
     shot "$1"
 }
 
@@ -275,30 +276,43 @@ wait_for 'the terminal to get narrower' 30 upright
 [[ $(adb shell pidof "$app") == "$pid" ]] || fail 'turning the phone restarted the app'
 mark turned
 
-say 'a program opens a link'
-opened() { [[ $(phone_core_label herdr.opened) == drive-1 ]]; }
+opened() { [[ $(phone_core_label herdr.opened) == "$1" ]]; }
 elsewhere() {
     local top
     top=$(adb shell dumpsys activity activities | grep topResumedActivity)
     [[ -n $top && $top != *"$app"* ]]
 }
-hcx label "$terminal" 'herdr.open_url=drive-1 https://example.com/' >/dev/null || fail 'labelling the terminal failed'
-wait_for 'the app to say it opened the link' 20 opened
-wait_for 'the link in a browser' 30 elsewhere
+open_link() {
+    say 'a program opens a link'
+    hcx label "$terminal" "herdr.open_url=$1 https://example.com/" >/dev/null || fail 'labelling the terminal failed'
+    wait_for 'the app to say it opened the link' 20 opened "$1"
+    wait_for 'the link in a browser' 30 elsewhere
+}
+open_link drive-1
 shot 07-link
+wait_for 'the terminal to get its size back' 20 phone_core_detached
 come_back 08-back-from-the-link
 mark link
 
-adb logcat -d >"$out/logcat-1.txt"
+# The browser's process is new again, so Android hasn't stopped the app yet when Home is pressed.
+adb shell am force-stop org.chromium.webview_shell
+open_link drive-2
+say 'pressing Home before the app is back from the browser'
+adb shell "am start -n $app/.MainActivity >/dev/null; input keyevent HOME"
+wait_for 'the terminal to get its size back' 20 phone_core_detached
+come_back 09-back-after-home
+mark home-on-the-way-back
+
 leave 'Android ends its process'
 process_ended() {
     adb shell am kill "$app"
     [[ -z $(adb shell pidof "$app") ]]
 }
 wait_for 'Android to end the process' 45 process_ended
+adb logcat -d -b default,events >"$out/logcat-1.txt"
 launch 2
 wait_for 'the same terminal to take the size of the app again' 30 phone_core_attached
-shot 09-launched-again
+shot 10-launched-again
 mark launched-again
 
 # Last, since the core keeps the size of a viewer whose network went without a goodbye.
@@ -316,7 +330,7 @@ answers() {
     phone_core_shows '$ z'
 }
 wait_for 'the terminal to hear typing over the new network' 20 answers
-shot 10-on-cellular
+shot 11-on-cellular
 mark finished
 
 ((${#failures[@]} == 0))

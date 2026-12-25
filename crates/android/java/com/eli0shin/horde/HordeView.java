@@ -48,6 +48,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable wake = this::nativeWake;
     private final Runnable timer = this::nativeWake;
+    private final Activity activity;
     private final Picker picker;
     private boolean frameScheduled;
     private boolean keyboardShown;
@@ -57,6 +58,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     HordeView(Activity context, Picker picker) {
         super(context);
+        activity = context;
         this.picker = picker;
         settings = new SettingsScreens(context);
         setFocusable(true);
@@ -91,7 +93,9 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     }
 
     void leave() {
-        nativeLeave(SystemClock.elapsedRealtime());
+        if (!activity.isChangingConfigurations()) {
+            nativeLeave(SystemClock.elapsedRealtime());
+        }
     }
 
     void back() {
@@ -150,6 +154,17 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     private float density() {
         return getResources().getDisplayMetrics().density;
+    }
+
+    // Android never stops an activity that Home covers before it has resumed, but it still hides the window.
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE) {
+            back();
+        } else {
+            leave();
+        }
     }
 
     @Override
