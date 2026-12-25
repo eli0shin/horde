@@ -32,7 +32,7 @@ pub fn place(s: &State, cx: &Cx<State>) -> Place {
             height: (vh - 2.0 * OFFSET).max(120.0),
         };
     }
-    let [top, _, _, _] = cx.safe_area();
+    let [top, _, _, _] = crate::mobile::view::safe_area(s, cx);
     let [_, right, _, left] = crate::mobile::view::room(s, cx);
     let below = crate::mobile::view::below(s, cx);
     let (vw, vh) = s.view_size();

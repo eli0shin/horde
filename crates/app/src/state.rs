@@ -865,7 +865,7 @@ impl State {
 
     fn top_bar_with(&self, column: f32, scale: f32, gaps: usize) -> TopBar {
         let strip = self.mobile.as_ref().and_then(|mobile| mobile.strip);
-        if let Some(bar) = strip.and_then(crate::mobile::Strip::top_bar) {
+        if let Some(bar) = strip.and_then(|strip| strip.top_bar(self.zoom())) {
             return bar;
         }
         TopBar::over(

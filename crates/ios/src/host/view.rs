@@ -638,7 +638,7 @@ define_class!(
             let safe = super::strip::insets(self.safeAreaInsets());
             super::with_host(|host| {
                 let strip = host.layer.runtime().state.mobile().and_then(|mobile| mobile.strip);
-                let [_, _, _, left] = strip.map_or(safe, |strip| strip.room(safe));
+                let [_, _, _, left] = strip.map_or(safe, |strip| strip.room(safe, 1.0));
                 let x = at.x as f32 - left;
                 host.layer
                     .runtime_mut()

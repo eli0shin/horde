@@ -75,7 +75,8 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   bottom. The terminal takes the bar's lines and widens up to the column, less the edge of the blurred pill iOS draws behind the clock. From the bottom up the keys are the
   keyboard button, ↓, ↑, ctrl, esc, tab, ⌃G, →, ←, cmd, shift, end, opt, share and paste; those that don't fit under
   the clock scroll into view above the keyboard button, which stays put. The column stands on the on-screen keyboard
-  while it's up. A hardware keyboard hides it, and the terminal keeps its width.
+  while it's up, and stays the same size at every zoom, as the strip does. A hardware keyboard hides it, and the
+  terminal keeps its width.
 - **The strip along the top** (open in portrait): the top bar is centered on the clock's line, the machine's name just
   left of the time, and the terminal starts right below it. The key bar stays at the bottom.
 

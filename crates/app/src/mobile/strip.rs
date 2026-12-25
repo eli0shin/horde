@@ -20,8 +20,8 @@ pub enum Side {
     Right,
 }
 
-/// The part of the screen an iPhone Duo keeps for its clock and battery, in points from the
-/// window's edges.
+/// The part of the screen an iPhone Duo keeps for its clock and battery, in the window's points,
+/// which Horde's zoom doesn't scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Strip {
     Side {
@@ -31,8 +31,8 @@ pub enum Strip {
         bottom: f32,
     },
     Top {
-        y: f32,
-        height: f32,
+        clock: f32,
+        under: f32,
         right: f32,
     },
 }
@@ -55,10 +55,9 @@ impl Strip {
         let [safe_top, safe_right, safe_bottom, safe_left] = reported.safe;
         let [top, right, _, left] = reported.top_bar;
         if top + BAR <= safe_top && right > left {
-            let y = top + BAR / 2.0 - TOP - PILL / 2.0;
             return Some(Strip::Top {
-                y,
-                height: BAR.max(safe_top - UNDER_PILL - y),
+                clock: top + BAR / 2.0,
+                under: safe_top - UNDER_PILL,
                 right,
             });
         }
@@ -77,26 +76,38 @@ impl Strip {
         })
     }
 
-    pub fn room(self, [top, right, bottom, left]: [f32; 4]) -> [f32; 4] {
+    /// What the shell leaves free at the window's edges, in the points of a view zoomed by `zoom`.
+    pub fn room(self, [top, right, bottom, left]: [f32; 4], zoom: f32) -> [f32; 4] {
+        let [top, right, bottom, left] = [top, right, bottom, left].map(|v| v / zoom);
         match self {
-            Strip::Side { side, edge, .. } => match side {
-                Side::Left => [top, right, bottom, edge + COLUMN + PILL_PAST],
-                Side::Right => [top, edge + COLUMN + PILL_PAST, bottom, left],
-            },
-            Strip::Top { y, .. } => [y, right, bottom, left],
+            Strip::Side { side, edge, .. } => {
+                let taken = (edge + COLUMN + PILL_PAST) / zoom;
+                match side {
+                    Side::Left => [top, right, bottom, taken],
+                    Side::Right => [top, taken, bottom, left],
+                }
+            }
+            Strip::Top { clock, .. } => [bar_top(clock, zoom), right, bottom, left],
         }
     }
 
-    pub fn top_bar(self) -> Option<TopBar> {
+    pub fn top_bar(self, zoom: f32) -> Option<TopBar> {
         match self {
             Strip::Side { .. } => None,
-            Strip::Top { height, .. } => Some(TopBar {
-                height,
-                top: TOP,
-                bottom: height - TOP - PILL,
-            }),
+            Strip::Top { clock, under, .. } => {
+                let height = BAR.max(under / zoom - bar_top(clock, zoom));
+                Some(TopBar {
+                    height,
+                    top: TOP,
+                    bottom: height - TOP - PILL,
+                })
+            }
         }
     }
+}
+
+fn bar_top(clock: f32, zoom: f32) -> f32 {
+    (clock / zoom - TOP - PILL / 2.0).max(0.0)
 }
 
 /// The gap between keys, and how tall the ones above the keyboard button stand, for `keys` of them
@@ -174,7 +185,7 @@ mod tests {
     fn closed_the_column_stands_under_the_clock_and_the_shell_runs_up_to_it() {
         let strip = closed();
         assert_eq!(side(strip), (Side::Right, [28.0, 174.0, 20.0]));
-        let [top, right, bottom, left] = strip.unwrap().room([0.0, 84.0, 34.0, 0.0]);
+        let [top, right, bottom, left] = strip.unwrap().room([0.0, 84.0, 34.0, 0.0], 1.0);
         assert_eq!((top, bottom, left), (0.0, 34.0, 0.0));
         assert!(
             (466.0 - right - 392.167).abs() < 0.01,
@@ -202,7 +213,7 @@ mod tests {
             [84.0, 29.0, 576.667, 38.0],
         );
         assert_eq!(side(left), (Side::Left, [28.0, 82.0, 20.0]));
-        let room = left.unwrap().room([0.0, 0.0, 34.0, 84.0]);
+        let room = left.unwrap().room([0.0, 0.0, 34.0, 84.0], 1.0);
         assert!((room[3] - 73.834).abs() < 0.01, "{room:?}");
         let right = reported(
             (678.0, 466.0),
@@ -236,13 +247,24 @@ mod tests {
             [16.0, 29.0, 509.0, 38.0],
         )
         .unwrap();
-        let Strip::Top { y, height, right } = strip else {
-            panic!("{strip:?}")
-        };
-        assert_eq!(y + TOP + PILL / 2.0, 48.0);
-        assert_eq!((y + height, right), (75.5, 144.0));
-        let bar = strip.top_bar().unwrap();
-        assert_eq!(bar.top + PILL + bar.bottom, bar.height);
+        assert_eq!(
+            strip,
+            Strip::Top {
+                clock: 48.0,
+                under: 75.5,
+                right: 144.0
+            }
+        );
+        for zoom in [0.5, 0.9, 1.0, 1.3, 3.0] {
+            let [y, ..] = strip.room([82.0, 0.0, 34.0, 0.0], zoom);
+            let bar = strip.top_bar(zoom).unwrap();
+            assert!((bar.top + PILL + bar.bottom - bar.height).abs() < 0.01);
+            assert!((y + bar.height) * zoom > 75.4, "{zoom}: under the clock");
+            if zoom < 2.0 {
+                let center = (y + bar.top + PILL / 2.0) * zoom;
+                assert!((center - 48.0).abs() < 0.01, "{zoom}: {center}");
+            }
+        }
     }
 
     #[test]

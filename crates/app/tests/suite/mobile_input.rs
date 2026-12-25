@@ -2512,8 +2512,8 @@ fn open_duo_portrait(rt: &mut Runtime<State>) {
     rt.state.window_sized(DUO_PORTRAIT.0, DUO_PORTRAIT.1);
     rt.set_safe_area([82.0, 0.0, 34.0, 0.0]);
     let strip = Strip::Top {
-        y: 27.5,
-        height: 48.0,
+        clock: 48.0,
+        under: 75.5,
         right: 144.0,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
@@ -2686,10 +2686,66 @@ fn the_layout_follows_the_duo_as_it_opens_and_closes() {
 fn an_ipad_has_no_strip() {
     let (mut rt, _) = runtime("duo-pad");
     let strip = Strip::Top {
-        y: 27.5,
-        height: 48.0,
+        clock: 48.0,
+        under: 75.5,
         right: 144.0,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
     assert_eq!(rt.state.mobile().unwrap().strip, None);
+}
+
+fn on_screen(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    placed(rt, key).map(|v| v * rt.state.zoom())
+}
+
+#[test]
+fn zoomed_the_duos_layout_still_clears_the_clock_and_the_keyboard() {
+    for steps in [-5, -1, 3] {
+        let (mut rt, _, _) = runtime_at(&format!("duo-zoom{steps}"), DUO_CLOSED);
+        rt.update(|s, _| s.zoom_by(steps));
+        close_duo(&mut rt);
+        let zoom = rt.state.zoom();
+        assert_ne!(zoom, 1.0);
+        let content = on_screen(&rt, "mobile-content");
+        assert!(
+            near(content[0] + content[2], 392.167),
+            "{zoom}: {content:?}"
+        );
+        assert!(
+            near(content[1] + content[3], 678.0 - 34.0),
+            "{zoom}: {content:?}"
+        );
+        let area = rt.state.model.geometry().area;
+        assert!(near(area.w * zoom, 392.167), "{zoom}: {area:?}");
+        for (key, bottom) in [("keyboard", 658.0), ("down", 622.0)] {
+            let key = on_screen(&rt, &format!("keybar-{key}"));
+            assert!(
+                near(key[0], 397.667) && near(key[2], 40.667),
+                "{zoom}: {key:?}"
+            );
+            assert!(
+                near(key[1] + key[3], bottom) && near(key[3], 32.0),
+                "{zoom}: {key:?}"
+            );
+        }
+        assert!(
+            on_screen(&rt, "keybar-keys")[1] >= 174.0,
+            "{zoom}: under the clock"
+        );
+
+        rt.set_keyboard_inset(300.0);
+        frames(&mut rt, 3);
+        let button = on_screen(&rt, "keybar-keyboard");
+        assert!(near(button[1] + button[3], 374.0), "{zoom}: {button:?}");
+        let content = on_screen(&rt, "mobile-content");
+        assert!(near(content[1] + content[3], 378.0), "{zoom}: {content:?}");
+        rt.set_keyboard_inset(0.0);
+
+        open_duo_portrait(&mut rt);
+        let name = on_screen(&rt, "tab-machine-name");
+        assert!(near(name[1] + name[3] / 2.0, 48.0), "{zoom}: {name:?}");
+        assert!(name[0] + name[2] <= 669.0 - 143.4, "{zoom}: {name:?}");
+        let pane = on_screen(&rt, &focused_pane_key(&rt));
+        assert!(pane[1] > 74.9, "{zoom}: {pane:?}");
+    }
 }

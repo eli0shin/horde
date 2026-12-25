@@ -6,11 +6,11 @@ use crate::view::top_bar::BAR;
 
 pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mut Cx<State>) -> El {
     let [top, right, bottom, left] = room(s, cx);
-    let keyboard = cx.keyboard_inset();
+    let keyboard = keyboard_inset(s, cx);
     let mobile = s.mobile().filter(|_| bar_shown(s));
     let column = mobile
         .zip(strip(s))
-        .and_then(|(mobile, strip)| key_column(s, mobile, strip, keyboard));
+        .and_then(|(mobile, strip)| key_column(s, mobile, strip, cx.keyboard_inset()));
     let bar = mobile
         .filter(|_| column.is_none())
         .map(|mobile| keybar(s, mobile, keyboard > 0.0))
@@ -60,7 +60,7 @@ fn strip(s: &State) -> Option<Strip> {
 /// How far from the right edge the clock reaches into the top bar's row.
 pub fn clock_beside(s: &State) -> f32 {
     match strip(s) {
-        Some(Strip::Top { right, .. }) => right,
+        Some(Strip::Top { right, .. }) => right / s.zoom(),
         _ => 0.0,
     }
 }
@@ -68,7 +68,20 @@ pub fn clock_beside(s: &State) -> f32 {
 /// What the shell leaves free at the window's edges, `[top, right, bottom, left]`.
 pub fn room(s: &State, cx: &Cx<State>) -> [f32; 4] {
     let safe = cx.safe_area();
-    strip(s).map_or(safe, |strip| strip.room(safe))
+    strip(s).map_or(safe, |strip| strip.room(safe, s.zoom()))
+}
+
+/// Rune gives the window's points, whatever the zoom.
+fn zoomed_with_strip(s: &State) -> f32 {
+    strip(s).map_or(1.0, |_| s.zoom())
+}
+
+pub fn safe_area(s: &State, cx: &Cx<State>) -> [f32; 4] {
+    cx.safe_area().map(|v| v / zoomed_with_strip(s))
+}
+
+fn keyboard_inset(s: &State, cx: &Cx<State>) -> f32 {
+    cx.keyboard_inset() / zoomed_with_strip(s)
 }
 
 pub(crate) fn bar_shown(s: &State) -> bool {
@@ -89,17 +102,17 @@ pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
 }
 
 pub fn below(s: &State, cx: &Cx<State>) -> f32 {
-    let [_, _, bottom, _] = cx.safe_area();
+    let [_, _, bottom, _] = safe_area(s, cx);
     let under = bar_shown(s) && !matches!(strip(s), Some(Strip::Side { .. }));
     let bar = if under { KEYBAR } else { 0.0 };
-    bottom.max(cx.keyboard_inset()) + bar
+    bottom.max(keyboard_inset(s, cx)) + bar
 }
 
 pub fn which_key_lift(s: &State, cx: &Cx<State>) -> (f32, f32, f32) {
     if s.mobile().is_none() {
         return (0.0, 0.0, 0.0);
     }
-    let [top, _, _, _] = cx.safe_area();
+    let [top, _, _, _] = safe_area(s, cx);
     let [_, right, bottom] = toast_insets(s, cx);
     (top, right, bottom)
 }
@@ -149,7 +162,14 @@ struct Keys {
     toggle: El,
 }
 
-fn keys(s: &State, mobile: &Mobile, keyboard_shown: bool, cap: impl Fn(El) -> El) -> Keys {
+/// `size` scales what's on the keys.
+fn keys(
+    s: &State,
+    mobile: &Mobile,
+    keyboard_shown: bool,
+    size: f32,
+    cap: impl Fn(El) -> El,
+) -> Keys {
     use rune::{Key, text};
 
     use super::{Hold, Modifier};
@@ -163,13 +183,13 @@ fn keys(s: &State, mobile: &Mobile, keyboard_shown: bool, cap: impl Fn(El) -> El
         cap(el().key(k.to_owned()))
             .center()
             .fill(fill)
-            .border(1.5, border)
+            .border(1.5 * size, border)
             .label(label.to_owned())
     };
     let word = |k: &str, label: &str, hold: Hold| {
         key(k, label, hold).child(
             text(label.to_owned())
-                .font(s.ui_font(14.0, 500.0))
+                .font(s.ui_font(14.0 * size, 500.0))
                 .color(rune::Color::WHITE),
         )
     };
@@ -181,7 +201,11 @@ fn keys(s: &State, mobile: &Mobile, keyboard_shown: bool, cap: impl Fn(El) -> El
             .on_press_tx(move |s: &mut State, tx| s.mobile_tap_modifier(m, tx.clock()))
     });
     let icon = |k: &str, label: &str, glyph: &'static rune::Icon| {
-        key(k, label, Hold::Off).child(crate::view::sidebar::glyph(glyph, 20.0, rune::Color::WHITE))
+        key(k, label, Hold::Off).child(crate::view::sidebar::glyph(
+            glyph,
+            20.0 * size,
+            rune::Color::WHITE,
+        ))
     };
     let up = mobile.keyboard || keyboard_shown;
     let toggle = if up {
@@ -216,7 +240,7 @@ fn keys(s: &State, mobile: &Mobile, keyboard_shown: bool, cap: impl Fn(El) -> El
 pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
     use rune::row;
     let cap = |key: El| key.h(KEYBAR - 8.0).min_w(40.0).px(9.0).radius(6.0);
-    let k = keys(s, mobile, keyboard_shown, cap);
+    let k = keys(s, mobile, keyboard_shown, 1.0, cap);
     row()
         .key("keybar")
         .w_full()
@@ -253,6 +277,7 @@ pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
 
 const ABOVE_KEYBOARD: f32 = 4.0;
 
+/// The same size on screen at every zoom, as the strip it stands in is.
 fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option<El> {
     use super::strip::{COLUMN, KEY, KEYS, stack};
     let Strip::Side {
@@ -269,22 +294,23 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
     } else {
         bottom
     };
-    let (_, vh) = s.view_size();
+    let (_, vh) = s.window_points();
     let height = (vh - top - bottom).max(KEY);
     let (gap, stacked) = stack(height, KEYS);
-    let cap = |key: El| key.size(COLUMN, KEY).radius(8.0);
-    let k = keys(s, mobile, keyboard > 0.0, cap);
+    let size = 1.0 / s.zoom();
+    let cap = |key: El| key.size(COLUMN * size, KEY * size).radius(8.0 * size);
+    let k = keys(s, mobile, keyboard > 0.0, size, cap);
     let (left, right) = match side {
-        Side::Left => (Some(edge), None),
-        Side::Right => (None, Some(edge)),
+        Side::Left => (Some(edge * size), None),
+        Side::Right => (None, Some(edge * size)),
     };
     Some(
         col()
             .key("keybar")
-            .pin(left, None, right, Some(bottom))
-            .w(COLUMN)
-            .h(height)
-            .gap(gap)
+            .pin(left, None, right, Some(bottom * size))
+            .w(COLUMN * size)
+            .h(height * size)
+            .gap(gap * size)
             .justify_end()
             .preserve_focus_on_press(true)
             .child(
@@ -292,8 +318,8 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
                     .key("keybar-keys")
                     .w_full()
                     .min_h(0.0)
-                    .max_h(stacked)
-                    .gap(gap)
+                    .max_h(stacked * size)
+                    .gap(gap * size)
                     .scroll(rune::ScrollSpec::stick_bottom())
                     .child(k.paste)
                     .children(k.share)
@@ -539,9 +565,9 @@ pub fn sidebar_header(
 pub fn window_place(s: &State, cx: &Cx<State>) -> Option<crate::view::overlay::Place> {
     use crate::view::overlay::Place;
     let mobile = s.mobile()?;
-    let [top, _, bottom, _] = cx.safe_area();
+    let [top, _, bottom, _] = safe_area(s, cx);
     let [_, right, _, left] = room(s, cx);
-    let keyboard = cx.keyboard_inset();
+    let keyboard = keyboard_inset(s, cx);
     let (vw, vh) = s.view_size();
     Some(match mobile.device {
         super::Device::Pad => Place::Dialog {
