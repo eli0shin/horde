@@ -24,7 +24,10 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
     let root = col().key("mobile-root").w_full().h_full();
     let edge = s.sidebar.shown().is_none() && s.mobile().is_some_and(|i| i.selection.is_none());
     let root = if edge {
-        root.on_edge_drag(rune::SwipeEdge::Left, 24.0, |s: &mut State, d, tx| {
+        // Rune measures the band from the inset it was given, in the window's points.
+        let [_, _, _, given] = cx.safe_area();
+        let band = 24.0 + safe_area(s, cx)[3] - given;
+        root.on_edge_drag(rune::SwipeEdge::Left, band, |s: &mut State, d, tx| {
             if d.phase == rune::Phase::Move && d.dx > SWIPE && s.sidebar.shown().is_none() {
                 s.mobile_sidebar(true, tx);
             }
@@ -66,21 +69,19 @@ pub fn clock_beside(s: &State) -> f32 {
 
 /// What the shell leaves free at the window's edges, `[top, right, bottom, left]`.
 pub fn room(s: &State, cx: &Cx<State>) -> [f32; 4] {
-    let safe = cx.safe_area();
-    strip(s).map_or(safe, |strip| strip.room(safe, s.zoom()))
+    strip(s).map_or_else(
+        || safe_area(s, cx),
+        |strip| strip.room(cx.safe_area(), s.zoom()),
+    )
 }
 
 /// Rune gives the window's points, whatever the zoom.
-fn zoomed_with_strip(s: &State) -> f32 {
-    strip(s).map_or(1.0, |_| s.zoom())
-}
-
 pub fn safe_area(s: &State, cx: &Cx<State>) -> [f32; 4] {
-    cx.safe_area().map(|v| v / zoomed_with_strip(s))
+    cx.safe_area().map(|v| v / s.zoom())
 }
 
 fn keyboard_inset(s: &State, cx: &Cx<State>) -> f32 {
-    cx.keyboard_inset() / zoomed_with_strip(s)
+    cx.keyboard_inset() / s.zoom()
 }
 
 pub(crate) fn bar_shown(s: &State) -> bool {

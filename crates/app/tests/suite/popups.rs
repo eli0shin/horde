@@ -660,6 +660,25 @@ fn j_and_k_move_in_popups_without_a_field() {
 }
 
 #[test]
+fn zoomed_a_menu_opens_where_the_right_click_was() {
+    for steps in [-2, 2] {
+        let (mut rt, _) = runtime();
+        rt.state.zoom_by(steps);
+        frames(&mut rt, 2);
+        assert_ne!(rt.zoom(), 1.0);
+        rt.secondary_down(500.0, 30.0);
+        rt.secondary_up(500.0, 30.0);
+        frames(&mut rt, 1);
+        rt.state.step(0.0, model::Action::TabMenu("tb-logs".into()));
+        frames(&mut rt, 2);
+        let menu = element(&rt, "menu").expect("the menu");
+        let [x, y, ..] = menu.rect;
+        let off = (x - 500.0).abs().max((y - 30.0).abs());
+        assert!(off < 0.01, "at {}: {x}, {y}", rt.zoom());
+    }
+}
+
+#[test]
 fn the_terminal_menus_rename_asks_for_the_panes_name() {
     let (mut rt, fake) = runtime();
     rt.state

@@ -2745,3 +2745,90 @@ fn zoomed_the_duos_terminal_still_ends_at_the_column_the_top_bar_and_the_keyboar
         assert!(near(pane[1], bar), "{zoom}: {pane:?} under {bar}");
     }
 }
+
+const ZOOMS: [i32; 4] = [-5, -1, 3, 10];
+
+fn zoomed_at(name: &str, size: (f32, f32), steps: i32) -> (Runtime<State>, f32) {
+    let (mut rt, _, _) = runtime_on(&format!("{name}{steps}"), size, fixtures::many_tabs_core());
+    rt.update(|s, _| s.zoom_by(steps));
+    frames(&mut rt, 3);
+    let zoom = rt.state.zoom();
+    assert!(zoom != 1.0 && zoom == rt.zoom(), "{zoom}");
+    (rt, zoom)
+}
+
+#[test]
+fn zoomed_the_bars_stay_clear_of_the_clock_the_home_indicator_and_the_keyboard() {
+    for (name, size) in [("bars-phone", (402.0, 874.0)), ("bars-pad", PAD)] {
+        for steps in ZOOMS {
+            let (mut rt, zoom) = zoomed_at(name, size, steps);
+            rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
+            frames(&mut rt, 3);
+            assert!(near(on_screen(&rt, "tabs")[1], 62.0), "{name} at {zoom}");
+            let bar = on_screen(&rt, "keybar");
+            assert!(near(bar[1] + bar[3], size.1 - 34.0), "{zoom}: {bar:?}");
+            let tray = on_screen(&rt, "keybar-tray");
+            assert!(near(tray[1] + tray[3], size.1), "{zoom}: {tray:?}");
+
+            tap(&mut rt, "keybar-keyboard");
+            rt.set_keyboard_inset(336.0);
+            frames(&mut rt, 3);
+            let bar = on_screen(&rt, "keybar");
+            assert!(near(bar[1] + bar[3], size.1 - 336.0), "{zoom}: {bar:?}");
+            let content = on_screen(&rt, "mobile-content");
+            assert!(
+                near(content[1] + content[3], bar[1]),
+                "{zoom}: {content:?} over {bar:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn zoomed_a_popup_fills_the_iphone_between_the_clock_and_the_keyboard() {
+    for steps in [-5, -1, 3] {
+        let (mut rt, zoom) = zoomed_at("popup-phone", (402.0, 874.0), steps);
+        rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
+        rt.set_keyboard_inset(336.0);
+        rt.update(|s, tx| s.act(model::Action::Open(model::Popup::SpacePicker), tx));
+        frames(&mut rt, 3);
+        let r = on_screen(&rt, "space-picker");
+        assert!(
+            near(r[1], 62.0) && near(r[1] + r[3], 874.0 - 336.0),
+            "{zoom}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn zoomed_a_held_tabs_menu_opens_under_the_finger() {
+    for steps in ZOOMS {
+        let (mut rt, zoom) = zoomed_at("menu-pad", PAD, steps);
+        rt.update(|s, tx| s.mobile_sidebar(false, tx));
+        frames(&mut rt, 2);
+        let (x, y) = rt.find(&format!("tab-{}", shown_tab(&rt))).unwrap();
+        rt.touch(3, TouchPhase::Started, x, y, 2.0);
+        hold(&mut rt, 0.6);
+        rt.touch(3, TouchPhase::Ended, x, y, 2.8);
+        frames(&mut rt, 2);
+        assert!(rt.presented("menu").is_some(), "{zoom}");
+        assert_eq!(rt.state.menu_at, Some((x, y)), "{zoom}");
+    }
+}
+
+#[test]
+fn zoomed_the_sidebars_edge_swipe_starts_as_near_the_edge_as_unzoomed() {
+    for steps in [-3, 0, 3] {
+        let (mut rt, _, _) = runtime_at(&format!("edge-zoom{steps}"), (874.0, 402.0));
+        rt.update(|s, _| s.zoom_by(steps));
+        rt.set_safe_area([0.0, 62.0, 21.0, 62.0]);
+        close_drawer(&mut rt);
+        frames(&mut rt, 3);
+        let zoom = rt.zoom();
+        let edge = 62.0 / zoom + 24.0;
+        swipe(&mut rt, 1, (edge + 2.0, 100.0), (120.0, 0.0));
+        assert!(rt.state.sidebar.shown().is_none(), "{zoom}: past the band");
+        swipe(&mut rt, 2, (edge - 2.0, 100.0), (120.0, 0.0));
+        assert!(rt.state.sidebar.shown().is_some(), "{zoom}: in the band");
+    }
+}

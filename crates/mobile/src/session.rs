@@ -161,8 +161,15 @@ impl Session {
             }
             TouchPhase::Cancelled => self.landed = None,
         }
+        let (x, y) = in_view(rt, (x, y));
         rt.touch(id, phase, x, y, time);
     }
+}
+
+/// Rune takes input in the points of the zoomed view, and a phone gives the window's.
+pub fn in_view(rt: &Runtime<State>, (x, y): (f32, f32)) -> (f32, f32) {
+    let zoom = rt.zoom();
+    (x / zoom, y / zoom)
 }
 
 pub fn send(rt: &mut Runtime<State>, press: Press) {
@@ -376,5 +383,34 @@ mod tests {
         session.unwait(&mut rt);
         assert!(fake.core().puts.is_empty());
         assert!(session.waiting.is_empty());
+    }
+
+    #[test]
+    fn at_every_zoom_a_touch_lands_on_what_is_drawn_under_it() {
+        for steps in [-5, -1, 0, 3] {
+            let (mut session, mut rt, _) = session(&format!("zoom{steps}"), MACHINES);
+            rt.state.zoom_by(steps);
+            rt.update(|s, tx| s.mobile_sidebar(false, tx));
+            frames(&mut rt);
+            let zoom = rt.zoom();
+            assert_eq!(zoom, rt.state.zoom());
+            let on_screen = |rt: &Runtime<State>, key: &str| {
+                let [x, y, w, h] = rt.presented(key).expect("it's drawn").0.map(|v| v * zoom);
+                (x + w / 2.0, y + h / 2.0)
+            };
+            let tap = |session: &mut Session, rt: &mut Runtime<State>, at, time| {
+                session.touch(rt, 1, TouchPhase::Started, at, time);
+                session.touch(rt, 1, TouchPhase::Ended, at, time + 0.05);
+                frames(rt);
+            };
+            let keyboard = on_screen(&rt, "keybar-keyboard");
+            tap(&mut session, &mut rt, keyboard, 0.0);
+            assert!(rt.state.mobile().unwrap().keyboard, "{zoom}: brought up");
+            tap(&mut session, &mut rt, keyboard, 1.0);
+            assert!(!rt.state.mobile().unwrap().keyboard, "{zoom}: put away");
+            let sidebar = on_screen(&rt, "mobile-sidebar-button");
+            tap(&mut session, &mut rt, sidebar, 2.0);
+            assert!(rt.state.sidebar.shown().is_some(), "{zoom}");
+        }
     }
 }

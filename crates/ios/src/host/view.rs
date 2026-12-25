@@ -123,7 +123,8 @@ impl Host {
                 }
                 Request::PasteImage(address) => more |= self.paste(address, true),
                 Request::Share(address) => {
-                    let from = self.layer.runtime().presented("keybar-share").map(|p| p.0);
+                    let rt = self.layer.runtime();
+                    let from = rt.presented("keybar-share").map(|p| rt.to_window(p.0));
                     let target = super::share::Target {
                         address,
                         era: self.session.era,
@@ -304,19 +305,20 @@ impl Host {
 
     fn pointer(&mut self, phase: TouchPhase, x: f32, y: f32) {
         let rt = self.layer.runtime_mut();
+        let (view_x, view_y) = session::in_view(rt, (x, y));
         match phase {
             TouchPhase::Started => {
                 rt.state.mobile_finger(false);
                 self.session.land(0, x, y);
-                rt.pointer_move(x, y);
-                rt.pointer_down(x, y);
+                rt.pointer_move(view_x, view_y);
+                rt.pointer_down(view_x, view_y);
             }
-            TouchPhase::Moved => rt.pointer_move(x, y),
+            TouchPhase::Moved => rt.pointer_move(view_x, view_y),
             TouchPhase::Ended => {
                 if self.session.lift(0, x, y) {
                     rt.state.mobile_tapped();
                 }
-                rt.pointer_up(x, y)
+                rt.pointer_up(view_x, view_y)
             }
             TouchPhase::Cancelled => rt.cancel_pointer(),
         }
@@ -341,6 +343,8 @@ impl Host {
         } else {
             moved
         };
+        let at = session::in_view(rt, at);
+        let delta = session::in_view(rt, delta);
         rt.wheel_event(
             WheelEvent::new(delta.0, delta.1)
                 .at(at.0, at.1)
