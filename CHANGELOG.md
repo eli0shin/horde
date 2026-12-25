@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.0
+
+### Minor Changes
+
+- [#284](https://github.com/eli0shin/horde/pull/284) [`5464854`](https://github.com/eli0shin/horde/commit/546485408a50d0a08a608b7e7480a55578408b9a) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone Duo, Horde uses the strip iOS keeps for the clock and battery. Closed, or open in landscape, the key bar is a column under the clock, and the terminal takes the bar's lines and widens up to the column. Open in portrait, the top bar moves up beside the clock, and the terminal starts right below it.
+
 ## 0.20.0
 
 ### Minor Changes
