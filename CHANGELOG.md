@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.5
+
+### Patch Changes
+
+- [#294](https://github.com/eli0shin/horde/pull/294) [`60186ae`](https://github.com/eli0shin/horde/commit/60186aed17e12396c4b769af60c31366ed9fe9fe) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone Duo the keys beside the terminal carry on up behind the battery and clock to the top of the screen, and any of them can be pulled down clear of the battery. They're in the bottom key bar's order, esc nearest the keyboard button, and go back to the first keys when the on-screen keyboard opens or closes.
+
 ## 0.21.4
 
 ### Patch Changes
