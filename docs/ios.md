@@ -74,8 +74,9 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   bar is a column in the strip, centered under the clock and as wide as the battery's ring, and nothing is at the
   bottom. The terminal takes the bar's lines and widens up to the column. From the bottom up the keys are the
   keyboard button, ↓, ↑, ⌃G, ctrl, esc, tab, →, ←, cmd, shift, end, opt, share and paste; those that don't fit
-  scroll into view above the keyboard button, which stays put. The keys fill the column up to just below the battery,
-  the top one cut off when there are more. The column stands on the on-screen keyboard
+  scroll into view above the keyboard button, which stays put. When there are more keys than fit, they fill
+  the column up to the battery, touching it, the top one cut off; when they all fit, they stand at the bottom. With the arrow for location showing, iOS draws the battery a little
+  lower, over the top key, and that's fine too (ticket 167). The column stands on the on-screen keyboard
   while it's up, and stays the same size at every zoom, as the strip does. A hardware keyboard hides it, and the
   terminal keeps its width.
 - **The strip along the top** (open in portrait): the top bar is centered on the clock's line, the machine's name just
