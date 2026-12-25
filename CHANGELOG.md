@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.4
+
+### Patch Changes
+
+- [#292](https://github.com/eli0shin/horde/pull/292) [`200231f`](https://github.com/eli0shin/horde/commit/200231f1b128d2fd306ec0529ea460322999e783) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone Duo the keys beside the terminal go all the way up to the battery, with no gap.
+
 ## 0.21.3
 
 ### Patch Changes
