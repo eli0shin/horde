@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.3
+
+### Patch Changes
+
+- [#290](https://github.com/eli0shin/horde/pull/290) [`16b7046`](https://github.com/eli0shin/horde/commit/16b704688706573c743175b82628bc944480fbc1) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone Duo the keys beside the terminal reach up to just below the battery, and ^G is right above the up and down arrows.
+
 ## 0.21.2
 
 ### Patch Changes
