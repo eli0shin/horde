@@ -404,7 +404,9 @@ impl Host {
 
     pub fn flung(&mut self, velocity: f32) {
         if let Some(layer) = &mut self.layer {
-            layer.runtime_mut().state.mobile_flung(velocity);
+            let rt = layer.runtime_mut();
+            let (_, velocity) = session::in_view(rt, (0.0, velocity));
+            rt.state.mobile_flung(velocity);
         }
     }
 
@@ -519,7 +521,8 @@ impl Host {
         let kept: Vec<i32> = handles
             .iter()
             .filter_map(|key| rt.presented(key))
-            .flat_map(|([x, y, w, h], _)| [x, y, x + w, y + h])
+            .map(|(rect, _)| rt.to_window(rect))
+            .flat_map(|[x, y, w, h]| [x, y, x + w, y + h])
             .map(|at| (at * self.scale).round() as i32)
             .collect();
         if kept != self.kept_from_back {
@@ -550,12 +553,11 @@ impl Host {
                 Request::PasteField => self.effects.push(Effect::PasteField),
                 Request::Share(address) => {
                     self.picking = Some(era);
-                    let key = self
-                        .layer
-                        .as_ref()
-                        .and_then(|layer| layer.runtime().presented("keybar-share"));
-                    let [x, y, w, _] =
-                        key.map_or([0.0, self.size.1, self.size.0, 0.0], |key| key.0);
+                    let key = self.layer.as_ref().and_then(|layer| {
+                        let rt = layer.runtime();
+                        rt.presented("keybar-share").map(|key| rt.to_window(key.0))
+                    });
+                    let [x, y, w, _] = key.unwrap_or([0.0, self.size.1, self.size.0, 0.0]);
                     let at = ((x + w / 2.0) * self.scale, y * self.scale);
                     self.effects.push(Effect::Share { address, at });
                 }

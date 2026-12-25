@@ -239,8 +239,7 @@ fn fingered(s: &mut State, tab: &str, d: &mut Drag, tx: &mut Tx) {
                 TabGesture::Drag => dropped(tab, d, tx),
                 TabGesture::Pending if touch.held(now) => {
                     let [x, y] = d.window_point();
-                    let zoom = s.zoom();
-                    s.menu_at = Some((x / zoom, y / zoom));
+                    s.menu_at = Some((x, y));
                     s.act(Action::TabMenu(tab.to_owned()), tx);
                 }
                 TabGesture::Pending => s.act(Action::ShowTab(tab.to_owned()), tx),

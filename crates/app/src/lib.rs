@@ -182,7 +182,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let peek = view::peek::view(s, cx).map(|e| e.mark(over::OVER));
     let toasts = toast::view(s, mobile::view::toast_insets(s, cx));
     let which_key = view::which_key::view(s, cx).map(|e| e.mark(over::OVER));
-    let zoom = s.zoom();
     still(el().key("window").fill(s.background().alpha(0.0)))
         .w_full()
         .h_full()
@@ -192,9 +191,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             let pane = s.keyboard_surface();
             tx.focused().is_none() && pane.is_some_and(|pane| s.released(&pane, ev, tx))
         })
-        .on_any_press(move |s: &mut State, button, p, _| {
+        .on_any_press(|s: &mut State, button, p, _| {
             if button == rune::PointerButton::Secondary {
-                s.menu_at = Some((p.window_x / zoom, p.window_y / zoom));
+                s.menu_at = Some((p.window_x, p.window_y));
             }
         })
         .child(content)
