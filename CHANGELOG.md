@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.2
+
+### Patch Changes
+
+- [#287](https://github.com/eli0shin/horde/pull/287) [`e29a66c`](https://github.com/eli0shin/horde/commit/e29a66cd8f1bc1e8259daeb13da0f175ac1300c8) Thanks [@eli0shin](https://github.com/eli0shin)! - On Android, pressing Home while Horde is still coming back from another app gives your terminals their size back.
+
 ## 0.21.1
 
 ### Patch Changes
