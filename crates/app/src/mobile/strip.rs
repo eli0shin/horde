@@ -8,6 +8,7 @@ pub const KEY: f32 = 32.0;
 pub const KEYS: usize = 14;
 const GAP: f32 = 4.0;
 const GAP_LEAST: f32 = 3.0;
+const GAP_MOST: f32 = 6.0;
 const FOOT: f32 = 20.0;
 /// Where iOS starts a bar of its own under the clock and battery: closed, below the camera too, and
 /// open in landscape. Anywhere else at the side it shows neither.
@@ -48,13 +49,13 @@ pub struct Reported {
 }
 
 /// Where the keys start when iOS's own bar would start at `bar`.
-// iOS doesn't say where the battery ends. It ends lowest with an arrow for location above the clock
-// and the signal's dots under the battery: at 160.7 closed and 108 in landscape (iOS 27.3).
+// iOS doesn't say where the battery ends: these are from screenshots of Eli's phone, on 5G. An
+// arrow for location above the clock moves it about 10 lower, over the top key, which is fine.
 fn under_battery(bar: f32) -> f32 {
     if (bar - UNDER_CLOSED).abs() < 1.0 {
-        163.0
+        445.0 / 3.0
     } else if (bar - UNDER_LANDSCAPE).abs() < 1.0 {
-        110.0
+        287.0 / 3.0
     } else {
         bar
     }
@@ -111,8 +112,8 @@ impl Strip {
 pub fn stack(height: f32, keys: usize) -> (f32, f32) {
     let above = (height - KEY).max(0.0);
     let tight = above / keys as f32 - KEY;
-    let gap = if tight >= GAP_LEAST {
-        tight.min(GAP)
+    let gap = if (GAP_LEAST..=GAP_MOST).contains(&tight) {
+        tight
     } else {
         GAP
     };
@@ -180,20 +181,20 @@ mod tests {
     #[test]
     fn closed_the_column_stands_under_the_clock_and_the_shell_runs_up_to_it() {
         let strip = closed();
-        assert_eq!(side(strip), (Side::Right, [28.0, 163.0, 20.0]));
+        assert_eq!(side(strip), (Side::Right, [28.0, 148.0, 20.0]));
         let [top, right, bottom, left] = strip.unwrap().room([0.0, 84.0, 34.0, 0.0], 1.0);
         assert_eq!((top, bottom, left), (0.0, 34.0, 0.0));
         assert!((466.0 - right - 397.667).abs() < 0.01, "{right}");
-        let (gap, keys) = stack(678.0 - 163.0 - 20.0, KEYS);
-        assert_eq!(gap, GAP);
-        assert_eq!(keys + gap + KEY, 495.0, "up to the battery");
+        let (gap, keys) = stack(678.0 - 148.0 - 20.0, KEYS);
+        assert_eq!((gap, keys + gap + KEY), (GAP, 510.0), "up to the battery");
     }
 
     #[test]
-    fn open_in_landscape_every_key_shows() {
-        assert_eq!(side(landscape()), (Side::Right, [28.0, 110.0, 20.0]));
-        let (gap, keys) = stack(669.0 - 110.0 - 20.0, KEYS);
-        assert_eq!((gap, keys), (GAP, 14.0 * 36.0 - 4.0));
+    fn open_in_landscape_every_key_shows_up_to_the_battery() {
+        assert_eq!(side(landscape()), (Side::Right, [28.0, 96.0, 20.0]));
+        let (gap, keys) = stack(669.0 - 96.0 - 20.0, KEYS);
+        assert!((GAP..GAP + 1.5).contains(&gap), "{gap}");
+        assert!((keys + gap + KEY - 553.0).abs() < 0.01, "{keys}");
     }
 
     #[test]
@@ -228,6 +229,8 @@ mod tests {
             [16.0, 29.0, 437.0, 38.0],
         );
         assert_eq!(side(left), (Side::Left, [28.0, 16.0, 20.0]));
+        let (gap, keys) = stack(669.0 - 16.0 - 20.0, KEYS);
+        assert_eq!((gap, keys), (GAP, 14.0 * 36.0 - 4.0), "no wider apart");
     }
 
     #[test]

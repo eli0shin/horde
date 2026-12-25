@@ -2490,6 +2490,7 @@ fn the_key_bar_s_ctrl_g_after_a_latched_ctrl_s_key_shows_its_popup_on_ctrl_s_tim
 
 const DUO_CLOSED: (f32, f32) = (466.0, 678.0);
 const DUO_PORTRAIT: (f32, f32) = (669.0, 951.0);
+const DUO_LANDSCAPE: (f32, f32) = (951.0, 669.0);
 const COLUMN_FROM_BOTTOM: [&str; 15] = [
     "keyboard", "down", "up", "prefix", "ctrl", "esc", "tab", "right", "left", "cmd", "shift",
     "end", "opt", "share", "paste",
@@ -2501,7 +2502,7 @@ fn close_duo(rt: &mut Runtime<State>) {
     let strip = Strip::Side {
         side: Side::Right,
         edge: 27.667,
-        top: 163.0,
+        top: 148.333,
         bottom: 20.0,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
@@ -2552,7 +2553,10 @@ fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
     assert!(near(name[0] + name[2], column[0] - 10.0), "{name:?}");
 
     let viewport = placed(&rt, "keybar-keys");
-    assert!(near(viewport[1], 163.0), "up to the battery: {viewport:?}");
+    assert!(
+        near(viewport[1], 148.333),
+        "up to the battery: {viewport:?}"
+    );
     let mut under = 678.0 - 20.0;
     for (i, key) in COLUMN_FROM_BOTTOM.iter().enumerate() {
         let key = placed(&rt, &format!("keybar-{key}"));
@@ -2565,9 +2569,37 @@ fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
             "{i}: {key:?}"
         );
         let (whole, part) = (key[1] >= viewport[1], key[1] + key[3] > viewport[1]);
-        let shown = (i < 13, i < 14);
+        let shown = (i < 14, i < 15);
         assert_eq!((whole, part), shown, "{}: {key:?}", COLUMN_FROM_BOTTOM[i]);
         under = key[1] - 4.0;
+    }
+}
+
+#[test]
+fn on_an_open_duo_in_landscape_every_key_shows_and_the_top_one_touches_the_battery() {
+    for steps in [-1, 0, 3] {
+        let (mut rt, _, _) = runtime_at(&format!("duo-landscape{steps}"), DUO_LANDSCAPE);
+        rt.update(|s, _| s.zoom_by(steps));
+        rt.set_safe_area([0.0, 84.0, 34.0, 0.0]);
+        let strip = Strip::Side {
+            side: Side::Right,
+            edge: 27.667,
+            top: 95.667,
+            bottom: 20.0,
+        };
+        rt.update(|s, _| s.mobile_strip(Some(strip)));
+        frames(&mut rt, 3);
+        let column = COLUMN_FROM_BOTTOM.map(|key| on_screen(&rt, &format!("keybar-{key}")));
+        assert!(near(column[14][1], 95.667), "{steps}: {column:?}");
+        assert!(
+            near(column[0][1] + column[0][3], 649.0),
+            "{steps}: {column:?}"
+        );
+        for pair in column.windows(2) {
+            let gap = pair[0][1] - pair[1][1] - pair[1][3];
+            assert!(near(gap, 5.238), "{steps}: {gap}");
+            assert!(near(pair[1][3], 32.0), "{steps}: {pair:?}");
+        }
     }
 }
 
@@ -2609,7 +2641,7 @@ fn the_duos_key_column_stands_on_the_keyboard() {
     let down = placed(&rt, "keybar-down");
     assert!(near(down[1] + down[3], button[1] - 4.0), "{down:?}");
     let viewport = placed(&rt, "keybar-keys");
-    assert!(near(viewport[1], 163.0), "{viewport:?}");
+    assert!(near(viewport[1], 148.333), "{viewport:?}");
     let content = placed(&rt, "mobile-content");
     assert!(near(content[1] + content[3], 378.0), "{content:?}");
 }
@@ -2725,7 +2757,7 @@ fn zoomed_the_duos_terminal_still_ends_at_the_column_the_top_bar_and_the_keyboar
             );
         }
         assert!(
-            near(on_screen(&rt, "keybar-keys")[1], 163.0),
+            near(on_screen(&rt, "keybar-keys")[1], 148.333),
             "{zoom}: up to the battery"
         );
 
