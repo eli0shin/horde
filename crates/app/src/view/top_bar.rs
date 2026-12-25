@@ -1,5 +1,5 @@
 pub const BAR: f32 = 38.0;
-const TOP: f32 = 6.0;
+pub const TOP: f32 = 6.0;
 const BOTTOM: f32 = 3.0;
 
 pub const LEND_MAX: f32 = 6.0;

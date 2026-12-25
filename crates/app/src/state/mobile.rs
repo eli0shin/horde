@@ -257,6 +257,12 @@ impl State {
         }
     }
 
+    pub fn mobile_strip(&mut self, strip: Option<crate::mobile::Strip>) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.strip = strip.filter(|_| mobile.device == Device::Phone);
+        }
+    }
+
     pub fn mobile_hardware_keyboard(&mut self, connected: bool) {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.hardware_keyboard = connected;

@@ -41,10 +41,18 @@ pub fn frame(s: &State, key: &str, place: Place, body: El) -> El {
 }
 
 pub fn frame_closing(s: &State, key: &str, place: Place, body: El, close: Action) -> El {
-    frame_above(s, key, place, body, close, 0.0)
+    frame_beside(s, key, place, body, close, [0.0; 3])
 }
 
-pub fn frame_above(s: &State, key: &str, place: Place, body: El, close: Action, bottom: f32) -> El {
+/// `clear` is what the scrim leaves uncovered, `[right, bottom, left]`.
+pub fn frame_beside(
+    s: &State,
+    key: &str,
+    place: Place,
+    body: El,
+    close: Action,
+    [right, bottom, left]: [f32; 3],
+) -> El {
     let c = &s.chrome;
     let (vw, vh) = s.view_size();
     let vh = vh - bottom;
@@ -69,7 +77,7 @@ pub fn frame_above(s: &State, key: &str, place: Place, body: El, close: Action, 
     let again = close.clone();
     let scrim = el()
         .key(SCRIM)
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(bottom))
+        .pin(Some(left), Some(0.0), Some(right), Some(bottom))
         .on_press_tx(move |s: &mut State, tx| s.act(close.clone(), tx))
         .on_secondary_press(move |s: &mut State, _, tx| s.act(again.clone(), tx));
     match place {
@@ -96,7 +104,7 @@ pub fn frame_above(s: &State, key: &str, place: Place, body: El, close: Action, 
         }
         Place::Fill { x, y, height, .. } => {
             let height = height.min(vh);
-            scrim.child(boxed.h(height).absolute(x, y))
+            scrim.child(boxed.h(height).absolute(x - left, y))
         }
     }
 }

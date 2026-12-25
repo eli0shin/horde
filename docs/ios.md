@@ -68,6 +68,17 @@ moved, it drags the tab, let go over another pill to move it to that one's place
 it landed, it opens the tab's menu there. The iPad's pointer drags and right-clicks as on the
 desktop. The tab shown scrolls into view in the frame it shows.
 
+**iPhone Duo** keeps a strip of the screen for its clock and battery, and Horde uses it (ticket 163, Eli's
+mockups). The layout follows the phone as it opens, closes and turns, from where iOS 27.1 puts bars of its own.
+- **The strip at the side** (closed, open in landscape, and in Split View, on whichever side iOS puts it): the key
+  bar is a column in the strip, centered under the clock and as wide as the battery's ring, and nothing is at the
+  bottom. The terminal takes the bar's lines and widens up to the column, less the edge of the blurred pill iOS draws behind the clock. From the bottom up the keys are the
+  keyboard button, ↓, ↑, ctrl, esc, tab, ⌃G, →, ←, cmd, shift, end, opt, share and paste; those that don't fit under
+  the clock scroll into view above the keyboard button, which stays put. The column stands on the on-screen keyboard
+  while it's up. A hardware keyboard hides it, and the terminal keeps its width.
+- **The strip along the top** (open in portrait): the top bar is centered on the clock's line, the machine's name just
+  left of the time, and the terminal starts right below it. The key bar stays at the bottom.
+
 ## Keys
 
 - **A hardware keyboard is the desktop's keymap, unchanged.** Each key is the key macOS would

@@ -6,7 +6,7 @@ use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::{Fake, Offline};
 use herdr_frontend::mobile::view::KEYBAR;
-use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Press, Request};
+use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Press, Request, Side, Strip};
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
 use model::{Mode, Popup, PopupState};
@@ -1053,4 +1053,36 @@ fn on_ipad_copy_mode_a_long_press_and_ctrl_x_leave_the_answer_its_keys() {
     typed(&mut rt, "ok");
     assert_eq!(rt.state.answer.text, "ok", "and it keeps the keys");
     assert!(answers(&fake).is_empty());
+}
+
+#[test]
+fn on_a_duo_the_key_column_answers_beside_the_popup() {
+    for (name, side) in [("duo-right", Side::Right), ("duo-left", Side::Left)] {
+        let size = (466.0, 678.0);
+        let (safe, room) = match side {
+            Side::Right => ([0.0, 84.0, 34.0, 0.0], [0.0, 73.833, 34.0, 0.0]),
+            Side::Left => ([0.0, 0.0, 34.0, 84.0], [0.0, 0.0, 34.0, 73.833]),
+        };
+        let (mut rt, _) = runtime(name, size, safe);
+        let strip = Strip::Side {
+            side,
+            edge: 27.667,
+            top: 174.0,
+            bottom: 20.0,
+        };
+        rt.update(|s, _| s.mobile_strip(Some(strip)));
+        rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+        frames(&mut rt, 3);
+        assert!(showing(&rt), "{name}");
+        spans(&rt, size, room, 34.0);
+        rt.set_keyboard_inset(300.0);
+        frames(&mut rt, 2);
+        spans(&rt, size, room, 300.0);
+        assert_eq!(shown(&rt).as_deref(), Some("q1"), "{name}");
+        tap_bar_key(&mut rt, "keybar-ctrl");
+        soft_type(&mut rt, "j");
+        assert_eq!(shown(&rt).as_deref(), Some("q2"), "{name}: ctrl-j");
+        tap_bar_key(&mut rt, "keybar-esc");
+        assert!(!showing(&rt), "{name}: esc closes it");
+    }
 }

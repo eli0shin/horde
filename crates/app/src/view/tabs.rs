@@ -21,6 +21,8 @@ const MACHINE_TEXT: f32 = 11.8;
 const ICON: f32 = 14.0;
 const MARK: f32 = 12.0;
 const DOT: f32 = 6.0;
+const EDGE: f32 = 10.0;
+const MACHINE_PAD: f32 = 6.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PillOf(String);
@@ -62,7 +64,8 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         .h(bar.height)
         .pt(bar.top)
         .pb(bar.bottom)
-        .px(10.0)
+        .pl(EDGE)
+        .pr(EDGE.max(crate::mobile::view::clock_beside(s) - MACHINE_PAD))
         .gap(3.0)
         .items_center()
         .fill(c.chrome);
@@ -262,7 +265,7 @@ fn machine(s: &State, space: &Space) -> El {
     };
     row()
         .key("tab-machine")
-        .px(6.0)
+        .px(MACHINE_PAD)
         .gap(6.0)
         .items_center()
         .child(icon(glyph, 13.0).color(c.muted))

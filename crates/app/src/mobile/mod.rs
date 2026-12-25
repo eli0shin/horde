@@ -1,11 +1,13 @@
 pub mod keybar;
 pub mod machines;
+pub mod strip;
 pub mod view;
 
 use rune::{Key, KeyEvent, Mods};
 
 pub use keybar::{Hold, KeyBar, Modifier, Press};
 pub use machines::{Machine, Machines};
+pub use strip::{Side, Strip};
 
 pub fn fix_default_keys(config: &std::path::Path) {
     let path = config.join(model::KEY_FILE);
@@ -249,6 +251,7 @@ pub struct Mobile {
     pub keybar: KeyBar,
     pub keyboard: bool,
     pub hardware_keyboard: bool,
+    pub strip: Option<Strip>,
     pub dismissed: Option<String>,
     pub finger: bool,
     pub dragged: f32,
@@ -370,6 +373,7 @@ impl Mobile {
             keybar: KeyBar::default(),
             keyboard: false,
             hardware_keyboard: false,
+            strip: None,
             dismissed: None,
             finger: true,
             dragged: 0.0,
