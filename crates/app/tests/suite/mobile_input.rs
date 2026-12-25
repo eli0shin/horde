@@ -2490,6 +2490,7 @@ fn the_key_bar_s_ctrl_g_after_a_latched_ctrl_s_key_shows_its_popup_on_ctrl_s_tim
 
 const DUO_CLOSED: (f32, f32) = (466.0, 678.0);
 const DUO_PORTRAIT: (f32, f32) = (669.0, 951.0);
+const DUO_LANDSCAPE: (f32, f32) = (951.0, 669.0);
 const COLUMN_FROM_BOTTOM: [&str; 15] = [
     "keyboard", "down", "up", "prefix", "ctrl", "esc", "tab", "right", "left", "cmd", "shift",
     "end", "opt", "share", "paste",
@@ -2571,6 +2572,34 @@ fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
         let shown = (i < 14, i < 15);
         assert_eq!((whole, part), shown, "{}: {key:?}", COLUMN_FROM_BOTTOM[i]);
         under = key[1] - 4.0;
+    }
+}
+
+#[test]
+fn on_an_open_duo_in_landscape_every_key_shows_and_the_top_one_touches_the_battery() {
+    for steps in [-1, 0, 3] {
+        let (mut rt, _, _) = runtime_at(&format!("duo-landscape{steps}"), DUO_LANDSCAPE);
+        rt.update(|s, _| s.zoom_by(steps));
+        rt.set_safe_area([0.0, 84.0, 34.0, 0.0]);
+        let strip = Strip::Side {
+            side: Side::Right,
+            edge: 27.667,
+            top: 95.667,
+            bottom: 20.0,
+        };
+        rt.update(|s, _| s.mobile_strip(Some(strip)));
+        frames(&mut rt, 3);
+        let column = COLUMN_FROM_BOTTOM.map(|key| on_screen(&rt, &format!("keybar-{key}")));
+        assert!(near(column[14][1], 95.667), "{steps}: {column:?}");
+        assert!(
+            near(column[0][1] + column[0][3], 649.0),
+            "{steps}: {column:?}"
+        );
+        for pair in column.windows(2) {
+            let gap = pair[0][1] - pair[1][1] - pair[1][3];
+            assert!(near(gap, 5.238), "{steps}: {gap}");
+            assert!(near(pair[1][3], 32.0), "{steps}: {pair:?}");
+        }
     }
 }
 

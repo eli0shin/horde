@@ -2,4 +2,4 @@
 "herdr-frontend": patch
 ---
 
-On iPhone Duo, when there are more keys beside the terminal than fit, they go all the way up to the battery, with no gap.
+On iPhone Duo the keys beside the terminal go all the way up to the battery, with no gap.

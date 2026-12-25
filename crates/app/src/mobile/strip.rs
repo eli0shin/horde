@@ -8,6 +8,7 @@ pub const KEY: f32 = 32.0;
 pub const KEYS: usize = 14;
 const GAP: f32 = 4.0;
 const GAP_LEAST: f32 = 3.0;
+const GAP_MOST: f32 = 6.0;
 const FOOT: f32 = 20.0;
 /// Where iOS starts a bar of its own under the clock and battery: closed, below the camera too, and
 /// open in landscape. Anywhere else at the side it shows neither.
@@ -111,8 +112,8 @@ impl Strip {
 pub fn stack(height: f32, keys: usize) -> (f32, f32) {
     let above = (height - KEY).max(0.0);
     let tight = above / keys as f32 - KEY;
-    let gap = if tight >= GAP_LEAST {
-        tight.min(GAP)
+    let gap = if (GAP_LEAST..=GAP_MOST).contains(&tight) {
+        tight
     } else {
         GAP
     };
@@ -189,10 +190,11 @@ mod tests {
     }
 
     #[test]
-    fn open_in_landscape_every_key_shows() {
+    fn open_in_landscape_every_key_shows_up_to_the_battery() {
         assert_eq!(side(landscape()), (Side::Right, [28.0, 96.0, 20.0]));
         let (gap, keys) = stack(669.0 - 96.0 - 20.0, KEYS);
-        assert_eq!((gap, keys), (GAP, 14.0 * 36.0 - 4.0));
+        assert!((GAP..GAP + 1.5).contains(&gap), "{gap}");
+        assert!((keys + gap + KEY - 553.0).abs() < 0.01, "{keys}");
     }
 
     #[test]
@@ -227,6 +229,8 @@ mod tests {
             [16.0, 29.0, 437.0, 38.0],
         );
         assert_eq!(side(left), (Side::Left, [28.0, 16.0, 20.0]));
+        let (gap, keys) = stack(669.0 - 16.0 - 20.0, KEYS);
+        assert_eq!((gap, keys), (GAP, 14.0 * 36.0 - 4.0), "no wider apart");
     }
 
     #[test]
