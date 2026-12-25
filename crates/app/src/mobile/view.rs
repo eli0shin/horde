@@ -1,14 +1,17 @@
 use rune::{Cx, El, col, el};
 
 use crate::State;
-use crate::mobile::Mobile;
+use crate::mobile::{Mobile, Side, Strip};
 
 pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mut Cx<State>) -> El {
-    let [top, right, bottom, left] = cx.safe_area();
-    let keyboard = cx.keyboard_inset();
-    let bar = s
-        .mobile()
-        .filter(|_| bar_shown(s))
+    let [top, right, bottom, left] = room(s, cx);
+    let keyboard = keyboard_inset(s, cx);
+    let mobile = s.mobile().filter(|_| bar_shown(s));
+    let column = mobile
+        .zip(strip(s))
+        .and_then(|(mobile, strip)| key_column(s, mobile, strip, cx.keyboard_inset()));
+    let bar = mobile
+        .filter(|_| column.is_none())
         .map(|mobile| keybar(s, mobile, keyboard > 0.0))
         .map(|bar| {
             col()
@@ -33,10 +36,10 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
         .pt(top)
         .pl(left)
         .pr(right)
-        .pb(if keyboard > 0.0 {
-            keyboard.max(bottom)
-        } else {
-            0.0
+        .pb(match (keyboard > 0.0, &column) {
+            (true, _) => keyboard.max(bottom),
+            (false, Some(_)) => bottom,
+            (false, None) => 0.0,
         })
         .child(
             el().key("mobile-content")
@@ -46,6 +49,38 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
                 .child(shell(s, cx)),
         )
         .children(bar)
+        .children(column)
+}
+
+fn strip(s: &State) -> Option<Strip> {
+    s.mobile().and_then(|mobile| mobile.strip)
+}
+
+/// How far from the right edge the clock reaches into the top bar's row.
+pub fn clock_beside(s: &State) -> f32 {
+    match strip(s) {
+        Some(Strip::Top { right, .. }) => right / s.zoom(),
+        _ => 0.0,
+    }
+}
+
+/// What the shell leaves free at the window's edges, `[top, right, bottom, left]`.
+pub fn room(s: &State, cx: &Cx<State>) -> [f32; 4] {
+    let safe = cx.safe_area();
+    strip(s).map_or(safe, |strip| strip.room(safe, s.zoom()))
+}
+
+/// Rune gives the window's points, whatever the zoom.
+fn zoomed_with_strip(s: &State) -> f32 {
+    strip(s).map_or(1.0, |_| s.zoom())
+}
+
+pub fn safe_area(s: &State, cx: &Cx<State>) -> [f32; 4] {
+    cx.safe_area().map(|v| v / zoomed_with_strip(s))
+}
+
+fn keyboard_inset(s: &State, cx: &Cx<State>) -> f32 {
+    cx.keyboard_inset() / zoomed_with_strip(s)
 }
 
 pub(crate) fn bar_shown(s: &State) -> bool {
@@ -61,23 +96,39 @@ pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
     if s.mobile().is_none() {
         return [header, 0.0, 0.0];
     }
-    let [top, right, _, _] = cx.safe_area();
+    let [top, right, _, _] = room(s, cx);
     [top + header, right, below(s, cx)]
 }
 
 pub fn below(s: &State, cx: &Cx<State>) -> f32 {
-    let [_, _, bottom, _] = cx.safe_area();
-    let bar = if bar_shown(s) { KEYBAR } else { 0.0 };
-    bottom.max(cx.keyboard_inset()) + bar
+    let [_, _, bottom, _] = safe_area(s, cx);
+    let under = bar_shown(s) && !matches!(strip(s), Some(Strip::Side { .. }));
+    let bar = if under { KEYBAR } else { 0.0 };
+    bottom.max(keyboard_inset(s, cx)) + bar
 }
 
 pub fn which_key_lift(s: &State, cx: &Cx<State>) -> (f32, f32, f32) {
     if s.mobile().is_none() {
         return (0.0, 0.0, 0.0);
     }
-    let [top, right, _, _] = cx.safe_area();
-    let [_, _, bottom] = toast_insets(s, cx);
+    let [top, _, _, _] = safe_area(s, cx);
+    let [_, right, bottom] = toast_insets(s, cx);
     (top, right, bottom)
+}
+
+/// What a popup leaves uncovered so the key bar still takes taps, `[right, bottom, left]`.
+pub fn keys_clear(s: &State, cx: &Cx<State>) -> [f32; 3] {
+    if !bar_shown(s) {
+        return [0.0; 3];
+    }
+    let [_, right, _, left] = room(s, cx);
+    match strip(s) {
+        Some(Strip::Side { side, .. }) => match side {
+            Side::Right => [right, 0.0, 0.0],
+            Side::Left => [0.0, 0.0, left],
+        },
+        _ => [0.0, below(s, cx), 0.0],
+    }
 }
 
 pub const KEYBAR: f32 = 44.0;
@@ -92,8 +143,33 @@ fn blue() -> rune::Color {
     crate::view::sidebar::hex("#0A84FF")
 }
 
-pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
-    use rune::{Key, row, text};
+struct Keys {
+    esc: El,
+    ctrl: El,
+    opt: El,
+    cmd: El,
+    prefix: El,
+    tab: El,
+    shift: El,
+    end: El,
+    left: El,
+    up: El,
+    down: El,
+    right: El,
+    paste: El,
+    share: Option<El>,
+    toggle: El,
+}
+
+/// `size` scales what's on the keys.
+fn keys(
+    s: &State,
+    mobile: &Mobile,
+    keyboard_shown: bool,
+    size: f32,
+    cap: impl Fn(El) -> El,
+) -> Keys {
+    use rune::{Key, text};
 
     use super::{Hold, Modifier};
     use crate::view::icons;
@@ -103,20 +179,16 @@ pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
             Hold::Once(_) => (blue().alpha(0.35), blue()),
             Hold::Latched => (blue(), blue()),
         };
-        el().key(k.to_owned())
-            .h(KEYBAR - 8.0)
-            .min_w(40.0)
-            .px(9.0)
+        cap(el().key(k.to_owned()))
             .center()
-            .radius(6.0)
             .fill(fill)
-            .border(1.5, border)
+            .border(1.5 * size, border)
             .label(label.to_owned())
     };
     let word = |k: &str, label: &str, hold: Hold| {
         key(k, label, hold).child(
             text(label.to_owned())
-                .font(s.ui_font(14.0, 500.0))
+                .font(s.ui_font(14.0 * size, 500.0))
                 .color(rune::Color::WHITE),
         )
     };
@@ -127,40 +199,47 @@ pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
         word(m.key(), m.label(), mobile.keybar.hold(m))
             .on_press_tx(move |s: &mut State, tx| s.mobile_tap_modifier(m, tx.clock()))
     });
-    let keys = || {
-        row()
-            .h(KEYBAR)
-            .px(6.0)
-            .gap(6.0)
-            .items_center()
-            .child(named("keybar-esc", "esc", Key::Escape))
-            .children([ctrl, opt, cmd, prefix])
-            .child(named("keybar-tab", "tab", Key::Tab))
-            .child(shift)
-            .child(named("keybar-end", "end", Key::End))
-            .child(named("keybar-left", "←", Key::Left))
-            .child(named("keybar-up", "↑", Key::Up))
-            .child(named("keybar-down", "↓", Key::Down))
-            .child(named("keybar-right", "→", Key::Right))
-    };
     let icon = |k: &str, label: &str, glyph: &'static rune::Icon| {
-        key(k, label, Hold::Off).child(crate::view::sidebar::glyph(glyph, 20.0, rune::Color::WHITE))
+        key(k, label, Hold::Off).child(crate::view::sidebar::glyph(
+            glyph,
+            20.0 * size,
+            rune::Color::WHITE,
+        ))
     };
-    let paste = || {
-        icon("keybar-paste", "paste", &icons::PASTE)
-            .on_press_tx(|s: &mut State, tx| s.mobile_paste(tx.focused()))
-    };
-    let share = (!matches!(s.model.mode(), model::Mode::Popup(_))).then(|| {
-        icon("keybar-share", "send a photo or file", &icons::SHARE)
-            .on_press(|s: &mut State| s.mobile_share())
-    });
     let up = mobile.keyboard || keyboard_shown;
     let toggle = if up {
         icon("keybar-keyboard", "hide keyboard", &icons::CHEVRON_DOWN)
     } else {
         icon("keybar-keyboard", "show keyboard", &icons::KEYBOARD)
+    };
+    Keys {
+        esc: named("keybar-esc", "esc", Key::Escape),
+        ctrl,
+        opt,
+        cmd,
+        prefix,
+        tab: named("keybar-tab", "tab", Key::Tab),
+        shift,
+        end: named("keybar-end", "end", Key::End),
+        left: named("keybar-left", "←", Key::Left),
+        up: named("keybar-up", "↑", Key::Up),
+        down: named("keybar-down", "↓", Key::Down),
+        right: named("keybar-right", "→", Key::Right),
+        paste: icon("keybar-paste", "paste", &icons::PASTE)
+            .on_press_tx(|s: &mut State, tx| s.mobile_paste(tx.focused())),
+        share: (!matches!(s.model.mode(), model::Mode::Popup(_))).then(|| {
+            icon("keybar-share", "send a photo or file", &icons::SHARE)
+                .on_press(|s: &mut State| s.mobile_share())
+        }),
+        toggle: toggle
+            .on_press_tx(move |s: &mut State, tx| s.mobile_keyboard_button(!up, tx.focused())),
     }
-    .on_press_tx(move |s: &mut State, tx| s.mobile_keyboard_button(!up, tx.focused()));
+}
+
+pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
+    use rune::row;
+    let cap = |key: El| key.h(KEYBAR - 8.0).min_w(40.0).px(9.0).radius(6.0);
+    let k = keys(s, mobile, keyboard_shown, 1.0, cap);
     row()
         .key("keybar")
         .w_full()
@@ -174,7 +253,16 @@ pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
                 .min_w(0.0)
                 .h(KEYBAR)
                 .scroll_x()
-                .child(keys().child(paste()).children(share)),
+                .child(
+                    row()
+                        .h(KEYBAR)
+                        .px(6.0)
+                        .gap(6.0)
+                        .items_center()
+                        .children([k.esc, k.ctrl, k.opt, k.cmd, k.prefix, k.tab, k.shift])
+                        .children([k.end, k.left, k.up, k.down, k.right, k.paste])
+                        .children(k.share),
+                ),
         )
         .child(
             row()
@@ -182,8 +270,63 @@ pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
                 .h(KEYBAR)
                 .px(6.0)
                 .items_center()
-                .child(toggle),
+                .child(k.toggle),
         )
+}
+
+const ABOVE_KEYBOARD: f32 = 4.0;
+
+/// The same size on screen at every zoom, as the strip it stands in is.
+fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option<El> {
+    use super::strip::{COLUMN, KEY, KEYS, stack};
+    let Strip::Side {
+        side,
+        edge,
+        top,
+        bottom,
+    } = strip
+    else {
+        return None;
+    };
+    let bottom = if keyboard > 0.0 {
+        bottom.max(keyboard + ABOVE_KEYBOARD)
+    } else {
+        bottom
+    };
+    let (_, vh) = s.window_points();
+    let height = (vh - top - bottom).max(KEY);
+    let (gap, stacked) = stack(height, KEYS);
+    let size = 1.0 / s.zoom();
+    let cap = |key: El| key.size(COLUMN * size, KEY * size).radius(8.0 * size);
+    let k = keys(s, mobile, keyboard > 0.0, size, cap);
+    let (left, right) = match side {
+        Side::Left => (Some(edge * size), None),
+        Side::Right => (None, Some(edge * size)),
+    };
+    Some(
+        col()
+            .key("keybar")
+            .pin(left, None, right, Some(bottom * size))
+            .w(COLUMN * size)
+            .h(height * size)
+            .gap(gap * size)
+            .justify_end()
+            .preserve_focus_on_press(true)
+            .child(
+                col()
+                    .key("keybar-keys")
+                    .w_full()
+                    .min_h(0.0)
+                    .max_h(stacked * size)
+                    .gap(gap * size)
+                    .scroll(rune::ScrollSpec::stick_bottom())
+                    .child(k.paste)
+                    .children(k.share)
+                    .children([k.opt, k.end, k.shift, k.cmd, k.left, k.right, k.prefix])
+                    .children([k.tab, k.esc, k.ctrl, k.up, k.down]),
+            )
+            .child(k.toggle),
+    )
 }
 
 pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
@@ -388,6 +531,7 @@ pub fn sidebar_header(
 
     use crate::view::icons::{GEAR, GRID};
     let c = &s.chrome;
+    let (vw, _) = s.view_size();
     let target = |b: El| b.min_w(44.0).h_full().justify_center().items_center();
     let button = |key: &str, glyph: &'static rune::Icon, label: &str| {
         target(el())
@@ -400,7 +544,7 @@ pub fn sidebar_header(
         .w_full()
         .h(bar.height)
         .pl(6.0)
-        .pr(2.0)
+        .pr(2.0_f32.max(clock_beside(s) - (vw - drawer_width(s, s.sidebar.width))))
         .items_center()
         .child(target(machines))
         .child(target(sorter))
@@ -416,13 +560,12 @@ pub fn sidebar_header(
         )
 }
 
-pub fn window_place(
-    s: &State,
-    [top, right, bottom, left]: [f32; 4],
-    keyboard: f32,
-) -> Option<crate::view::overlay::Place> {
+pub fn window_place(s: &State, cx: &Cx<State>) -> Option<crate::view::overlay::Place> {
     use crate::view::overlay::Place;
     let mobile = s.mobile()?;
+    let [top, _, bottom, _] = safe_area(s, cx);
+    let [_, right, _, left] = room(s, cx);
+    let keyboard = keyboard_inset(s, cx);
     let (vw, vh) = s.view_size();
     Some(match mobile.device {
         super::Device::Pad => Place::Dialog {

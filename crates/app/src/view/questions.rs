@@ -23,31 +23,25 @@ use crate::view::wheel::{self, Axis};
 const OFFSET: f32 = 40.0;
 const WIDTH: f32 = 1056.0;
 
-pub fn place(s: &State, cx: &Cx<State>) -> (Place, f32) {
+pub fn place(s: &State, cx: &Cx<State>) -> Place {
     if s.mobile().is_none() {
         let (_, vh) = s.view_size();
-        let place = Place::Top {
+        return Place::Top {
             offset: OFFSET,
             width: WIDTH,
             height: (vh - 2.0 * OFFSET).max(120.0),
         };
-        return (place, 0.0);
     }
-    let [top, right, _, left] = cx.safe_area();
+    let [top, _, _, _] = crate::mobile::view::safe_area(s, cx);
+    let [_, right, _, left] = crate::mobile::view::room(s, cx);
     let below = crate::mobile::view::below(s, cx);
     let (vw, vh) = s.view_size();
-    let place = Place::Fill {
+    Place::Fill {
         x: left,
         y: top,
         width: (vw - left - right).max(200.0),
         height: (vh - top - below).max(120.0),
-    };
-    let key_bar = if crate::mobile::view::bar_shown(s) {
-        below
-    } else {
-        0.0
-    };
-    (place, key_bar)
+    }
 }
 
 pub const ROWS: &str = "question-rows";

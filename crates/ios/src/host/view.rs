@@ -209,16 +209,18 @@ impl Host {
     fn layout(&mut self) {
         let bounds = self.view.bounds();
         let scale = self.view.contentScaleFactor() as f32;
-        let insets = self.view.safeAreaInsets();
+        let strip = super::strip::of(&self.view);
         let size = (bounds.size.width as f32, bounds.size.height as f32);
         self.layer.resize(size, scale);
         let rt = self.layer.runtime_mut();
-        rt.set_safe_area([
-            insets.top as f32,
-            insets.right as f32,
-            insets.bottom as f32,
-            insets.left as f32,
-        ]);
+        rt.set_safe_area(super::strip::insets(self.view.safeAreaInsets()));
+        if rt
+            .state
+            .mobile()
+            .is_some_and(|mobile| mobile.strip != strip)
+        {
+            rt.update(|s, _| s.mobile_strip(strip));
+        }
         rt.state.window_sized(size.0, size.1);
         self.wake();
     }
@@ -633,8 +635,11 @@ define_class!(
         #[unsafe(method(swipeLeft:))]
         fn swipe_left(&self, recognizer: &UISwipeGestureRecognizer) {
             let at = recognizer.locationInView(Some(self));
-            let x = (at.x - self.safeAreaInsets().left) as f32;
+            let safe = super::strip::insets(self.safeAreaInsets());
             super::with_host(|host| {
+                let strip = host.layer.runtime().state.mobile().and_then(|mobile| mobile.strip);
+                let [_, _, _, left] = strip.map_or(safe, |strip| strip.room(safe, 1.0));
+                let x = at.x as f32 - left;
                 host.layer
                     .runtime_mut()
                     .update(|s, tx| s.mobile_swiped_left(x, tx));

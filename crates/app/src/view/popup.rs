@@ -165,8 +165,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
             Popup::Palette => (palette::PLACE, palette::view(s, list)),
             Popup::Picker => (picker::PLACE, picker::view(s, list)),
             Popup::SpacePicker => (
-                crate::mobile::view::window_place(s, cx.safe_area(), cx.keyboard_inset())
-                    .unwrap_or(space_picker::PLACE),
+                crate::mobile::view::window_place(s, cx).unwrap_or(space_picker::PLACE),
                 space_picker::view(s, list),
             ),
             Popup::NewSpace => (new_space::PLACE, new_space::view(s, list)),
@@ -177,10 +176,11 @@ pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
             Popup::MachineAdd => (machines::ADD_PLACE, machines::add_view(s, list)),
             Popup::ReviewOn => (machines::REVIEW_PLACE, machines::review_view(s, list)),
             Popup::Questions => {
-                let (place, key_bar) = questions::place(s, cx);
+                let place = questions::place(s, cx);
+                let keys = crate::mobile::view::keys_clear(s, cx);
                 let body = questions::view(s, cx);
                 let close = model::Action::Popup(model::PopupAction::Close);
-                return Some(overlay::frame_above(s, key, place, body, close, key_bar));
+                return Some(overlay::frame_beside(s, key, place, body, close, keys));
             }
             _ => return None,
         },

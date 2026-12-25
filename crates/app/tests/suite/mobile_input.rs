@@ -4,7 +4,7 @@ use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::Offline;
-use herdr_frontend::mobile::{AppKey, Device, FONT_MAX, Machines, Mobile, Request};
+use herdr_frontend::mobile::{AppKey, Device, FONT_MAX, Machines, Mobile, Request, Side, Strip};
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
@@ -2486,4 +2486,262 @@ fn the_key_bar_s_ctrl_g_after_a_latched_ctrl_s_key_shows_its_popup_on_ctrl_s_tim
     );
     frames(&mut rt, 31);
     assert_eq!(title(&rt), None, "⌃G off: ctrl's stays cancelled");
+}
+
+const DUO_CLOSED: (f32, f32) = (466.0, 678.0);
+const DUO_PORTRAIT: (f32, f32) = (669.0, 951.0);
+const COLUMN_FROM_BOTTOM: [&str; 15] = [
+    "keyboard", "down", "up", "ctrl", "esc", "tab", "prefix", "right", "left", "cmd", "shift",
+    "end", "opt", "share", "paste",
+];
+
+fn close_duo(rt: &mut Runtime<State>) {
+    rt.state.window_sized(DUO_CLOSED.0, DUO_CLOSED.1);
+    rt.set_safe_area([0.0, 84.0, 34.0, 0.0]);
+    let strip = Strip::Side {
+        side: Side::Right,
+        edge: 27.667,
+        top: 174.0,
+        bottom: 20.0,
+    };
+    rt.update(|s, _| s.mobile_strip(Some(strip)));
+    frames(rt, 3);
+}
+
+fn open_duo_portrait(rt: &mut Runtime<State>) {
+    rt.state.window_sized(DUO_PORTRAIT.0, DUO_PORTRAIT.1);
+    rt.set_safe_area([82.0, 0.0, 34.0, 0.0]);
+    let strip = Strip::Top {
+        clock: 48.0,
+        right: 144.0,
+    };
+    rt.update(|s, _| s.mobile_strip(Some(strip)));
+    frames(rt, 3);
+}
+
+fn placed(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.6
+}
+
+#[test]
+fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
+    let (mut rt, _, _) = runtime_at("duo-closed", DUO_CLOSED);
+    close_duo(&mut rt);
+    let column = placed(&rt, "keybar");
+    assert!(
+        near(column[0], 397.667) && near(column[2], 40.667),
+        "{column:?}"
+    );
+    assert!(
+        rt.presented("keybar-tray").is_none(),
+        "no bar at the bottom"
+    );
+    let content = placed(&rt, "mobile-content");
+    assert!(near(content[0] + content[2], column[0]), "{content:?}");
+    assert!(
+        near(content[1], 0.0) && near(content[3], 678.0 - 34.0),
+        "{content:?}"
+    );
+    let area = rt.state.model.geometry().area;
+    assert!(near(area.w, column[0]), "{area:?}");
+    let name = placed(&rt, "tab-machine");
+    assert!(near(name[0] + name[2], column[0] - 10.0), "{name:?}");
+
+    let viewport = placed(&rt, "keybar-keys");
+    assert!(viewport[1] >= 174.0, "under the clock: {viewport:?}");
+    let mut under = 678.0 - 20.0;
+    for (i, key) in COLUMN_FROM_BOTTOM.iter().enumerate() {
+        let key = placed(&rt, &format!("keybar-{key}"));
+        assert!(
+            near(key[1] + key[3], under) && near(key[3], 32.0),
+            "{i}: {key:?}"
+        );
+        assert!(
+            near(key[0], column[0]) && near(key[2], column[2]),
+            "{i}: {key:?}"
+        );
+        let shown = key[1] > viewport[1] - 0.5;
+        assert_eq!(shown, i < 13, "{}: {key:?}", COLUMN_FROM_BOTTOM[i]);
+        under = key[1] - 4.0;
+    }
+}
+
+#[test]
+fn the_duos_key_column_scrolls_to_the_rest_under_its_keyboard_button() {
+    let (mut rt, _, _) = runtime_at("duo-scroll", DUO_CLOSED);
+    close_duo(&mut rt);
+    rt.state.take_mobile_requests();
+    let viewport = placed(&rt, "keybar-keys");
+    let button = placed(&rt, "keybar-keyboard");
+    let from = (viewport[0] + 20.0, viewport[1] + 100.0);
+    swipe(&mut rt, 7, from, (0.0, 200.0));
+    frames(&mut rt, 60);
+    let paste = placed(&rt, "keybar-paste");
+    assert!(
+        near(paste[1], viewport[1]),
+        "{paste:?} at the top of {viewport:?}"
+    );
+    assert_eq!(placed(&rt, "keybar-keyboard"), button, "it stays put");
+    assert!(rt.state.take_mobile_requests().is_empty(), "no key sent");
+    tap(&mut rt, "keybar-paste");
+    assert!(matches!(
+        &rt.state.take_mobile_requests()[..],
+        [Request::Paste(_)]
+    ));
+}
+
+#[test]
+fn the_duos_key_column_stands_on_the_keyboard() {
+    let (mut rt, _, _) = runtime_at("duo-typing", DUO_CLOSED);
+    close_duo(&mut rt);
+    tap(&mut rt, "keybar-keyboard");
+    assert!(rt.state.mobile().unwrap().keyboard);
+    rt.set_keyboard_inset(300.0);
+    frames(&mut rt, 3);
+    let button = placed(&rt, "keybar-keyboard");
+    assert!(near(button[1] + button[3], 378.0 - 4.0), "{button:?}");
+    assert_eq!(label(&rt, "keybar-keyboard"), "hide keyboard");
+    let down = placed(&rt, "keybar-down");
+    assert!(near(down[1] + down[3], button[1] - 4.0), "{down:?}");
+    let viewport = placed(&rt, "keybar-keys");
+    assert!(viewport[1] >= 174.0, "{viewport:?}");
+    let content = placed(&rt, "mobile-content");
+    assert!(near(content[1] + content[3], 378.0), "{content:?}");
+}
+
+#[test]
+fn a_hardware_keyboard_hides_the_duos_column_and_the_terminal_keeps_its_width() {
+    let (mut rt, _, _) = runtime_at("duo-hardware", DUO_CLOSED);
+    close_duo(&mut rt);
+    let width = placed(&rt, "mobile-content")[2];
+    rt.update(|s, _| s.mobile_hardware_keyboard(true));
+    frames(&mut rt, 3);
+    assert!(rt.presented("keybar").is_none());
+    assert_eq!(placed(&rt, "mobile-content")[2], width);
+}
+
+#[test]
+fn on_an_open_duo_in_portrait_the_top_bar_shares_the_clocks_line() {
+    let (mut rt, _, _) = runtime_at("duo-portrait", DUO_PORTRAIT);
+    open_duo_portrait(&mut rt);
+    let clock = 48.0;
+    let button = placed(&rt, "mobile-sidebar-button");
+    assert!(near(button[1] + button[3] / 2.0, clock), "{button:?}");
+    let name = placed(&rt, "tab-machine-name");
+    assert!(near(name[1] + name[3] / 2.0, clock), "{name:?}");
+    assert!(near(name[0] + name[2], 669.0 - 144.0), "{name:?}");
+    let pane = placed(&rt, &focused_pane_key(&rt));
+    assert!(near(pane[1], 27.5 + 38.0), "{pane:?}");
+    let tray = placed(&rt, "keybar-tray");
+    assert!(
+        near(tray[2], 669.0) && near(tray[1] + tray[3], 951.0),
+        "{tray:?}"
+    );
+    assert!(near(pane[1] + pane[3], tray[1]), "{pane:?} {tray:?}");
+
+    rt.update(|s, tx| {
+        s.sidebar.width = 640.0;
+        s.mobile_sidebar(true, tx)
+    });
+    frames(&mut rt, 3);
+    let settings = placed(&rt, "mobile-settings-button");
+    assert!(settings[0] + settings[2] <= 669.0 - 144.0, "{settings:?}");
+    assert!(
+        near(settings[1] + settings[3] / 2.0, 27.5 + 19.0),
+        "{settings:?}"
+    );
+}
+
+#[test]
+fn the_layout_follows_the_duo_as_it_opens_and_closes() {
+    let (mut rt, _, _) = runtime_at("duo-folds", DUO_CLOSED);
+    close_duo(&mut rt);
+    let area = rt.state.model.geometry().area;
+    assert!(near(area.w, 397.667), "{area:?}");
+    open_duo_portrait(&mut rt);
+    assert!(rt.presented("keybar-tray").is_some());
+    let area = rt.state.model.geometry().area;
+    assert!(
+        near(area.h, placed(&rt, &focused_pane_key(&rt))[3]),
+        "{area:?}"
+    );
+    close_duo(&mut rt);
+    assert!(rt.presented("keybar-tray").is_none());
+    rt.update(|s, _| s.mobile_strip(None));
+    rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
+    frames(&mut rt, 3);
+    let tabs = placed(&rt, "tabs");
+    assert!(near(tabs[1], 62.0) && rt.presented("keybar-tray").is_some());
+}
+
+#[test]
+fn an_ipad_has_no_strip() {
+    let (mut rt, _) = runtime("duo-pad");
+    let strip = Strip::Top {
+        clock: 48.0,
+        right: 144.0,
+    };
+    rt.update(|s, _| s.mobile_strip(Some(strip)));
+    assert_eq!(rt.state.mobile().unwrap().strip, None);
+}
+
+fn on_screen(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    placed(rt, key).map(|v| v * rt.state.zoom())
+}
+
+#[test]
+fn zoomed_the_duos_terminal_still_ends_at_the_column_the_top_bar_and_the_keyboard() {
+    for steps in [-5, -1, 3] {
+        let (mut rt, _, _) = runtime_at(&format!("duo-zoom{steps}"), DUO_CLOSED);
+        rt.update(|s, _| s.zoom_by(steps));
+        close_duo(&mut rt);
+        let zoom = rt.state.zoom();
+        assert_ne!(zoom, 1.0);
+        let content = on_screen(&rt, "mobile-content");
+        assert!(
+            near(content[0] + content[2], 397.667),
+            "{zoom}: {content:?}"
+        );
+        assert!(
+            near(content[1] + content[3], 678.0 - 34.0),
+            "{zoom}: {content:?}"
+        );
+        let area = rt.state.model.geometry().area;
+        assert!(near(area.w * zoom, 397.667), "{zoom}: {area:?}");
+        for (key, bottom) in [("keyboard", 658.0), ("down", 622.0)] {
+            let key = on_screen(&rt, &format!("keybar-{key}"));
+            assert!(
+                near(key[0], 397.667) && near(key[2], 40.667),
+                "{zoom}: {key:?}"
+            );
+            assert!(
+                near(key[1] + key[3], bottom) && near(key[3], 32.0),
+                "{zoom}: {key:?}"
+            );
+        }
+        assert!(
+            on_screen(&rt, "keybar-keys")[1] >= 174.0,
+            "{zoom}: under the clock"
+        );
+
+        rt.set_keyboard_inset(300.0);
+        frames(&mut rt, 3);
+        let button = on_screen(&rt, "keybar-keyboard");
+        assert!(near(button[1] + button[3], 374.0), "{zoom}: {button:?}");
+        let content = on_screen(&rt, "mobile-content");
+        assert!(near(content[1] + content[3], 378.0), "{zoom}: {content:?}");
+        rt.set_keyboard_inset(0.0);
+
+        open_duo_portrait(&mut rt);
+        let name = on_screen(&rt, "tab-machine-name");
+        assert!(near(name[1] + name[3] / 2.0, 48.0), "{zoom}: {name:?}");
+        assert!(name[0] + name[2] <= 669.0 - 143.4, "{zoom}: {name:?}");
+        let pane = on_screen(&rt, &focused_pane_key(&rt));
+        let bar = 48.0 + (38.0 - 6.0 - 29.0 / 2.0) * zoom;
+        assert!(near(pane[1], bar), "{zoom}: {pane:?} under {bar}");
+    }
 }

@@ -2,6 +2,7 @@ mod path;
 mod send;
 mod settings;
 mod share;
+mod strip;
 mod trace;
 mod ui;
 mod view;
