@@ -2,7 +2,6 @@ use rune::{Cx, El, col, el};
 
 use crate::State;
 use crate::mobile::{Mobile, Side, Strip};
-use crate::view::top_bar::BAR;
 
 pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mut Cx<State>) -> El {
     let [top, right, bottom, left] = room(s, cx);
@@ -544,7 +543,6 @@ pub fn sidebar_header(
         .key("brand")
         .w_full()
         .h(bar.height)
-        .pb((bar.height - BAR).max(0.0))
         .pl(6.0)
         .pr(2.0_f32.max(clock_beside(s) - (vw - drawer_width(s, s.sidebar.width))))
         .items_center()

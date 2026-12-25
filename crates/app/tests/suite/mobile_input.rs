@@ -2513,7 +2513,6 @@ fn open_duo_portrait(rt: &mut Runtime<State>) {
     rt.set_safe_area([82.0, 0.0, 34.0, 0.0]);
     let strip = Strip::Top {
         clock: 48.0,
-        under: 75.5,
         right: 144.0,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
@@ -2542,18 +2541,15 @@ fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
         "no bar at the bottom"
     );
     let content = placed(&rt, "mobile-content");
-    assert!(
-        near(content[0] + content[2], column[0] - 5.5),
-        "{content:?}"
-    );
+    assert!(near(content[0] + content[2], column[0]), "{content:?}");
     assert!(
         near(content[1], 0.0) && near(content[3], 678.0 - 34.0),
         "{content:?}"
     );
     let area = rt.state.model.geometry().area;
-    assert!(near(area.w, column[0] - 5.5), "{area:?}");
+    assert!(near(area.w, column[0]), "{area:?}");
     let name = placed(&rt, "tab-machine");
-    assert!(near(name[0] + name[2], column[0] - 5.5 - 10.0), "{name:?}");
+    assert!(near(name[0] + name[2], column[0] - 10.0), "{name:?}");
 
     let viewport = placed(&rt, "keybar-keys");
     assert!(viewport[1] >= 174.0, "under the clock: {viewport:?}");
@@ -2639,7 +2635,7 @@ fn on_an_open_duo_in_portrait_the_top_bar_shares_the_clocks_line() {
     assert!(near(name[1] + name[3] / 2.0, clock), "{name:?}");
     assert!(near(name[0] + name[2], 669.0 - 144.0), "{name:?}");
     let pane = placed(&rt, &focused_pane_key(&rt));
-    assert!(near(pane[1], 75.5), "{pane:?}");
+    assert!(near(pane[1], 27.5 + 38.0), "{pane:?}");
     let tray = placed(&rt, "keybar-tray");
     assert!(
         near(tray[2], 669.0) && near(tray[1] + tray[3], 951.0),
@@ -2665,7 +2661,7 @@ fn the_layout_follows_the_duo_as_it_opens_and_closes() {
     let (mut rt, _, _) = runtime_at("duo-folds", DUO_CLOSED);
     close_duo(&mut rt);
     let area = rt.state.model.geometry().area;
-    assert!(near(area.w, 392.167), "{area:?}");
+    assert!(near(area.w, 397.667), "{area:?}");
     open_duo_portrait(&mut rt);
     assert!(rt.presented("keybar-tray").is_some());
     let area = rt.state.model.geometry().area;
@@ -2687,7 +2683,6 @@ fn an_ipad_has_no_strip() {
     let (mut rt, _) = runtime("duo-pad");
     let strip = Strip::Top {
         clock: 48.0,
-        under: 75.5,
         right: 144.0,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
@@ -2699,7 +2694,7 @@ fn on_screen(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 }
 
 #[test]
-fn zoomed_the_duos_layout_still_clears_the_clock_and_the_keyboard() {
+fn zoomed_the_duos_terminal_still_ends_at_the_column_the_top_bar_and_the_keyboard() {
     for steps in [-5, -1, 3] {
         let (mut rt, _, _) = runtime_at(&format!("duo-zoom{steps}"), DUO_CLOSED);
         rt.update(|s, _| s.zoom_by(steps));
@@ -2708,7 +2703,7 @@ fn zoomed_the_duos_layout_still_clears_the_clock_and_the_keyboard() {
         assert_ne!(zoom, 1.0);
         let content = on_screen(&rt, "mobile-content");
         assert!(
-            near(content[0] + content[2], 392.167),
+            near(content[0] + content[2], 397.667),
             "{zoom}: {content:?}"
         );
         assert!(
@@ -2716,7 +2711,7 @@ fn zoomed_the_duos_layout_still_clears_the_clock_and_the_keyboard() {
             "{zoom}: {content:?}"
         );
         let area = rt.state.model.geometry().area;
-        assert!(near(area.w * zoom, 392.167), "{zoom}: {area:?}");
+        assert!(near(area.w * zoom, 397.667), "{zoom}: {area:?}");
         for (key, bottom) in [("keyboard", 658.0), ("down", 622.0)] {
             let key = on_screen(&rt, &format!("keybar-{key}"));
             assert!(
@@ -2746,6 +2741,7 @@ fn zoomed_the_duos_layout_still_clears_the_clock_and_the_keyboard() {
         assert!(near(name[1] + name[3] / 2.0, 48.0), "{zoom}: {name:?}");
         assert!(name[0] + name[2] <= 669.0 - 143.4, "{zoom}: {name:?}");
         let pane = on_screen(&rt, &focused_pane_key(&rt));
-        assert!(pane[1] > 74.9, "{zoom}: {pane:?}");
+        let bar = 48.0 + (38.0 - 6.0 - 29.0 / 2.0) * zoom;
+        assert!(near(pane[1], bar), "{zoom}: {pane:?} under {bar}");
     }
 }

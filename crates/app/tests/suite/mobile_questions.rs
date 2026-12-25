@@ -1060,8 +1060,8 @@ fn on_a_duo_the_key_column_answers_beside_the_popup() {
     for (name, side) in [("duo-right", Side::Right), ("duo-left", Side::Left)] {
         let size = (466.0, 678.0);
         let (safe, room) = match side {
-            Side::Right => ([0.0, 84.0, 34.0, 0.0], [0.0, 73.833, 34.0, 0.0]),
-            Side::Left => ([0.0, 0.0, 34.0, 84.0], [0.0, 0.0, 34.0, 73.833]),
+            Side::Right => ([0.0, 84.0, 34.0, 0.0], [0.0, 68.333, 34.0, 0.0]),
+            Side::Left => ([0.0, 0.0, 34.0, 84.0], [0.0, 0.0, 34.0, 68.333]),
         };
         let (mut rt, _) = runtime(name, size, safe);
         let strip = Strip::Side {
