@@ -169,7 +169,8 @@ shot 01-launched
 
 keyboard_up() { [[ $(adb shell dumpsys input_method) == *mInputShown=true* ]]; }
 keyboard_down() { [[ $(adb shell dumpsys input_method) == *mInputShown=false* ]]; }
-in_front() { [[ $(adb shell dumpsys activity activities) == *topResumedActivity=*"$app"/* ]]; }
+top_activity() { adb shell dumpsys activity activities | grep topResumedActivity=; }
+in_front() { [[ $(top_activity) == *"$app"/* ]]; }
 screen_kept_on() { [[ $(adb shell dumpsys power) == *"SCREEN_BRIGHT_WAKE_LOCK "*"'WindowManager"* ]]; }
 screen_may_sleep() {
     local power
@@ -279,7 +280,7 @@ mark turned
 opened() { [[ $(phone_core_label herdr.opened) == "$1" ]]; }
 elsewhere() {
     local top
-    top=$(adb shell dumpsys activity activities | grep topResumedActivity)
+    top=$(top_activity)
     [[ -n $top && $top != *"$app"* ]]
 }
 open_link() {
