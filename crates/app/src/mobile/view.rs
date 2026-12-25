@@ -323,8 +323,8 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
                     .scroll(rune::ScrollSpec::stick_bottom())
                     .child(k.paste)
                     .children(k.share)
-                    .children([k.opt, k.end, k.shift, k.cmd, k.left, k.right, k.prefix])
-                    .children([k.tab, k.esc, k.ctrl, k.up, k.down]),
+                    .children([k.opt, k.end, k.shift, k.cmd, k.left, k.right])
+                    .children([k.tab, k.esc, k.ctrl, k.prefix, k.up, k.down]),
             )
             .child(k.toggle),
     )

@@ -1067,7 +1067,7 @@ fn on_a_duo_the_key_column_answers_beside_the_popup() {
         let strip = Strip::Side {
             side,
             edge: 27.667,
-            top: 174.0,
+            top: 163.0,
             bottom: 20.0,
         };
         rt.update(|s, _| s.mobile_strip(Some(strip)));
