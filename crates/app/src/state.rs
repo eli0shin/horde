@@ -865,8 +865,10 @@ impl State {
 
     fn top_bar_with(&self, column: f32, scale: f32, gaps: usize) -> TopBar {
         let strip = self.mobile.as_ref().and_then(|mobile| mobile.strip);
-        // Lending a row its padding would move it off the clock's line.
-        if matches!(strip, Some(crate::mobile::Strip::Top { .. })) {
+        // Lending a row its padding would move it off the clock's line, or a row into a rounded corner.
+        if strip.is_some_and(|strip| {
+            matches!(strip, crate::mobile::Strip::Top { .. }) || strip.round().top > 0.0
+        }) {
             return TopBar::FULL;
         }
         TopBar::over(

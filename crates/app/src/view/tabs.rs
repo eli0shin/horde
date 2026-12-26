@@ -65,7 +65,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         .pt(bar.top)
         .pb(bar.bottom)
         .pl(EDGE)
-        .pr(EDGE.max(crate::mobile::view::clock_beside(s) - MACHINE_PAD))
+        .pr(EDGE.max(crate::mobile::view::beside_top_bar(s) - MACHINE_PAD))
         .gap(3.0)
         .items_center()
         .fill(c.chrome);

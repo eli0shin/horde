@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -210,7 +210,7 @@ impl Host {
     fn layout(&mut self) {
         let bounds = self.view.bounds();
         let scale = self.view.contentScaleFactor() as f32;
-        let strip = super::strip::of(&self.view);
+        let strip = super::strip::of(&self.view, self.view.ivars().corners.get().map(|v| &**v));
         let size = (bounds.size.width as f32, bounds.size.height as f32);
         self.layer.resize(size, scale);
         let rt = self.layer.runtime_mut();
@@ -581,6 +581,7 @@ pub struct ViewIvars {
     started: Cell<bool>,
     soft: Cell<bool>,
     none: RefCell<Option<Retained<UIView>>>,
+    corners: OnceCell<Retained<UIView>>,
 }
 
 define_class!(
@@ -773,6 +774,7 @@ impl MetalView {
             started: Cell::new(false),
             soft: Cell::new(false),
             none: RefCell::new(Some(none)),
+            corners: OnceCell::new(),
         });
         let view: Retained<MetalView> = unsafe { msg_send![super(this), init] };
         view.setMultipleTouchEnabled(true);
@@ -799,6 +801,9 @@ impl MetalView {
             return;
         }
         self.ivars().started.set(true);
+        if let Some(corners) = super::strip::corners(self) {
+            let _ = self.ivars().corners.set(corners);
+        }
         let layer = self.layer();
         let scale = self
             .window()

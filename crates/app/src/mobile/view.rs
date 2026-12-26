@@ -39,10 +39,10 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
         .pt(top)
         .pl(left)
         .pr(right)
-        .pb(if keyboard > 0.0 {
-            keyboard.max(bottom)
-        } else {
-            0.0
+        .pb(match (keyboard > 0.0, &bar) {
+            (true, _) => keyboard.max(bottom),
+            (false, Some(_)) => 0.0,
+            (false, None) => strip(s).map_or(0.0, |strip| strip.under(s.zoom())),
         })
         .child(
             el().key("mobile-content")
@@ -59,12 +59,9 @@ fn strip(s: &State) -> Option<Strip> {
     s.mobile().and_then(|mobile| mobile.strip)
 }
 
-/// How far from the right edge the clock reaches into the top bar's row.
-pub fn clock_beside(s: &State) -> f32 {
-    match strip(s) {
-        Some(Strip::Top { right, .. }) => right / s.zoom(),
-        _ => 0.0,
-    }
+/// How far from the shell's right edge the clock or a rounded corner reaches into the top bar's row.
+pub fn beside_top_bar(s: &State) -> f32 {
+    strip(s).map_or(0.0, |strip| strip.beside_top_bar(s.zoom()))
 }
 
 /// What the shell leaves free at the window's edges, `[top, right, bottom, left]`.
@@ -277,6 +274,7 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
         top,
         clear,
         bottom,
+        ..
     } = strip
     else {
         return None;
@@ -536,7 +534,7 @@ pub fn sidebar_header(
         .w_full()
         .h(bar.height)
         .pl(6.0)
-        .pr(2.0_f32.max(clock_beside(s) - (vw - drawer_width(s, s.sidebar.width))))
+        .pr(2.0_f32.max(beside_top_bar(s) - (vw - drawer_width(s, s.sidebar.width))))
         .items_center()
         .child(target(machines))
         .child(target(sorter))
@@ -552,11 +550,17 @@ pub fn sidebar_header(
         )
 }
 
+/// Clear of the clock, which the shell's own top may share a line with, and of rounded corners.
+pub fn popup_top(s: &State, cx: &Cx<State>) -> f32 {
+    safe_area(s, cx)[0].max(room(s, cx)[0])
+}
+
 pub fn window_place(s: &State, cx: &Cx<State>) -> Option<crate::view::overlay::Place> {
     use crate::view::overlay::Place;
     let mobile = s.mobile()?;
-    let [top, _, bottom, _] = safe_area(s, cx);
+    let [_, _, bottom, _] = safe_area(s, cx);
     let [_, right, _, left] = room(s, cx);
+    let top = popup_top(s, cx);
     let keyboard = keyboard_inset(s, cx);
     let (vw, vh) = s.view_size();
     Some(match mobile.device {

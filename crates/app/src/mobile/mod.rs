@@ -7,7 +7,7 @@ use rune::{Key, KeyEvent, Mods};
 
 pub use keybar::{Hold, KeyBar, Modifier, Press};
 pub use machines::{Machine, Machines};
-pub use strip::{Side, Strip};
+pub use strip::{Round, Side, Strip};
 
 pub fn fix_default_keys(config: &std::path::Path) {
     let path = config.join(model::KEY_FILE);

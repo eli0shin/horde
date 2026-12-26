@@ -4,7 +4,9 @@ use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::Offline;
-use herdr_frontend::mobile::{AppKey, Device, FONT_MAX, Machines, Mobile, Request, Side, Strip};
+use herdr_frontend::mobile::{
+    AppKey, Device, FONT_MAX, Machines, Mobile, Request, Round, Side, Strip,
+};
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
@@ -2491,6 +2493,10 @@ fn the_key_bar_s_ctrl_g_after_a_latched_ctrl_s_key_shows_its_popup_on_ctrl_s_tim
 const DUO_CLOSED: (f32, f32) = (466.0, 678.0);
 const DUO_PORTRAIT: (f32, f32) = (669.0, 951.0);
 const DUO_LANDSCAPE: (f32, f32) = (951.0, 669.0);
+const OPEN_ROUND: Round = Round {
+    top: 55.0,
+    bottom: 55.0,
+};
 const COLUMN_FROM_BOTTOM: [&str; 15] = [
     "keyboard", "esc", "ctrl", "opt", "cmd", "prefix", "tab", "shift", "end", "left", "up", "down",
     "right", "paste", "share",
@@ -2505,6 +2511,7 @@ fn close_duo(rt: &mut Runtime<State>) {
         top: 148.333,
         clear: 15.0,
         bottom: 20.0,
+        round: Round::default(),
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
     frames(rt, 3);
@@ -2516,6 +2523,7 @@ fn open_duo_portrait(rt: &mut Runtime<State>) {
     let strip = Strip::Top {
         clock: 48.0,
         right: 144.0,
+        round: OPEN_ROUND,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
     frames(rt, 3);
@@ -2582,11 +2590,13 @@ fn on_an_open_duo_in_landscape_the_top_key_touches_the_battery_and_pulls_clear_o
             top: 95.667,
             clear: 15.0,
             bottom: 20.0,
+            round: OPEN_ROUND,
         };
         rt.update(|s, _| s.mobile_strip(Some(strip)));
         frames(&mut rt, 3);
         let pane = on_screen(&rt, &focused_pane_key(&rt));
-        assert!(near(pane[1] + pane[3], 669.0), "{steps}: {pane:?}");
+        clear_of_corners(&rt, DUO_LANDSCAPE, OPEN_ROUND, Side::Left);
+        assert!(near(pane[1] + pane[3], 669.0 - 38.0), "{steps}: {pane:?}");
         let column = COLUMN_FROM_BOTTOM.map(|key| on_screen(&rt, &format!("keybar-{key}")));
         assert!(near(column[14][1], 95.667), "{steps}: {column:?}");
         assert!(
@@ -2608,6 +2618,85 @@ fn on_an_open_duo_in_landscape_the_top_key_touches_the_battery_and_pulls_clear_o
         frames(&mut rt, 60);
         let share = on_screen(&rt, "keybar-share");
         assert!(near(share[1], 95.667 + 15.0), "{steps}: {share:?}");
+    }
+}
+
+/// Each corner of the terminal and of the machine's name is inside the screen's rounded corners.
+fn clear_of_corners(rt: &Runtime<State>, (w, h): (f32, f32), round: Round, beside: Side) {
+    for (key, tall) in [
+        (focused_pane_key(rt), 1.0),
+        ("tab-machine-name".to_owned(), 0.7),
+    ] {
+        let [x, y, kw, kh] = on_screen(rt, &key);
+        let edge = match beside {
+            Side::Left => x,
+            Side::Right => w - x - kw,
+        };
+        let trimmed = kh * (1.0 - tall) / 2.0;
+        for (radius, depth) in [
+            (round.top, y + trimmed),
+            (round.bottom, h - y - kh + trimmed),
+        ] {
+            let from_center = (radius - depth).max(0.0);
+            let corner = radius - (radius * radius - from_center * from_center).sqrt();
+            assert!(
+                edge >= corner - 0.1,
+                "{key} is {edge} in and {depth} deep, the corner {corner}"
+            );
+        }
+    }
+}
+
+#[test]
+fn on_a_closed_duo_turned_sideways_the_terminal_clears_only_its_rounded_corners() {
+    let rounded_down = Round {
+        top: 0.0,
+        bottom: 59.0,
+    };
+    let sharp_down = Round {
+        top: 59.0,
+        bottom: 0.0,
+    };
+    for (name, side, safe, round) in [
+        ("rounded", Side::Right, [0.0, 84.0, 34.0, 0.0], rounded_down),
+        ("sharp", Side::Left, [0.0, 0.0, 34.0, 84.0], sharp_down),
+    ] {
+        for steps in [-5, 0, 3] {
+            for hardware in [false, true] {
+                let what = format!("duo-{name}{steps}{hardware}");
+                let (mut rt, _, _) = runtime_at(&what, (678.0, 466.0));
+                rt.update(|s, _| s.zoom_by(steps));
+                rt.set_safe_area(safe);
+                let strip = Strip::Side {
+                    side,
+                    edge: 27.667,
+                    top: 82.0,
+                    clear: 0.0,
+                    bottom: 20.0,
+                    round,
+                };
+                rt.update(|s, _| {
+                    s.mobile_strip(Some(strip));
+                    s.mobile_hardware_keyboard(hardware);
+                });
+                frames(&mut rt, 3);
+                let pane = on_screen(&rt, &focused_pane_key(&rt));
+                let bottom = 466.0 - round.bottom.min(38.0);
+                assert!(near(pane[1] + pane[3], bottom), "{what}: {pane:?}");
+                let zoom = rt.state.zoom();
+                let top = (38.0 - 38.0 * zoom).max(0.0);
+                let tabs = on_screen(&rt, "tabs");
+                let top = if round.top > 0.0 { top } else { 0.0 };
+                assert!(near(tabs[1], top), "{what}: {tabs:?}");
+                let beside = match side {
+                    Side::Left => Side::Right,
+                    Side::Right => Side::Left,
+                };
+                clear_of_corners(&rt, (678.0, 466.0), round, beside);
+                let area = rt.state.model.geometry().area;
+                assert!(near(area.h * rt.state.zoom(), pane[3]), "{what}: {area:?}");
+            }
+        }
     }
 }
 
@@ -2748,6 +2837,7 @@ fn an_ipad_has_no_strip() {
     let strip = Strip::Top {
         clock: 48.0,
         right: 144.0,
+        round: OPEN_ROUND,
     };
     rt.update(|s, _| s.mobile_strip(Some(strip)));
     assert_eq!(rt.state.mobile().unwrap().strip, None);
@@ -2855,6 +2945,56 @@ fn zoomed_a_popup_fills_the_iphone_between_the_clock_and_the_keyboard() {
             near(r[1], 62.0) && near(r[1] + r[3], 874.0 - 336.0),
             "{zoom}: {r:?}"
         );
+    }
+}
+
+#[test]
+fn on_a_duo_popups_start_below_the_rounded_corners_as_the_tab_bar_does() {
+    let sharp_down = Round {
+        top: 59.0,
+        bottom: 0.0,
+    };
+    for (size, side, safe, round) in [
+        (
+            (678.0, 466.0),
+            Side::Left,
+            [0.0, 0.0, 34.0, 84.0],
+            sharp_down,
+        ),
+        (
+            DUO_LANDSCAPE,
+            Side::Right,
+            [0.0, 84.0, 34.0, 0.0],
+            OPEN_ROUND,
+        ),
+    ] {
+        for steps in [-5, 0, 3] {
+            for (popup, key) in [
+                (model::Popup::SpacePicker, "space-picker"),
+                (model::Popup::Questions, "questions-popup"),
+            ] {
+                let what = format!("duo-popup-{key}{}{steps}", size.0);
+                let (mut rt, _, _) = runtime_at(&what, size);
+                rt.update(|s, _| s.zoom_by(steps));
+                rt.set_safe_area(safe);
+                let strip = Strip::Side {
+                    side,
+                    edge: 27.667,
+                    top: 95.667,
+                    clear: 15.0,
+                    bottom: 20.0,
+                    round,
+                };
+                rt.update(|s, _| s.mobile_strip(Some(strip)));
+                frames(&mut rt, 3);
+                let bar = on_screen(&rt, "tabs");
+                rt.update(|s, tx| s.act(model::Action::Open(popup), tx));
+                frames(&mut rt, 3);
+                let r = on_screen(&rt, key);
+                assert!(near(r[1], bar[1]), "{what}: {r:?} {bar:?}");
+                assert!(r[1] + 38.0 * rt.state.zoom() >= 37.9, "{what}: {r:?}");
+            }
+        }
     }
 }
 

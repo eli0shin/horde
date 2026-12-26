@@ -16,11 +16,42 @@ const CLEAR: f32 = 15.0;
 /// open in landscape. Anywhere else at the side it shows neither.
 const UNDER_CLOSED: f32 = 174.0;
 const UNDER_LANDSCAPE: f32 = 124.0;
+/// Closed, the Duo's corners along its hinge are 8. Text may run into those, Eli decided.
+const SHARP: f32 = 10.0;
+/// How far from the top and bottom the terminal keeps where a corner beside it is rounded. That deep
+/// the corner is only a few points wide, which the terminal leaves free at the side.
+const DEPTH: f32 = BAR;
+/// Half the height of the tallest text in the top bar.
+const NAME: f32 = 7.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Left,
     Right,
+}
+
+/// The radii of the screen's corners beside the terminal, 0 for sharp ones.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Round {
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl Round {
+    fn of(top: f32, bottom: f32) -> Round {
+        let [top, bottom] = [top, bottom].map(|r| if r > SHARP { r } else { 0.0 });
+        Round { top, bottom }
+    }
+
+    fn side(self) -> f32 {
+        width(self.top.max(self.bottom), DEPTH)
+    }
+}
+
+/// How much of the screen's width a corner takes `depth` from its top or bottom.
+fn width(radius: f32, depth: f32) -> f32 {
+    let from_center = (radius - depth).max(0.0);
+    radius - (radius * radius - from_center * from_center).sqrt()
 }
 
 /// The part of the screen an iPhone Duo keeps for its clock and battery, in the window's points,
@@ -35,10 +66,12 @@ pub enum Strip {
         /// How far under `top` the top key can be pulled.
         clear: f32,
         bottom: f32,
+        round: Round,
     },
     Top {
         clock: f32,
         right: f32,
+        round: Round,
     },
 }
 
@@ -51,6 +84,8 @@ pub struct Reported {
     pub side_bar: [f32; 4],
     /// A bar `BAR` high along the top, where iOS would put its own.
     pub top_bar: [f32; 4],
+    /// The radius of each corner: top left, top right, bottom right, bottom left.
+    pub corners: [f32; 4],
 }
 
 /// Where the battery ends when iOS's own bar would start at `bar`, if it's above that bar.
@@ -71,11 +106,13 @@ impl Strip {
     // a mix of two poses is no strip.
     pub fn of(reported: &Reported) -> Option<Strip> {
         let [safe_top, safe_right, safe_bottom, safe_left] = reported.safe;
+        let [top_left, top_right, bottom_right, bottom_left] = reported.corners;
         let [top, right, _, left] = reported.top_bar;
         if top + BAR <= safe_top && right > left {
             return Some(Strip::Top {
                 clock: top + BAR / 2.0,
                 right,
+                round: Round::of(top_left.max(top_right), bottom_left.max(bottom_right)),
             });
         }
         let side = reported.side?;
@@ -92,18 +129,56 @@ impl Strip {
             top,
             clear,
             bottom: if bottom > safe_bottom { bottom } else { FOOT },
+            round: match side {
+                Side::Left => Round::of(top_right, bottom_right),
+                Side::Right => Round::of(top_left, bottom_left),
+            },
         })
+    }
+
+    pub fn round(self) -> Round {
+        match self {
+            Strip::Side { round, .. } | Strip::Top { round, .. } => round,
+        }
+    }
+
+    /// What the terminal leaves free under it with nothing else there.
+    pub fn under(self, zoom: f32) -> f32 {
+        match self {
+            Strip::Side { round, .. } => round.bottom.min(DEPTH) / zoom,
+            Strip::Top { round, .. } => round.bottom / zoom,
+        }
+    }
+
+    /// How far from the shell's right edge the clock or a rounded corner reaches into the top bar.
+    pub fn beside_top_bar(self, zoom: f32) -> f32 {
+        match self {
+            Strip::Top { right, .. } => right / zoom,
+            Strip::Side {
+                side: Side::Left,
+                round,
+                ..
+            } => {
+                let text = shell_top(round, zoom) + TOP + PILL / 2.0 - NAME;
+                (width(round.top, text * zoom) - round.side()) / zoom
+            }
+            Strip::Side { .. } => 0.0,
+        }
     }
 
     /// What the shell leaves free at the window's edges, in the points of a view zoomed by `zoom`.
     pub fn room(self, [top, right, bottom, left]: [f32; 4], zoom: f32) -> [f32; 4] {
         let [top, right, bottom, left] = [top, right, bottom, left].map(|v| v / zoom);
         match self {
-            Strip::Side { side, edge, .. } => {
+            Strip::Side {
+                side, edge, round, ..
+            } => {
                 let taken = (edge + COLUMN) / zoom;
+                let top = top.max(shell_top(round, zoom));
+                let beside = round.side() / zoom;
                 match side {
-                    Side::Left => [top, right, bottom, taken],
-                    Side::Right => [top, taken, bottom, left],
+                    Side::Left => [top, right + beside, bottom, taken],
+                    Side::Right => [top, taken, bottom, left + beside],
                 }
             }
             Strip::Top { clock, .. } => {
@@ -112,6 +187,11 @@ impl Strip {
             }
         }
     }
+}
+
+/// Zoomed out, the top bar is too low for the terminal under it to start past a rounded corner.
+fn shell_top(round: Round, zoom: f32) -> f32 {
+    (round.top.min(DEPTH) / zoom - BAR).max(0.0)
 }
 
 /// The gap between `keys` keys above the keyboard button in a column `height` tall.
@@ -141,11 +221,23 @@ mod tests {
         side_bar: [f32; 4],
         top_bar: [f32; 4],
     ) -> Option<Strip> {
+        cornered(size, safe, side, side_bar, top_bar, [0.0; 4])
+    }
+
+    fn cornered(
+        size: (f32, f32),
+        safe: [f32; 4],
+        side: Option<Side>,
+        side_bar: [f32; 4],
+        top_bar: [f32; 4],
+        corners: [f32; 4],
+    ) -> Option<Strip> {
         Strip::of(&Reported {
             safe,
             side,
             side_bar: inset(size, side_bar),
             top_bar: inset(size, top_bar),
+            corners,
         })
     }
 
@@ -157,6 +249,7 @@ mod tests {
                 top,
                 clear,
                 bottom,
+                ..
             }) => (side, [edge, top, clear, bottom].map(f32::round)),
             other => panic!("{other:?}"),
         }
@@ -224,6 +317,94 @@ mod tests {
     }
 
     #[test]
+    fn the_shell_clears_the_rounded_corners_beside_the_terminal_and_not_the_sharp_ones() {
+        let around = |strip: Option<Strip>, safe| {
+            let strip = strip.unwrap();
+            let [top, right, _, left] = strip.room(safe, 1.0);
+            let beside = match strip {
+                Strip::Side {
+                    side: Side::Left, ..
+                } => right,
+                _ => left,
+            };
+            (
+                strip.round(),
+                [top, beside, strip.under(1.0)].map(f32::round),
+            )
+        };
+        let upright = [0.0, 84.0, 34.0, 0.0];
+        let strip = cornered(
+            (466.0, 678.0),
+            upright,
+            RIGHT,
+            [397.667, 174.0, 40.667, 470.0],
+            [2.333, 29.0, 379.667, 38.0],
+            [8.0, 59.0, 59.0, 8.0],
+        );
+        assert_eq!(around(strip, upright), (Round::default(), [0.0; 3]));
+        let rounded_down = cornered(
+            (678.0, 466.0),
+            upright,
+            RIGHT,
+            [609.667, 2.333, 40.667, 381.667],
+            [17.333, 29.0, 576.667, 38.0],
+            [8.0, 8.0, 59.0, 59.0],
+        );
+        let round = Round {
+            top: 0.0,
+            bottom: 59.0,
+        };
+        assert_eq!(around(rounded_down, upright), (round, [0.0, 4.0, 38.0]));
+        let safe = [0.0, 0.0, 34.0, 84.0];
+        let sharp_down = cornered(
+            (678.0, 466.0),
+            safe,
+            Some(Side::Left),
+            [27.667, 82.0, 40.667, 350.0],
+            [84.0, 29.0, 576.667, 38.0],
+            [59.0, 59.0, 8.0, 8.0],
+        );
+        let round = Round {
+            top: 59.0,
+            bottom: 0.0,
+        };
+        assert_eq!(around(sharp_down, safe), (round, [0.0, 4.0, 0.0]));
+        let open = cornered(
+            (951.0, 669.0),
+            upright,
+            RIGHT,
+            [882.667, 124.0, 40.667, 511.0],
+            [16.0, 29.0, 851.0, 38.0],
+            [55.0; 4],
+        );
+        let round = Round {
+            top: 55.0,
+            bottom: 55.0,
+        };
+        assert_eq!(around(open, upright), (round, [0.0, 3.0, 38.0]));
+    }
+
+    #[test]
+    fn a_corner_is_no_narrower_than_on_the_duos_screen() {
+        // Read off the simulator's screenshots with the corners drawn in.
+        for (radius, depth, wide) in [
+            (59.0, 6.0, 32.7),
+            (59.0, 18.0, 16.0),
+            (59.0, 38.0, 4.0),
+            (59.0, 60.0, 0.0),
+            (55.0, 12.0, 19.0),
+            (55.0, 24.0, 8.7),
+            (55.0, 38.0, 2.7),
+        ] {
+            let got = width(radius, depth);
+            assert!(
+                (wide - 0.2..wide + 2.0).contains(&got),
+                "{radius} {depth}: {got}"
+            );
+        }
+    }
+
+    #[test]
     fn in_split_view_away_from_the_clock_the_column_goes_where_ios_puts_its_bar() {
         let left = reported(
             (469.0, 669.0),
@@ -250,7 +431,8 @@ mod tests {
             strip,
             Strip::Top {
                 clock: 48.0,
-                right: 144.0
+                right: 144.0,
+                round: Round::default(),
             }
         );
         for zoom in [0.5, 0.9, 1.0, 1.3, 3.0] {
