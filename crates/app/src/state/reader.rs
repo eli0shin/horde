@@ -369,7 +369,6 @@ impl Touch {
 pub struct Copying {
     pub key: Key,
     pub session: Session,
-    pub message: Option<String>,
 }
 
 impl State {
@@ -402,7 +401,6 @@ impl State {
         let fresh = |page: &Page| Copying {
             key: key.clone(),
             session: Session::new(Pos::new(page.last_shown(), 0)),
-            message: None,
         };
         let command = match step {
             QuestionCopy::Start => {
@@ -423,18 +421,13 @@ impl State {
         let to = moved
             .then(|| page.scroll_for(&self.reader_laid.borrow(), copying.session.top, style))
             .flatten();
-        copying.message = out.message;
         let text = out.yank.map(|range| page.text(range));
         let yanked = match text {
             Some(text) if !text.is_empty() => {
                 self.ui.copy = Some(text);
                 true
             }
-            Some(_) => {
-                copying.message = Some("Nothing to copy".into());
-                false
-            }
-            None => false,
+            _ => false,
         };
         self.reader_copy = Some(copying);
         match to {

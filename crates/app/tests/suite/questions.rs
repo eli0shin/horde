@@ -221,7 +221,6 @@ fn ctrl_g_a_opens_the_oldest_question_with_its_context_and_enter_sends_the_answe
         !texts_under(&rt, "reader/").contains(&"Merge #21 before the release cut?".to_owned()),
         "and not again under the context"
     );
-    assert!(text_of(&rt, "meta").starts_with("orchestrate · "));
 
     plain(&mut rt, Key::Enter);
     assert!(answers(&fake).is_empty(), "an empty answer sends nothing");
@@ -330,6 +329,7 @@ fn a_question_withdrawn_on_screen_stays_dimmed_with_the_reason_and_the_unsent_dr
         "Withdrawn: The ticket already settles it."
     );
     assert_eq!(rt.state.answer.text, "half an answ");
+    nothing_under_the_answer(&rt);
     assert!(!has(&rt, &row("q1")));
     assert_eq!(
         text_of(&rt, "withdrawn-question"),
@@ -577,6 +577,16 @@ fn long_context_popup(size: (f32, f32)) -> Runtime<State> {
     rt
 }
 
+fn nothing_under_the_answer(rt: &Runtime<State>) {
+    let popup = element(rt, "questions-popup").unwrap().rect;
+    let answer = element(rt, "answer").unwrap().rect;
+    let under = popup[1] + popup[3] - (answer[1] + answer[3]);
+    assert!(
+        (under - (answer[0] - popup[0])).abs() < 2.0,
+        "nothing under the answer but its margin: {answer:?} {popup:?}"
+    );
+}
+
 fn height(rt: &Runtime<State>, key: &str) -> f32 {
     element(rt, key).unwrap_or_else(|| panic!("no {key}")).rect[3]
 }
@@ -591,17 +601,13 @@ fn on_desktop_a_long_context_runs_the_popup_down_to_the_bottom_margin_and_fills_
         (popup[1] + popup[3] - (tall.1 - 40.0)).abs() < 1.0,
         "the same margin at the bottom as at the top: {popup:?}"
     );
-    let hints = element(&rt, "hints").unwrap().rect;
-    assert!(
-        (hints[1] + hints[3] - (popup[1] + popup[3])).abs() < 1.0,
-        "{hints:?} {popup:?}"
-    );
+    nothing_under_the_answer(&rt);
     assert!(height(&rt, "context") > height(&rt, "question-context"));
 
     let short = long_context_popup(SIZE);
     let grown = popup[3] - height(&short, "questions-popup");
     assert!(grown > 700.0, "{grown}");
-    for fixed in ["question-rows", "meta", "answer", "hints"] {
+    for fixed in ["question-rows", "answer"] {
         assert_eq!(height(&rt, fixed), height(&short, fixed), "{fixed}");
     }
     let context = height(&rt, "question-context") - height(&short, "question-context");
@@ -641,10 +647,6 @@ fn ctrl_x_clears_the_answer_and_sends_nothing() {
         &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
     );
     open(&mut rt);
-    assert!(
-        texts_under(&rt, "hints").contains(&"ctrl-x".to_owned()),
-        "the keys show it"
-    );
     type_text(&mut rt, "yes, after");
     assert!(has(&rt, "draft"));
 
@@ -937,7 +939,7 @@ fn the_copy_mode_key_yanks_the_contexts_text_with_vim_motions_and_esc_returns_to
     type_text(&mut rt, "[");
     assert!(copying(&rt));
     assert_eq!(rt.state.answer.text, "draft", "[ never reached the answer");
-    assert_eq!(text_of(&rt, "copy-mode-name"), "COPY");
+    nothing_under_the_answer(&rt);
     let cursor = rt.find(herdr_frontend::view::questions::COPY_CURSOR);
     assert!(cursor.is_some(), "the cursor sits on the context");
     assert_eq!(
@@ -947,7 +949,7 @@ fn the_copy_mode_key_yanks_the_contexts_text_with_vim_motions_and_esc_returns_to
     );
 
     type_text(&mut rt, "ggwwwwv");
-    assert_eq!(text_of(&rt, "copy-mode-name"), "VISUAL");
+    nothing_under_the_answer(&rt);
     type_text(&mut rt, "ey");
     assert_eq!(
         board.text().as_deref().map(String::as_str),

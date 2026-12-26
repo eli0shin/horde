@@ -209,19 +209,6 @@ fn on_iphone_and_ipad_the_chip_opens_the_popup_across_the_screen_above_the_keybo
         rt.set_keyboard_inset(0.0);
         frames(&mut rt, 2);
         spans(&rt, size, safe, safe[2] + KEYBAR);
-        let popup = element(&rt, "questions-popup").unwrap().rect;
-        for hint in rt
-            .elements()
-            .into_iter()
-            .filter(|e| e.path.contains("/reader/hints/") && e.text.is_some())
-        {
-            let r = hint.rect;
-            assert!(
-                r[0] + r[2] <= popup[0] + popup[2] && r[1] + r[3] <= popup[1] + popup[3],
-                "{name}: the hints wrap inside the popup: {:?} at {r:?} in {popup:?}",
-                hint.text
-            );
-        }
     }
 }
 
@@ -718,7 +705,7 @@ fn on_iphone_typing_always_lands_in_the_answer() {
     assert_eq!(shown(&rt).as_deref(), Some("q2"));
     lands(&mut rt, true, "after ctrl-k");
 
-    for key in ["question-context", "meta", "questions-title", "hints"] {
+    for key in ["question-context", "questions-title"] {
         host_tap(&mut rt, key);
         assert!(showing(&rt), "{key}");
         lands(&mut rt, true, &format!("after a tap on {key}"));

@@ -12,7 +12,7 @@ pub const HEIGHT: f32 = 32.0;
 
 pub const KEY: &str = "copy-mode";
 
-pub fn mode_name(visual: Option<Visual>) -> &'static str {
+fn mode_name(visual: Option<Visual>) -> &'static str {
     match visual {
         None => "COPY",
         Some(Visual::Chars) => "VISUAL",
@@ -21,7 +21,7 @@ pub fn mode_name(visual: Option<Visual>) -> &'static str {
     }
 }
 
-pub fn hint(visual: Option<Visual>) -> &'static str {
+fn hint(visual: Option<Visual>) -> &'static str {
     match visual {
         None => "v select · / search · y copy · q leave",
         Some(_) => "y copy · o other end · Esc drop",
