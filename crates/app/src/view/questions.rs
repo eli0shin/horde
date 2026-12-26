@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use model::agents::duration;
-use model::copy_mode::{Buffer, Vim};
+use model::copy_mode::Buffer;
 use model::questions::{Asking, Context, Key, Leaving};
 use model::{Action, PopupAction};
 use rune::text::TextHighlight;
@@ -368,40 +368,6 @@ fn touch_layer(s: &State, spots: &Rc<Vec<Spot>>, cx: &Cx<State>) -> Option<El> {
     ))
 }
 
-fn copy_hints(s: &State, vim: &Vim) -> Vec<El> {
-    let c = &s.chrome;
-    let small = s.ui_font(11.5, 400.0);
-    let visual = vim.visual();
-    let message = s.reader_copy.as_ref().and_then(|r| r.message.clone());
-    let (middle, ink) = match (vim.prompt(), message) {
-        (Some(prompt), _) => {
-            let slash = if prompt.backward { '?' } else { '/' };
-            (format!("{slash}{}\u{258f}", prompt.query), c.foreground)
-        }
-        (None, Some(message)) => (message, c.blocked),
-        (None, None) => (crate::view::copy::hint(visual).to_owned(), c.dim),
-    };
-    let typed = (!vim.typed().is_empty()).then(|| {
-        text(vim.typed().to_owned())
-            .key("copy-typed")
-            .font(s.ui_font(11.5, 600.0))
-            .color(c.foreground)
-    });
-    let mut hints = vec![
-        text(crate::view::copy::mode_name(visual))
-            .key("copy-mode-name")
-            .font(s.ui_font(11.5, 600.0))
-            .color(if visual.is_some() {
-                c.working
-            } else {
-                c.accent
-            }),
-        text(middle).key("copy-hint").font(small).color(ink),
-    ];
-    hints.extend(typed);
-    hints
-}
-
 fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
     let c = &s.chrome;
     let terminal = face.style();
@@ -416,13 +382,6 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         Some(Leaving::Withdrawn(reason)) => Some(reason.clone()),
         _ => None,
     };
-    let small = s.ui_font(11.5, 400.0);
-    let meta = if withdrawn.is_some() {
-        asking.name.clone()
-    } else {
-        format!("{} · {}", asking.name, age(asking.asked_ms))
-    };
-    let copying = s.model.mode().popup().and_then(|p| p.copying());
     let mobile = s.mobile().is_some();
     let marks = marks(s);
     let spots: Rc<Vec<Spot>> = Rc::new(
@@ -519,33 +478,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         )
         .opacity(if withdrawn.is_some() { 0.7 } else { 1.0 })
         .child(auto_grow(field, 1, 8));
-    let field = row().w_full().px(14.0).pt(8.0).child(field);
-    let hint = |keys: &str, what: &str| {
-        row()
-            .gap(4.0)
-            .child(text(keys.to_owned()).font(small).color(c.foreground))
-            .child(text(what.to_owned()).font(small).color(c.dim))
-    };
-    let hints: Vec<El> = if let Some(vim) = copying {
-        copy_hints(s, vim)
-    } else if withdrawn.is_some() {
-        let more = !questions.listed().is_empty();
-        let mut hints = vec![text("your draft wasn't sent").font(small).color(c.dim)];
-        if more {
-            hints.push(hint("ctrl-j", "next question"));
-        }
-        hints.push(hint("esc", "close"));
-        hints
-    } else {
-        vec![
-            hint("enter", "send"),
-            hint("shift-enter", "new line"),
-            hint("ctrl-j/ctrl-k", "question"),
-            hint("ctrl-u/ctrl-d", "scroll"),
-            hint("ctrl-x", "clear"),
-            hint("esc", "close, keeps the draft"),
-        ]
-    };
+    let field = row().w_full().px(14.0).pt(8.0).pb(14.0).child(field);
     let touch = if mobile {
         touch_layer(s, &spots, cx)
     } else {
@@ -569,28 +502,9 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .w_full()
         .min_h(0.0)
         .shrink()
-        .child(
-            text(meta)
-                .key("meta")
-                .font(small)
-                .color(c.dim)
-                .px(18.0)
-                .pt(10.0),
-        )
         .child(context)
         .children(question)
         .children(reason)
         .child(field)
-        .child(
-            row()
-                .key("hints")
-                .w_full()
-                .px(16.0)
-                .pt(8.0)
-                .pb(12.0)
-                .gap(14.0)
-                .flex_wrap()
-                .children(hints),
-        )
         .children(touch)
 }
