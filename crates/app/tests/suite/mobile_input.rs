@@ -2545,11 +2545,13 @@ fn on_a_closed_duo_the_key_bar_is_a_column_beside_the_terminal() {
     let content = placed(&rt, "mobile-content");
     assert!(near(content[0] + content[2], column[0]), "{content:?}");
     assert!(
-        near(content[1], 0.0) && near(content[3], 678.0 - 34.0),
+        near(content[1], 0.0) && near(content[3], 678.0),
         "{content:?}"
     );
     let area = rt.state.model.geometry().area;
     assert!(near(area.w, column[0]), "{area:?}");
+    let pane = placed(&rt, &focused_pane_key(&rt));
+    assert!(near(pane[1] + pane[3], 678.0), "{pane:?}");
     let name = placed(&rt, "tab-machine");
     assert!(near(name[0] + name[2], column[0] - 10.0), "{name:?}");
 
@@ -2583,6 +2585,8 @@ fn on_an_open_duo_in_landscape_the_top_key_touches_the_battery_and_pulls_clear_o
         };
         rt.update(|s, _| s.mobile_strip(Some(strip)));
         frames(&mut rt, 3);
+        let pane = on_screen(&rt, &focused_pane_key(&rt));
+        assert!(near(pane[1] + pane[3], 669.0), "{steps}: {pane:?}");
         let column = COLUMN_FROM_BOTTOM.map(|key| on_screen(&rt, &format!("keybar-{key}")));
         assert!(near(column[14][1], 95.667), "{steps}: {column:?}");
         assert!(
@@ -2766,10 +2770,7 @@ fn zoomed_the_duos_terminal_still_ends_at_the_column_the_top_bar_and_the_keyboar
             near(content[0] + content[2], 397.667),
             "{zoom}: {content:?}"
         );
-        assert!(
-            near(content[1] + content[3], 678.0 - 34.0),
-            "{zoom}: {content:?}"
-        );
+        assert!(near(content[1] + content[3], 678.0), "{zoom}: {content:?}");
         let area = rt.state.model.geometry().area;
         assert!(near(area.w * zoom, 397.667), "{zoom}: {area:?}");
         for (key, bottom) in [("keyboard", 658.0), ("esc", 622.0)] {

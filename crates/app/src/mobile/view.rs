@@ -39,10 +39,10 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
         .pt(top)
         .pl(left)
         .pr(right)
-        .pb(match (keyboard > 0.0, &column) {
-            (true, _) => keyboard.max(bottom),
-            (false, Some(_)) => bottom,
-            (false, None) => 0.0,
+        .pb(if keyboard > 0.0 {
+            keyboard.max(bottom)
+        } else {
+            0.0
         })
         .child(
             el().key("mobile-content")
