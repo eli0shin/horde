@@ -93,8 +93,10 @@ fn describe(path: *mut c_void) -> String {
 fn changed(now: Path, described: String) {
     let before = LAST.with(|last| last.replace(Some(now.clone())));
     let matters = network::matters(before.as_ref(), &now);
-    super::with_host(|host| host.path_reported(&now, &described, matters));
-    if matters {
-        super::with_host(|host| host.network_changed(&now));
-    }
+    super::with_host(move |host| {
+        host.path_reported(&now, &described, matters);
+        if matters {
+            host.network_changed(&now);
+        }
+    });
 }

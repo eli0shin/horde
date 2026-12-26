@@ -125,7 +125,7 @@ impl Batch {
             .take();
         let (address, era) = (self.address.clone(), self.era);
         dispatch2::DispatchQueue::main().exec_async(move || {
-            super::with_host(|host| match (uploads.is_empty(), refused) {
+            super::with_host(move |host| match (uploads.is_empty(), refused) {
                 (false, _) => host.send_files(era, &address, uploads),
                 (true, Some((title, body))) => host.toast_error(era, &title, &body),
                 (true, None) => {}
@@ -166,7 +166,7 @@ pub fn send_paths(address: String, era: u64, paths: Vec<PathBuf>) {
                 return;
             }
             dispatch2::DispatchQueue::main().exec_async(move || {
-                super::with_host(|host| host.send_files(era, &address, uploads));
+                super::with_host(move |host| host.send_files(era, &address, uploads));
             });
         });
     if let Err(e) = spawned {

@@ -56,7 +56,7 @@ define_class!(
         fn picked(&self, _picker: &UIDocumentPickerViewController, urls: &NSArray<NSURL>) {
             let picked: Vec<PathBuf> = urls.iter().filter_map(|url| url.to_file_path()).collect();
             if let Some(family) = import_fonts(&picked, &self.ivars().folder) {
-                super::with_host(|host| host.fonts_imported(family));
+                super::with_host(move |host| host.fonts_imported(family));
             }
             super::settings::refresh();
             PICKER.with(|p| p.borrow_mut().take());

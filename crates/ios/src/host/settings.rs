@@ -58,7 +58,7 @@ define_class!(
                 Page::Form(m) => m.as_ref().map(|m| m.name.clone()),
                 _ => None,
             };
-            let result = super::with_host(|host| host.save_machine(old.as_deref(), &fields))
+            let result = super::ask_host(|host| host.save_machine(old.as_deref(), &fields))
                 .unwrap_or_else(|| Err("The app is busy; try again.".into()));
             match result {
                 Ok(()) => {
@@ -72,7 +72,7 @@ define_class!(
         #[unsafe(method(stepped:))]
         fn stepped(&self, stepper: &UIStepper) {
             let size = stepper.value() as f32;
-            super::with_host(|host| host.font_size(size));
+            super::with_host(move |host| host.font_size(size));
             refresh();
         }
 
@@ -223,7 +223,7 @@ impl Page_ {
         if form && !self.ivars().sections.borrow().is_empty() {
             return;
         }
-        let Some(settings) = super::with_host(|host| host.settings()).flatten() else {
+        let Some(settings) = super::ask_host(|host| host.settings()).flatten() else {
             return;
         };
         let sections = sections(&self.ivars().page.borrow(), &settings);
@@ -354,23 +354,24 @@ impl Page_ {
     fn perform(&self, act: Act) {
         match act {
             Act::OpenFont | Act::OpenMachines | Act::Add | Act::Edit(_) => {
-                if let Some(page) = super::with_host(|host| host.settings_open(&act)).flatten() {
+                if let Some(page) = super::ask_host(|host| host.settings_open(&act)).flatten() {
                     self.push(page);
                 }
             }
             Act::AddFontFiles => {
-                super::with_host(|host| host.pick_fonts_from(self));
+                let page = self.retain();
+                super::with_host(move |host| host.pick_fonts_from(&page));
             }
             Act::Delete(name) => {
                 let in_form = matches!(*self.ivars().page.borrow(), Page::Form(_));
-                super::with_host(|host| host.delete_machine(&name));
+                super::with_host(move |host| host.delete_machine(&name));
                 refresh();
                 if in_form {
                     self.pop();
                 }
             }
             act => {
-                super::with_host(|host| host.settings_act(&act));
+                super::with_host(move |host| host.settings_act(&act));
                 refresh();
             }
         }
