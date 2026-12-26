@@ -6,7 +6,9 @@ use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::{Fake, Offline};
 use herdr_frontend::mobile::view::KEYBAR;
-use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Press, Request, Side, Strip};
+use herdr_frontend::mobile::{
+    AppKey, Device, Machines, Mobile, Press, Request, Round, Side, Strip,
+};
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
 use model::{Mode, Popup, PopupState};
@@ -1057,6 +1059,7 @@ fn on_a_duo_the_key_column_answers_beside_the_popup() {
             top: 148.333,
             clear: 15.0,
             bottom: 20.0,
+            round: Round::default(),
         };
         rt.update(|s, _| s.mobile_strip(Some(strip)));
         rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));

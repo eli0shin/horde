@@ -82,6 +82,9 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   keyboard hides it, and the terminal keeps its width.
 - **The strip along the top** (open in portrait): the top bar is centered on the clock's line, the machine's name just
   left of the time, and the terminal starts right below it. The key bar stays at the bottom.
+- **The screen's rounded corners hide no characters**: the terminal, the tab bar and the popups stay clear of the ones
+  beside them, with as little blank space as that takes. The sharp corners along the closed phone's hinge get none,
+  Eli decided (ticket 171).
 - **The terminal makes no room for the clock** or the blur iOS draws behind it: text there is fine, Eli decided
   (ticket 163).
 
