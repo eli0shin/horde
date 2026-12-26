@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.7
+
+### Patch Changes
+
+- [#298](https://github.com/eli0shin/horde/pull/298) [`ce4e117`](https://github.com/eli0shin/horde/commit/ce4e11740a57f69b4730dde318d03c4f571c0702) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone Duo with the keys beside the terminal, there's no blank space under the terminal's last row when the phone is closed and upright, or closed and sideways with its sharp corners down. The screen's rounded corners no longer hide any text: the terminal keeps just clear of them, and the machine's name moves in from the corner.
+
 ## 0.21.6
 
 ### Patch Changes
