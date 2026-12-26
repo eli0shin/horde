@@ -138,7 +138,7 @@ impl Host {
                     let pad = self.session.boot.device == Device::Pad;
                     let machines = request == Request::OpenMachines;
                     dispatch2::DispatchQueue::main().exec_async(move || {
-                        let root = super::with_host(|host| {
+                        let root = super::ask_host(|host| {
                             host.view.window().and_then(|w| w.rootViewController())
                         })
                         .flatten();
@@ -393,7 +393,7 @@ impl Host {
             return;
         };
         let _ = dispatch2::DispatchQueue::main().after(when, move || {
-            super::with_host(|host| {
+            super::with_host(move |host| {
                 let Some((press, t)) = host.held.clone() else {
                     return;
                 };
@@ -494,9 +494,9 @@ impl Host {
         self.wake();
     }
 
-    fn keyboard_inset(&mut self, points: f32) {
+    fn keyboard_inset(&mut self, points: f32, by_horde: bool) {
         self.keyboard_height = points;
-        if points <= 0.0 && self.view.ivars().soft.get() && !hardware_keyboard() {
+        if points <= 0.0 && !by_horde && self.view.ivars().soft.get() && !hardware_keyboard() {
             let rt = self.layer.runtime_mut();
             let focused = rt.presented_focus_key().map(str::to_owned);
             rt.state.mobile_keyboard_dismissed(focused.as_deref());
@@ -547,13 +547,13 @@ define_class!(
             if let Some(view) = self.view().and_then(|v| v.downcast::<MetalView>().ok()) {
                 view.start();
             }
-            super::with_host(Host::layout);
+            super::ask_host(Host::layout);
         }
 
         #[unsafe(method(viewSafeAreaInsetsDidChange))]
         fn view_safe_area_insets_did_change(&self) {
             let _: () = unsafe { msg_send![super(self), viewSafeAreaInsetsDidChange] };
-            super::with_host(Host::layout);
+            super::ask_host(Host::layout);
         }
 
         #[unsafe(method(viewDidAppear:))]
@@ -620,7 +620,7 @@ define_class!(
         fn pinch(&self, recognizer: &UIPinchGestureRecognizer) {
             let state = recognizer.state();
             let scale = recognizer.scale() as f32;
-            super::with_host(|host| host.pinch(state, scale));
+            super::with_host(move |host| host.pinch(state, scale));
         }
 
         #[unsafe(method(scroll:))]
@@ -628,7 +628,7 @@ define_class!(
             let state = recognizer.state();
             let at = recognizer.locationInView(Some(self));
             let moved = recognizer.translationInView(Some(self));
-            super::with_host(|host| {
+            super::with_host(move |host| {
                 host.scroll(
                     state,
                     (at.x as f32, at.y as f32),
@@ -641,7 +641,7 @@ define_class!(
         fn swipe_left(&self, recognizer: &UISwipeGestureRecognizer) {
             let at = recognizer.locationInView(Some(self));
             let safe = super::strip::insets(self.safeAreaInsets());
-            super::with_host(|host| {
+            super::with_host(move |host| {
                 let strip = host.layer.runtime().state.mobile().and_then(|mobile| mobile.strip);
                 let [_, _, _, left] = strip.map_or(safe, |strip| strip.room(safe, 1.0));
                 let x = at.x as f32 - left;
@@ -655,7 +655,8 @@ define_class!(
         #[unsafe(method(keyboardWillChange:))]
         fn keyboard_will_change(&self, note: &NSNotification) {
             let inset = self.keyboard_overlap(note);
-            super::with_host(|host| host.keyboard_inset(inset));
+            let by_horde = super::host_busy();
+            super::with_host(move |host| host.keyboard_inset(inset, by_horde));
         }
 
         #[unsafe(method(hardwareKeyboard:))]
@@ -754,7 +755,7 @@ define_class!(
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
             let text = text.to_string();
-            super::with_host(|host| host.text(&text));
+            super::with_host(move |host| host.text(&text));
         }
 
         #[unsafe(method(deleteBackward))]
@@ -929,10 +930,9 @@ impl MetalView {
             let when = dispatch2::DispatchTime::try_from(Duration::from_millis(800))
                 .unwrap_or(dispatch2::DispatchTime::NOW);
             let _ = dispatch2::DispatchQueue::main().after(when, move || {
-                let root = super::with_host(|host| {
-                    host.view.window().and_then(|w| w.rootViewController())
-                })
-                .flatten();
+                let root =
+                    super::ask_host(|host| host.view.window().and_then(|w| w.rootViewController()))
+                        .flatten();
                 if let Some(root) = root {
                     super::settings::open_at(&root, pad, &pages);
                 }
@@ -975,12 +975,12 @@ impl MetalView {
             let at = touch.locationInView(Some(self));
             let (x, y) = (at.x as f32, at.y as f32);
             if touch.r#type() == UITouchType::IndirectPointer {
-                super::with_host(|host| host.pointer(phase, x, y));
+                super::with_host(move |host| host.pointer(phase, x, y));
                 continue;
             }
             let id = Retained::as_ptr(&touch) as u64;
             let time = touch.timestamp();
-            super::with_host(|host| host.touch(id, phase, x, y, time));
+            super::with_host(move |host| host.touch(id, phase, x, y, time));
         }
     }
 
@@ -1002,7 +1002,7 @@ impl MetalView {
                 all = false;
                 continue;
             };
-            super::with_host(|host| host.key(press, down));
+            super::with_host(move |host| host.key(press, down));
         }
         all
     }

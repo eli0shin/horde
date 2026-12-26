@@ -214,6 +214,7 @@ pub fn deliver(rt: &mut Runtime<State>, press: keys::Press, down: bool, repeat: 
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
     use std::sync::Arc;
 
     use herdr_frontend::link::{Fake, Out};
@@ -222,6 +223,7 @@ mod tests {
     use rune::Env;
 
     use super::*;
+    use crate::Turns;
 
     #[test]
     fn a_switch_that_never_draws_without_a_terminal_still_sizes_the_new_one() {
@@ -383,6 +385,35 @@ mod tests {
         session.unwait(&mut rt);
         assert!(fake.core().puts.is_empty());
         assert!(session.waiting.is_empty());
+    }
+
+    #[test]
+    fn letters_typed_while_the_app_is_busy_reach_the_terminal_in_order() {
+        let (_, mut rt, fake) = session("busy", MACHINES);
+        rt.update(|s, tx| s.mobile_sidebar(false, tx));
+        frames(&mut rt);
+        fake.core().sent.clear();
+        let app = Rc::new(Turns::new());
+        app.install(rt);
+        let typed = |app: &Turns<Runtime<State>>, text: &'static str| {
+            app.take(move |rt| type_text(rt, text));
+        };
+        typed(&app, "a");
+        let keyboard = app.clone();
+        app.take(move |rt| {
+            for text in ["b", "c", "\u{8}", "d"] {
+                typed(&keyboard, text);
+            }
+            frames(rt);
+        });
+        typed(&app, "e");
+        app.ask(frames);
+        let core = fake.core();
+        let sent = core.sent.iter().filter_map(|(_, out)| match out {
+            Out::Input(bytes) => Some(bytes.as_slice()),
+            _ => None,
+        });
+        assert_eq!(sent.collect::<Vec<_>>().concat(), b"abc\x7fde");
     }
 
     #[test]

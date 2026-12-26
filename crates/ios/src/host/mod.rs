@@ -23,17 +23,24 @@ use objc2_ui_kit::{
     UIWindowSceneDelegate,
 };
 
+use herdr_frontend_mobile::Turns;
+
 pub use view::Host;
 
 thread_local! {
-    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+    static HOST: Turns<Host> = const { Turns::new() };
 }
 
-pub(crate) fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
-    HOST.with(|slot| {
-        let mut slot = slot.try_borrow_mut().ok()?;
-        slot.as_mut().map(f)
-    })
+pub(crate) fn with_host(turn: impl FnOnce(&mut Host) + 'static) {
+    HOST.with(|host| host.take(turn));
+}
+
+pub(crate) fn host_busy() -> bool {
+    HOST.with(Turns::busy)
+}
+
+pub(crate) fn ask_host<R>(question: impl FnOnce(&mut Host) -> R) -> Option<R> {
+    HOST.with(|host| host.ask(question))
 }
 
 static WAKE_QUEUED: AtomicBool = AtomicBool::new(false);
@@ -158,7 +165,7 @@ define_class!(
 );
 
 pub(crate) fn install(host: Host) {
-    HOST.with(|slot| *slot.borrow_mut() = Some(host));
+    HOST.with(|slot| slot.install(host));
     trace::on();
     path::watch();
 }
