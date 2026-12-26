@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.6
+
+### Patch Changes
+
+- [#296](https://github.com/eli0shin/horde/pull/296) [`cf11711`](https://github.com/eli0shin/horde/commit/cf11711293fe6309f0efbcc8f6d97afbc718acbe) Thanks [@eli0shin](https://github.com/eli0shin)! - The questions popup shows only the question's text and the answer field under the list. The row under the answer (the keys, "your draft wasn't sent" and copy mode's status) and the line with the session's name and age are gone. The keys and copy mode work as before.
+
 ## 0.21.5
 
 ### Patch Changes
