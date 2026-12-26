@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.21.8
+
+### Patch Changes
+
+- [#300](https://github.com/eli0shin/horde/pull/300) [`f8ddf08`](https://github.com/eli0shin/horde/commit/f8ddf0807434e32ce222310607b6adfbdec9c15e) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, a letter or Backspace still on its way as Horde closes the on-screen keyboard is no longer lost.
+
 ## 0.21.7
 
 ### Patch Changes
