@@ -13,13 +13,13 @@ MAP = ROOT / ".github" / "ci-paths"
 PARTS = ["linux", "linux-e2e", "macos", "macos-e2e", "ios", "darwin", "android"]
 
 RESULTS = {
-    "linux": ("check", None),
-    "linux-e2e": ("e2e (linux)", None),
-    "darwin": ("darwin", None),
-    "android": ("android (phone)", None),
-    "macos": ("macos", "macos (just test)"),
-    "macos-e2e": ("macos", "e2e (just e2e)"),
-    "ios": ("macos", "ios (just ios-check)"),
+    "linux": [("check", None)],
+    "linux-e2e": [("e2e (linux)", None)],
+    "darwin": [("darwin", None)],
+    "android": [("android", None), ("android (phone)", None)],
+    "macos": [("macos", "macos (just test)")],
+    "macos-e2e": [("macos", "e2e (just e2e)")],
+    "ios": [("macos", "ios (just ios-check)")],
 }
 
 RUNS_TO_SEARCH = 50
@@ -119,6 +119,14 @@ def gh_api(path):
     )
 
 
+def passed(jobs, job_name, step_name):
+    results = [job for job in jobs if job["name"] == job_name]
+    if step_name is not None:
+        steps = [step for job in results for step in job.get("steps", [])]
+        results = [step for step in steps if step["name"] == step_name]
+    return any(result["conclusion"] == "success" for result in results)
+
+
 def last_passes(repo, workflow):
     found = {}
     runs = gh_api(
@@ -127,21 +135,9 @@ def last_passes(repo, workflow):
     )["workflow_runs"]
     for run in runs:
         jobs = gh_api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        for part, (job_name, step_name) in RESULTS.items():
-            if part in found:
-                continue
-            for job in jobs:
-                if job["name"] != job_name:
-                    continue
-                if step_name is None:
-                    passed = job["conclusion"] == "success"
-                else:
-                    passed = any(
-                        s["name"] == step_name and s["conclusion"] == "success"
-                        for s in job.get("steps", [])
-                    )
-                if passed:
-                    found[part] = (run["head_sha"], run["html_url"])
+        for part, results in RESULTS.items():
+            if part not in found and all(passed(jobs, *result) for result in results):
+                found[part] = (run["head_sha"], run["html_url"])
         if len(found) == len(PARTS):
             break
     return found
