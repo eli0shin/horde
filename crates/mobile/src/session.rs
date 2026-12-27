@@ -184,20 +184,11 @@ pub fn send(rt: &mut Runtime<State>, press: Press) {
 }
 
 pub fn type_text(rt: &mut Runtime<State>, text: &str) {
-    type_plain(rt, text);
-}
-
-/// How many keys went, unless the key bar's modifiers made a chord of one.
-pub fn type_plain(rt: &mut Runtime<State>, text: &str) -> Option<u64> {
-    let mut keys = Some(0);
     for event in keys::typed(text) {
-        let chord = rt.state.mobile().is_some_and(|m| m.keybar.active());
-        keys = keys.filter(|_| !chord).map(|n| n + 1);
         for press in rt.state.mobile_typed(event) {
             send(rt, press);
         }
     }
-    keys
 }
 
 pub fn deliver(rt: &mut Runtime<State>, press: keys::Press, down: bool, repeat: bool) {

@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use rune::{Key, KeyEvent};
 use terminal::{Cell, CellFlags, Prompt, Row, Snapshot, Width};
 
-use super::typing::{Edit, Known, Line};
+use super::typing::{Edit, Known, Line, Own};
 use super::{Answer, State};
 
 /// The shortest round trip that letters are drawn ahead of.
@@ -13,13 +13,25 @@ const DOUBTFUL: f64 = 2.0;
 /// How many of the lines Pi had before to look for on its screen.
 const BEHIND: usize = 16;
 
-/// The letters typed into one Pi that its screen doesn't show yet.
+/// The line one Pi's cursor is on, with the letters typed into it that Pi doesn't have or its
+/// screen doesn't show yet.
 #[derive(Default)]
 pub(super) struct Guesses {
     /// `None` while Pi's text isn't what was expected.
     known: Option<Known>,
     /// Only Pi knows what the last key did. What was typed before it still counts.
     stopped: bool,
+    /// How many of the unconfirmed were on their way when the connection stopped answering. They
+    /// may never arrive.
+    unsure: usize,
+    holding: bool,
+    /// What the keyboard corrects in while only Pi knows its text.
+    own: Own,
+    /// Whether Pi's text was something other than prose, as far as Pi has said. While only Pi
+    /// knows its text, that's the text before `own`.
+    heard_raw: bool,
+    /// Whether `own` goes on from a command or a file, which its first space ends.
+    in_raw_word: bool,
     /// When each of the unconfirmed was typed.
     typed_at: VecDeque<f64>,
     /// What Pi said before, which its screen may still show, each with what came between it and the next.
@@ -35,12 +47,15 @@ impl Guesses {
     pub(super) fn lose(&mut self) {
         self.known = None;
         self.stopped = false;
+        self.unsure = 0;
         self.typed_at.clear();
         self.behind.clear();
     }
 
     fn stray(&mut self, keyed: u64) {
         if self.keyed != keyed {
+            self.keep_raw();
+            self.own = Own::default();
             self.keyed = keyed;
             self.since = None;
             self.stopped = self.known.is_some();
@@ -52,6 +67,11 @@ impl Guesses {
             if let Some(since) = &mut self.since {
                 since.push((edit, now));
             }
+            if edit == Edit::Return {
+                self.heard_raw = false;
+                self.in_raw_word = false;
+            }
+            self.own.edit(edit);
             self.edit(edit, now);
         }
     }
@@ -62,6 +82,7 @@ impl Guesses {
         };
         if edit == Edit::Backspace && known.line.before.is_empty() {
             self.stopped = true;
+            self.own = Own::default();
         } else {
             known.edit(edit);
             self.typed_at.push_back(now);
@@ -73,9 +94,101 @@ impl Guesses {
         self.since = Some(Vec::new());
     }
 
+    /// The last question's answer may be gone, so what comes next can't be told from it.
+    pub(super) fn answer_lost(&mut self) {
+        self.since = None;
+    }
+
+    fn holds(&mut self, holding: bool) {
+        let held = std::mem::replace(&mut self.holding, holding);
+        let on_their_way = match self.lost() {
+            true => !self.own.is_empty(),
+            false => !self.typed_at.is_empty(),
+        };
+        if holding && !held && on_their_way {
+            self.keep_raw();
+            self.unsure = self.typed_at.len();
+            self.own = Own::after(!self.own.ends_a_word());
+        }
+    }
+
+    /// On a new connection, where only what was held for it arrives.
+    pub(super) fn attached(&mut self, asked: bool) {
+        self.holds(true);
+        if self.lost() {
+            self.lose();
+        }
+        if !asked {
+            self.since = None;
+        }
+    }
+
+    /// Whether only Pi can say what its text is now.
+    fn lost(&self) -> bool {
+        self.known.is_none() || self.stopped || self.unsure > 0
+    }
+
+    /// What's certain to be before the cursor, and after it where that's known.
+    pub(super) fn line(&self, keyed: u64) -> Option<&Line> {
+        if self.keyed != keyed {
+            return None;
+        }
+        match &self.known {
+            Some(known) if !self.lost() => Some(&known.line),
+            _ => self.own.line(),
+        }
+    }
+
+    /// Pi's word on the text it had, and Horde's on what was typed since.
+    pub(super) fn raw(&self) -> bool {
+        self.raw_line() || self.raw_word()
+    }
+
+    fn raw_line(&self) -> bool {
+        match &self.known {
+            Some(known) if !self.lost() => {
+                let sent = known.unconfirmed.contains(&Edit::Return);
+                known.line.shell() || self.heard_raw && !sent && !known.confirmed.raw()
+            }
+            _ => self.heard_raw || self.own.line().is_some_and(Line::shell),
+        }
+    }
+
+    fn raw_word(&self) -> bool {
+        match &self.known {
+            Some(known) if !self.lost() => known.line.raw_word(),
+            _ => {
+                self.in_raw_word && !self.own.has_a_space()
+                    || self.own.line().is_some_and(Line::raw_word)
+            }
+        }
+    }
+
+    /// For when what's typed next starts a new `own`.
+    fn keep_raw(&mut self) {
+        (self.heard_raw, self.in_raw_word) = (self.raw_line(), self.raw_word());
+    }
+
+    /// A new line in the same prompt was the last thing typed.
+    pub(super) fn new_line(&mut self, keyed: u64) {
+        let own = self.own.new_line();
+        self.stray(keyed);
+        self.own = own;
+        self.in_raw_word = false;
+    }
+
+    fn hear_raw(&mut self, prompt: &Prompt) {
+        let line = Line::of(prompt);
+        self.in_raw_word = prompt.raw && line.raw_word();
+        self.heard_raw = prompt.raw && (line.shell() || !self.in_raw_word);
+    }
+
     /// Pi's text no longer counts, nor does anything on its way to it.
     pub(super) fn forget(&mut self) {
         self.since = None;
+        self.own = Own::default();
+        self.heard_raw = false;
+        self.in_raw_word = false;
         self.lose();
     }
 
@@ -83,11 +196,14 @@ impl Guesses {
     pub(super) fn hear(&mut self, prompt: &Prompt, trip: Option<f64>, keyed: u64, now: f64) {
         self.stray(keyed);
         self.trip = trip.unwrap_or(self.trip);
+        let mut judged = false;
         if let Some(known) = &mut self.known {
             let was = known.confirmed.clone();
+            let has_all = known.unconfirmed.is_empty() && !self.stopped;
             match known.confirm(prompt) {
                 Some(edits) if edits.is_empty() => {}
                 Some(edits) => {
+                    self.unsure = self.unsure.saturating_sub(edits.len());
                     let typed_at = self.typed_at.drain(..edits.len()).next_back();
                     self.trip = typed_at.map_or(self.trip, |at| now - at);
                     self.behind.push_back((was, edits));
@@ -95,12 +211,44 @@ impl Guesses {
                         self.behind.pop_front();
                     }
                 }
-                None => self.lose(),
+                None => {
+                    let on_their_way = &known.unconfirmed;
+                    // Pi may have changed its text after some of these, and they went with it.
+                    if !self.stopped && !on_their_way.contains(&Edit::Return) {
+                        let ended = on_their_way.back();
+                        let ended = matches!(ended, Some(Edit::Type(c)) if c.is_whitespace());
+                        self.own = Own::after(!ended);
+                        self.hear_raw(prompt);
+                        self.in_raw_word &= !ended;
+                        judged = true;
+                    }
+                    self.lose();
+                    if has_all {
+                        self.own = Own::default();
+                        self.start(prompt);
+                    }
+                }
             }
+        }
+        if !self.lost() {
+            self.heard_raw = prompt.raw;
+        } else if self.known.is_none()
+            && !judged
+            && prompt.raw
+            && !self.own.is_late(prompt)
+            && (self.own.follows_a_return() || self.own.is_in(prompt))
+        {
+            // One that's late can't say that a command has ended.
+            let was = self.heard_raw;
+            self.hear_raw(prompt);
+            self.heard_raw |= was;
+        } else if !prompt.raw && self.own.follows_a_return() {
+            self.heard_raw = false;
+            self.in_raw_word = false;
         }
         let since = self.since.as_ref().filter(|_| trip.is_some());
         if let Some(since) = since
-            && (self.known.is_none() || self.stopped || self.typed_at.len() != since.len())
+            && (self.lost() || self.typed_at.len() != since.len())
         {
             let since = since.clone();
             self.start(prompt);
@@ -113,6 +261,8 @@ impl Guesses {
     /// Pi has everything typed, and `prompt` is what came of it.
     fn start(&mut self, prompt: &Prompt) {
         self.stopped = false;
+        self.unsure = 0;
+        self.heard_raw = prompt.raw;
         self.typed_at.clear();
         self.known = Some(Known::new(prompt));
     }
@@ -309,9 +459,13 @@ pub(super) fn edits(ev: &KeyEvent) -> Option<Vec<Edit>> {
     match &ev.key {
         Key::Text(text) => text_edits(text),
         Key::Backspace => Some(vec![Edit::Backspace]),
-        Key::Enter => Some(vec![Edit::Return]),
+        Key::Enter if !ev.mods.shift => Some(vec![Edit::Return]),
         _ => None,
     }
+}
+
+pub(super) fn is_new_line(ev: &KeyEvent) -> bool {
+    ev.key == Key::Enter && ev.mods.shift && !ev.mods.ctrl && !ev.mods.alt
 }
 
 pub(super) fn text_edits(text: &str) -> Option<Vec<Edit>> {
@@ -322,17 +476,17 @@ pub(super) fn text_edits(text: &str) -> Option<Vec<Edit>> {
 impl State {
     /// Counts what goes to the terminal at `address`, and draws it there if it's Pi's.
     pub(super) fn keyed_into(&mut self, address: &str, edits: Option<Vec<Edit>>) {
-        let before = self.prompts.keyed;
-        self.prompts.keyed += 1;
-        if self.mobile.is_none() {
-            return;
-        }
         let Some(viewer) = self.viewers.get_mut(address) else {
             return;
         };
+        let before = viewer.keyed.get();
+        viewer.keyed();
+        if self.mobile.is_none() {
+            return;
+        }
         if let Some(edits) = edits.filter(|_| viewer.takes_input()) {
             viewer.guesses.stray(before);
-            viewer.guesses.keyed = self.prompts.keyed;
+            viewer.guesses.keyed = viewer.keyed.get();
             viewer.guesses.typed(&edits, self.now);
         }
     }
@@ -345,20 +499,21 @@ impl State {
         for address in self.model.visible_terminals() {
             let prompting = self.prompting(&address);
             let in_use = self.in_use() == Some(address.as_str());
-            let (now, keyed) = (self.now, self.prompts.keyed);
             let Some(viewer) = self.viewers.get(&address) else {
                 continue;
             };
+            let (now, keyed) = (self.now, viewer.keyed.get());
             let holding = self.holding(viewer);
             let answer = viewer.asking.answer(keyed, now, holding);
             let viewer = self.viewers.get_mut(&address).expect("found above");
             let prompt = viewer.prompt.as_ref().filter(|p| prompting && p.focus);
             let guesses = &mut viewer.guesses;
             guesses.stray(keyed);
+            guesses.holds(holding);
             guesses.weigh(now);
             if let Some(prompt) = prompt
                 && in_use
-                && (guesses.known.is_none() || guesses.stopped)
+                && guesses.lost()
             {
                 match answer {
                     Answer::Current => guesses.start(prompt),

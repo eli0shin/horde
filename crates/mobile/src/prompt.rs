@@ -2,28 +2,26 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use herdr_frontend::State;
-use herdr_frontend::state::typing::{Edit, Known, units};
-use herdr_frontend::state::{Answer, Seen};
+use herdr_frontend::state::Seen;
+use herdr_frontend::state::typing::{Edit, Line, units};
 use rune::Runtime;
-use terminal::Prompt;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::session;
 
 const BACKSPACE: char = '\u{8}';
 
-/// The text box the on-screen keyboard is shown: Pi's prompt while that's known, else empty.
+/// The text box the on-screen keyboard is shown: as much of Pi's prompt as is certain.
 /// Offsets are in UTF-16 units.
 #[derive(Default)]
 pub struct Field {
-    prompt: Option<Open>,
+    line: Option<Line>,
     selected: Option<Range<usize>>,
     marked: String,
     traits: Traits,
     /// The text went without the keyboard being told.
     dropped: bool,
     unsent: usize,
-    keyed: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,15 +35,6 @@ pub struct Traits {
 pub struct News {
     pub traits: bool,
     pub text: bool,
-}
-
-struct Open {
-    address: String,
-    era: u64,
-    holding: bool,
-    heard: Prompt,
-    /// `None` while Pi's text isn't what was expected.
-    known: Option<Known>,
 }
 
 /// The byte where UTF-16 offset `at` falls, unless it's past the end or inside a character.
@@ -62,14 +51,7 @@ fn byte(text: &str, at: usize) -> Option<usize> {
 
 impl Field {
     pub fn traits(&self) -> Traits {
-        let Some(open) = &self.prompt else {
-            return Traits::default();
-        };
-        let raw = open.heard.raw || open.known.as_ref().is_some_and(|k| k.line.raw());
-        Traits {
-            prompt: true,
-            corrects: !raw,
-        }
+        self.traits
     }
 
     pub fn text(&self) -> String {
@@ -164,91 +146,72 @@ impl Field {
         self.typed(keys)
     }
 
+    /// Whether the word being typed is what `line` ends with. The keyboard is told of the rest once
+    /// that word ends: told sooner, it forgets where the letters were tapped.
+    fn has_its_word(&self, line: &Line) -> bool {
+        let before = self.sides().0;
+        let typing = !before.is_empty() && !before.ends_with(char::is_whitespace);
+        let rest = line.before.strip_suffix(before).filter(|_| typing);
+        rest.is_some_and(|rest| {
+            rest.is_empty()
+                || rest.ends_with(char::is_whitespace)
+                || before.starts_with(char::is_whitespace)
+        })
+    }
+
     fn sides(&self) -> (&str, &str) {
-        let known = self.prompt.as_ref().and_then(|open| open.known.as_ref());
-        known.map_or(("", ""), |k| (&k.line.before, &k.line.after))
+        sides(self.line.as_ref())
     }
 
     fn typed(&mut self, keys: String) -> String {
         self.unsent += 1;
         for c in keys.chars() {
-            let Some(known) = self.prompt.as_mut().and_then(|open| open.known.as_mut()) else {
+            let Some(line) = &mut self.line else {
                 break;
             };
             match c {
-                '\n' | '\r' => known.edit(Edit::Return),
-                BACKSPACE | '\u{7f}' if !known.line.before.is_empty() => {
-                    known.edit(Edit::Backspace);
+                '\n' | '\r' => line.edit(Edit::Return),
+                BACKSPACE | '\u{7f}' if !line.before.is_empty() => line.edit(Edit::Backspace),
+                c if c.is_control() => {
+                    self.line = None;
+                    self.dropped = true;
                 }
-                c if c.is_control() => self.lose(),
-                c => known.edit(Edit::Type(c)),
+                c => line.edit(Edit::Type(c)),
             }
         }
         keys
     }
 
-    fn lose(&mut self) {
-        if let Some(open) = &mut self.prompt {
-            self.dropped |= open.known.take().is_some();
+    fn hear(&mut self, seen: Option<Seen<'_>>) -> News {
+        let traits = seen.as_ref().map_or(Traits::default(), |seen| Traits {
+            prompt: true,
+            corrects: !seen.raw,
+        });
+        let line = seen.and_then(|seen| seen.line);
+        let same = sides(line) == self.sides() || line.is_some_and(|line| self.has_its_word(line));
+        let text = std::mem::take(&mut self.dropped) || !same;
+        if text || line.is_some() != self.line.is_some() {
+            self.line = line.cloned();
         }
-    }
-
-    /// Also whether to ask Pi for its text.
-    fn hear(&mut self, seen: Option<Seen<'_>>, keyed: u64) -> (News, bool) {
-        let strayed = std::mem::replace(&mut self.keyed, keyed) != keyed;
-        let shown = self.text();
-        let mut ask = false;
-        let old = self.prompt.take();
-        if let Some(seen) = seen {
-            let old = old.filter(|o| o.address == seen.address && o.era == seen.era);
-            let changed = old.as_ref().is_none_or(|o| o.heard != *seen.prompt);
-            let stopped = seen.holding && old.as_ref().is_some_and(|o| !o.holding);
-            // Letters on their way when the connection stopped may never arrive.
-            let mut known = old
-                .and_then(|o| o.known)
-                .filter(|known| !stopped || known.unconfirmed.is_empty());
-            if let Some(expected) = &mut known {
-                if strayed || changed && expected.confirm(seen.prompt).is_none() {
-                    known = None;
-                    ask = seen.answer != Answer::Awaited;
-                }
-            } else {
-                match seen.answer {
-                    Answer::Current => known = Some(Known::new(seen.prompt)),
-                    Answer::Awaited => {}
-                    Answer::Stale => ask = true,
-                }
-            }
-            self.prompt = Some(Open {
-                address: seen.address.to_owned(),
-                era: seen.era,
-                holding: seen.holding,
-                heard: seen.prompt.clone(),
-                known,
-            });
-        }
-        let text = std::mem::take(&mut self.dropped) || shown != self.text();
         if text {
             self.selected = None;
         }
-        let traits = self.traits();
-        let news = News {
+        News {
             traits: std::mem::replace(&mut self.traits, traits) != traits,
             text,
-        };
-        (news, ask)
+        }
     }
+}
+
+fn sides(line: Option<&Line>) -> (&str, &str) {
+    line.map_or(("", ""), |line| (&line.before, &line.after))
 }
 
 /// Types what a [`Field`] answered with.
 pub fn type_keys(field: &RefCell<Field>, rt: &mut Runtime<State>, keys: &str) {
-    let typed = session::type_plain(rt, keys);
+    session::type_text(rt, keys);
     let mut field = field.borrow_mut();
     field.unsent = field.unsent.saturating_sub(1);
-    match typed {
-        Some(keys) => field.keyed += keys,
-        None => field.lose(),
-    }
 }
 
 /// Catches `field` up with Pi, once every key typed has gone to the terminal.
@@ -259,11 +222,7 @@ pub fn turn(field: &RefCell<Field>, rt: &mut Runtime<State>, keyboard: bool) -> 
     }
     let focused = rt.presented_focus_key();
     let seen = rt.state.prompt(focused).filter(|_| keyboard);
-    let (news, ask) = field.hear(seen, rt.state.keyed());
-    if ask {
-        rt.state.ask_prompt();
-    }
-    news
+    field.hear(seen)
 }
 
 #[cfg(test)]
@@ -282,10 +241,15 @@ mod tests {
     use super::*;
 
     mod drawn;
+    mod steady;
 
     const PI: &str = "t1";
     const SHELL: &str = "t2";
+    /// Another Pi, in another tab. It says nothing of what's typed into it.
+    const OTHER: &str = "t3";
     const PID: i32 = 42;
+    const OTHER_PID: i32 = 43;
+    const SHIFT_RETURN: [&[u8]; 2] = [b"\x1b[27;2;13~", b"\x1b[13;2u"];
 
     /// A Pi whose connection takes `lag` frames each way.
     struct Phone {
@@ -310,6 +274,8 @@ mod tests {
         /// Whether a menu is open, which escape closes.
         menu: bool,
         quitting: bool,
+        /// What the next Return makes of the prompt by picking from a file menu.
+        picks: Option<String>,
         /// Frames between one key and the next.
         slow: usize,
         ack: u32,
@@ -320,6 +286,8 @@ mod tests {
         draws: bool,
         /// Whether the on-screen keyboard is up.
         on_screen: bool,
+        /// How often the core sends the screen in place of what the phone is behind on.
+        repaints_every: Option<usize>,
     }
 
     fn running(address: &str, pid: i32) -> herdr_proto::Terminal {
@@ -340,10 +308,12 @@ mod tests {
         fn with(lag: usize, on_screen: bool) -> Phone {
             let panes = vec![fixtures::pane("pn-1", PI), fixtures::pane("pn-2", SHELL)];
             let tab = fixtures::tab("tb", "tab", fixtures::split("tb", "row", panes));
+            let other = fixtures::tab("tb-2", "other", fixtures::pane("pn-3", OTHER));
             let doc = json!({"spaces": [
-                {"id": "sp", "name": "space", "folder": "/tmp", "tabs": [tab]},
+                {"id": "sp", "name": "space", "folder": "/tmp", "tabs": [tab, other]},
             ]});
-            let fake = Fake::new(doc, vec![running(PI, PID), running(SHELL, 7)]);
+            let running = [(PI, PID), (SHELL, 7), (OTHER, OTHER_PID)];
+            let fake = Fake::new(doc, running.map(|(a, pid)| self::running(a, pid)).into());
             let mut rt = app().headless_runtime((1133.0, 744.0), Env::new(true, 2.0));
             rt.state.set_mobile(Mobile::new(
                 Device::Pad,
@@ -373,6 +343,7 @@ mod tests {
                 left: String::new(),
                 menu: false,
                 quitting: false,
+                picks: None,
                 slow: 0,
                 ack: 0,
                 questions: 0,
@@ -380,6 +351,7 @@ mod tests {
                 news: Vec::new(),
                 draws: false,
                 on_screen,
+                repaints_every: None,
             };
             phone.focus(PI);
             phone.wait();
@@ -407,10 +379,20 @@ mod tests {
             for (address, out) in sent {
                 match out {
                     out if address == PI => self.up.push_back((self.now + self.lag, out)),
+                    Out::Automatic(_) | Out::Focus(true) if address == OTHER => {
+                        let said = format!("\x1b]7173;pid={OTHER_PID}:focus=1:raw=0\x1b\\");
+                        self.fake.output(OTHER, said.as_bytes());
+                    }
                     Out::Input(bytes) => self.shell.extend(bytes),
                     Out::Automatic(bytes) => panic!("asked a shell: {bytes:?}"),
                     _ => {}
                 }
+            }
+            if self
+                .repaints_every
+                .is_some_and(|n| self.now.is_multiple_of(n))
+            {
+                self.repaints();
             }
             while let Some((_, out)) = self.up.pop_front_if(|(due, _)| *due <= self.now) {
                 self.pi_hears(out);
@@ -461,6 +443,9 @@ mod tests {
                     self.menu = false;
                     self.focus = true;
                 }
+                Out::Input(bytes) if SHIFT_RETURN.contains(&bytes.as_slice()) => {
+                    self.before.clear();
+                }
                 Out::Input(bytes) if bytes.starts_with(b"\x1b") => return,
                 Out::Input(bytes) if bytes == b"\x03" => {
                     if self.quitting {
@@ -480,6 +465,9 @@ mod tests {
                             '\u{7f}' => {
                                 let last = self.before.grapheme_indices(true).next_back();
                                 self.before.truncate(last.map_or(0, |(at, _)| at));
+                            }
+                            '\r' if self.picks.is_some() => {
+                                self.before = self.picks.take().unwrap();
                             }
                             '\r' if self.before == "/settings" => {
                                 self.menu = true;
@@ -516,13 +504,16 @@ mod tests {
                 let text = String::from_utf16_lossy(text).replace('\u{fffd}', "");
                 base64::engine::general_purpose::STANDARD.encode(text)
             };
+            let word = self.before.rsplit(' ').next().unwrap_or_default();
+            let raw =
+                self.raw || word.starts_with('@') || word == self.before && word.starts_with('/');
             let before: Vec<u16> = self.before.encode_utf16().collect();
             let after: Vec<u16> = self.after.encode_utf16().collect();
             let message = match self.focus {
                 true => format!(
                     "\x1b]7173;pid={PID}:focus=1:ack={}:raw={}:before={}:after={}\x1b\\",
                     self.ack,
-                    u8::from(self.raw),
+                    u8::from(raw),
                     b64(&before[before.len().saturating_sub(256)..]),
                     b64(&after[..after.len().min(256)]),
                 ),
@@ -706,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn text_pi_changed_itself_is_hidden_until_pi_answers_with_nothing_typed_since() {
+    fn text_pi_changed_itself_under_a_letter_is_hidden_until_pi_answers() {
         let mut phone = Phone::new(20);
         phone.types("teh");
         phone.wait();
@@ -717,10 +708,14 @@ mod tests {
         let hidden = phone.frames_until("");
         assert!(hidden < 60, "{hidden} frames");
         assert_eq!((phone.traits(), phone.text()), (CORRECTS, String::new()));
-        for _ in 0..50 {
+        let mut typed = 0;
+        while phone.text().is_empty() {
+            typed += 1;
             phone.types("b");
-            assert_eq!(phone.text(), "");
         }
+        assert!(typed <= 2 * phone.lag + 3, "{typed} frames");
+        assert_eq!(phone.text(), format!("from historya{}", "b".repeat(typed)));
+        phone.types(&"b".repeat(50 - typed));
         phone.wait();
         assert_eq!(phone.before, format!("from historya{}", "b".repeat(50)));
         assert_eq!(phone.text(), phone.before);
@@ -754,8 +749,7 @@ mod tests {
         phone.wait();
         phone.rt.state.mobile_tap_modifier(Modifier::Prefix, 0.0);
         phone.types("z");
-        assert_eq!(phone.text(), "");
-        phone.wait();
+        assert_eq!(phone.text(), "say ");
         phone.types("teh");
         phone.corrects("teh", "the");
         phone.wait();
@@ -788,9 +782,10 @@ mod tests {
             phone.types("draft");
             phone.wait();
             phone.fake.drop_connection();
-            phone.frame();
-            phone.frame();
-            assert_eq!(phone.text(), "");
+            for _ in 0..40 {
+                phone.frame();
+                assert_eq!((phone.traits(), phone.text()), (CORRECTS, "draft".into()));
+            }
             phone.wait();
             assert_eq!((phone.traits(), phone.text()), (CORRECTS, "draft".into()));
         }
@@ -803,12 +798,17 @@ mod tests {
         phone.wait();
         phone.before.push_str(" more");
         phone.fake.output(PI, b"\x1b[!p");
-        phone.frame();
-        phone.frame();
-        assert_eq!((phone.traits(), phone.text()), (OFF, String::new()));
+        phone.news.clear();
+        phone.types("s");
+        assert_eq!((phone.traits(), phone.text()), (CORRECTS, "drafts".into()));
         phone.wait();
         assert_eq!(phone.traits(), CORRECTS);
-        assert_eq!(phone.text(), "draft more");
+        assert_eq!(phone.text(), "draft mores");
+        let text = News {
+            traits: false,
+            text: true,
+        };
+        assert_eq!(phone.news, [text]);
     }
 
     #[test]
@@ -1000,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn letters_on_their_way_when_the_connection_stops_arent_corrected_until_pi_has_them() {
+    fn a_word_on_its_way_when_the_connection_stops_isnt_corrected_until_pi_has_it() {
         for (goes_quiet, reconnects) in [(true, true), (true, false), (false, true)] {
             let mut phone = Phone::new(20);
             phone.pi_has("please say ", "");
@@ -1019,16 +1019,24 @@ mod tests {
             }
             phone.types("h");
             assert_eq!(phone.text(), "", "{case}");
-            phone.types(" now");
+            phone.types(" nwo");
+            assert_eq!(phone.text(), " nwo", "{case}");
+            phone.corrects("nwo", "now ");
             phone.wait();
-            assert_eq!(phone.text(), "", "{case}");
+            // Only a connection that's still there can say that Pi has the start of it.
+            let known = if reconnects {
+                " now "
+            } else {
+                "please say teh now "
+            };
+            assert_eq!(phone.text(), known, "{case}");
             match (goes_quiet, reconnects) {
                 (true, true) => phone.reconnects(),
                 (true, false) => phone.fake.wait(false),
                 (false, _) => phone.fake.core().finish_attaches(),
             }
             phone.wait();
-            let arrived = if reconnects { "h now" } else { "teh now" };
+            let arrived = if reconnects { "h now " } else { "teh now " };
             let arrived = format!("please say {arrived}");
             assert_eq!(phone.before, arrived, "{case}");
             assert_eq!(
@@ -1058,15 +1066,14 @@ mod tests {
                 for _ in 0..600 {
                     phone.frame();
                     let text = phone.text();
-                    assert!(
-                        ["", "draft kept"].contains(&text.as_str()),
-                        "{case}: {text:?}"
-                    );
+                    let right = "draft kept".ends_with(&text);
+                    assert!(right, "{case}: {text:?}");
                 }
                 assert_eq!(phone.before, "draft kept", "{case}");
+                phone.types(" ");
                 let shown = (phone.traits(), phone.text());
-                assert_eq!(shown, (CORRECTS, "draft kept".into()), "{case}");
-                phone.types(" teh");
+                assert_eq!(shown, (CORRECTS, "draft kept ".into()), "{case}");
+                phone.types("teh");
                 phone.corrects("teh", "the");
                 phone.wait();
                 assert_eq!(phone.before, "draft kept the", "{case}");
@@ -1128,11 +1135,11 @@ mod tests {
         phone.pi_has("draft", "");
         let questions = phone.questions;
         phone.ctrl('a');
-        phone.types(" and more");
+        phone.types(" and more ");
         assert_eq!(phone.questions, questions);
         phone.wait();
-        assert_eq!(phone.questions, questions + 2);
-        assert_eq!(phone.text(), "draft and more");
+        assert_eq!(phone.questions, questions + 1);
+        assert_eq!(phone.text(), "draft and more ");
     }
 
     #[test]
@@ -1155,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_that_moves_pis_cursor_hides_the_text_until_pi_answers() {
+    fn after_a_tap_that_moves_pis_cursor_whats_typed_is_corrected() {
         let mut phone = Phone::new(20);
         phone.fake.output(PI, b"\x1b[?1000h\x1b[?1006h");
         phone.pi_has("fix bug", "");
@@ -1172,13 +1179,12 @@ mod tests {
         phone.frame();
         assert_eq!(phone.text(), "");
         phone.types("teh");
-        assert_eq!(phone.text(), "");
-        phone.wait();
-        assert!(phone.clicked.is_none(), "Pi heard the tap");
-        assert_eq!(phone.text(), "fix tehbug");
+        assert_eq!(phone.text(), "teh");
         phone.corrects("teh", "the ");
+        assert!(phone.clicked.is_some(), "before Pi hears the tap");
         phone.wait();
         assert_eq!((&*phone.before, &*phone.after), ("fix the ", "bug"));
+        assert_eq!(phone.text(), "fix the bug");
     }
 
     #[test]
