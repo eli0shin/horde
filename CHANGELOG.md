@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.29.0
+
+### Minor Changes
+
+- [#333](https://github.com/eli0shin/horde/pull/333) [`55fb0b0`](https://github.com/eli0shin/horde/commit/55fb0b0ddcd4fe1c8d0477b9c40fd2fd3ba2d713) Thanks [@eli0shin](https://github.com/eli0shin)! - The top bar shows an orange dot and "reconnecting" left of the machine's name while the tab you're looking at isn't connected and Horde is reconnecting it, whether it's your own connection that dropped or the one from the machine it goes through. A slow connection that still works doesn't show it.
+
 ## 0.28.0
 
 ### Minor Changes
