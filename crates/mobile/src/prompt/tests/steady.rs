@@ -318,6 +318,74 @@ fn a_shell_command_stays_one_through_its_spaces_and_other_keys() {
 }
 
 #[test]
+fn a_new_line_in_a_shell_command_leaves_it_one() {
+    type Presses<'a> = (&'a str, &'a dyn Fn(&mut Phone));
+    let presses: [Presses; 2] = [
+        ("a hardware keyboard", &|phone| {
+            phone.rt.key(rune::KeyEvent {
+                key: Key::Enter,
+                mods: rune::Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            });
+            phone.frame();
+        }),
+        ("the key bar's Shift", &|phone| {
+            phone.rt.state.mobile_tap_modifier(Modifier::Shift, 0.0);
+            phone.types("\n");
+        }),
+    ];
+    for (how, presses) in presses {
+        for lag in [1, 40, 260] {
+            let mut phone = Phone::new(lag);
+            phone.raw = true;
+            phone.writes("!cat <<x ");
+            presses(&mut phone);
+            phone.writes("teh ");
+            assert_eq!(phone.traits(), RAW, "{how}, lag {lag}");
+            phone.wait();
+            assert_eq!(phone.before, "!cat <<x teh ", "{how}, lag {lag}");
+        }
+    }
+}
+
+#[test]
+fn a_late_report_on_a_line_already_sent_says_nothing_of_the_next() {
+    for command in ["/mod", "see @src"] {
+        for pause in (0..120).step_by(10) {
+            let mut phone = Phone::new(40);
+            phone.pi_has("say ", "");
+            phone.ctrl('c');
+            phone.ctrl('e');
+            phone.writes(command);
+            phone.types("\n");
+            (0..pause).for_each(|_| phone.frame());
+            phone.writes("teh build adn taht ");
+            phone.wait();
+            let case = format!("{command}, pause {pause}");
+            assert_eq!(phone.before, "the build and that ", "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_file_pi_completes_ends_at_a_space_already_typed() {
+    let mut phone = Phone::new(40);
+    phone.pi_has("see ", "");
+    phone.types("@a");
+    phone.wait();
+    phone.before = "see @abc".into();
+    phone.pi_says();
+    phone.types(" ");
+    (0..phone.lag).for_each(|_| phone.frame());
+    assert_eq!(phone.text(), "", "Pi's own change has arrived");
+    phone.writes("teh ");
+    phone.wait();
+    assert_eq!(phone.before, "see @abc the ");
+}
+
+#[test]
 fn return_ends_a_command_only_pi_knew_of() {
     let mut phone = Phone::new(20);
     phone.raw = true;

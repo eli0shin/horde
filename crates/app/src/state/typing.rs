@@ -114,19 +114,26 @@ pub(super) struct Own {
     typed: Line,
     /// It follows part of a word that may not be there.
     broken: bool,
+    /// It follows a Return, so it's all of its line.
+    whole: bool,
 }
 
 impl Own {
     pub fn after(word_may_be_gone: bool) -> Own {
         Own {
-            typed: Line::default(),
             broken: word_may_be_gone,
+            ..Own::default()
         }
     }
 
     pub fn edit(&mut self, edit: Edit) {
         match edit {
-            Edit::Return => *self = Own::default(),
+            Edit::Return => {
+                *self = Own {
+                    whole: true,
+                    ..Own::default()
+                }
+            }
             Edit::Type(c) if !c.is_whitespace() && self.line().is_none() => {}
             edit => self.typed.edit(edit),
         }
@@ -135,6 +142,10 @@ impl Own {
     pub fn line(&self) -> Option<&Line> {
         let hidden = self.broken && self.typed.before.is_empty();
         (!hidden).then_some(&self.typed)
+    }
+
+    pub fn is_whole(&self) -> bool {
+        self.whole
     }
 
     pub fn has_a_space(&self) -> bool {

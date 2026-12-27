@@ -188,6 +188,7 @@ impl Guesses {
     pub(super) fn hear(&mut self, prompt: &Prompt, trip: Option<f64>, keyed: u64, now: f64) {
         self.stray(keyed);
         self.trip = trip.unwrap_or(self.trip);
+        let mut judged = false;
         if let Some(known) = &mut self.known {
             let was = known.confirmed.clone();
             let has_all = known.unconfirmed.is_empty() && !self.stopped;
@@ -211,6 +212,7 @@ impl Guesses {
                         self.own = Own::after(!ended);
                         self.hear_raw(prompt);
                         self.in_raw_word &= !ended;
+                        judged = true;
                     }
                     self.lose();
                     if has_all {
@@ -222,7 +224,12 @@ impl Guesses {
         }
         if !self.lost() {
             self.heard_raw = prompt.raw;
-        } else if self.known.is_none() && prompt.raw && self.own.is_in(prompt) {
+        } else if self.known.is_none()
+            && !judged
+            && prompt.raw
+            && !self.own.is_whole()
+            && self.own.is_in(prompt)
+        {
             // One that's late can't say that a command has ended.
             let was = self.heard_raw;
             self.hear_raw(prompt);
@@ -441,7 +448,7 @@ pub(super) fn edits(ev: &KeyEvent) -> Option<Vec<Edit>> {
     match &ev.key {
         Key::Text(text) => text_edits(text),
         Key::Backspace => Some(vec![Edit::Backspace]),
-        Key::Enter => Some(vec![Edit::Return]),
+        Key::Enter if !ev.mods.shift => Some(vec![Edit::Return]),
         _ => None,
     }
 }
