@@ -1,5 +1,17 @@
 # herdr-frontend
 
+## 0.28.0
+
+### Minor Changes
+
+- [#328](https://github.com/eli0shin/horde/pull/328) [`9af56ae`](https://github.com/eli0shin/horde/commit/9af56ae85d932b146f6a1f73002157d89ef13ef4) Thanks [@eli0shin](https://github.com/eli0shin)! - Settings on iPhone, iPad and Android has Logs: when Horde connected, to which machine and address, what came back, when and why it lost or let go of a connection, when it went to the background and came back, and when the network changed. Each machine's page has its own Connection Log. Both can be shared as a file, and they're still there after Horde is closed. They never hold what you type, what a terminal shows, or a key.
+
+### Patch Changes
+
+- [#330](https://github.com/eli0shin/horde/pull/330) [`d764497`](https://github.com/eli0shin/horde/commit/d764497d1cb6aca15fe02a01996b111078afea21) Thanks [@eli0shin](https://github.com/eli0shin)! - Links in an agent's question open as they do in the terminal: web links in your browser, and file paths in Neovim on the agent's machine, from its folder. Click or tap a link in the question or its context, or ⌘-click a path in plain text. A file takes the question's place, and the question comes back with your draft when you close the file or go to the agent that asked. A path right before a question mark opens too, here and in the terminal.
+
+- [#332](https://github.com/eli0shin/horde/pull/332) [`72cf516`](https://github.com/eli0shin/horde/commit/72cf516d6ea1c290a426d26c861c5dd4307c6a74) Thanks [@eli0shin](https://github.com/eli0shin)! - Clicking in the question popup on the desktop leaves the keyboard in the answer box, so you can click a question and type its answer straight away. Clicking another question's notification while the popup is open does the same.
+
 ## 0.27.0
 
 ### Minor Changes
