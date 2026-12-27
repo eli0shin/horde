@@ -44,7 +44,6 @@ pub struct Entry {
     pub detail: String,
 }
 
-/// One entry, or the same one several times in a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub day: String,
@@ -91,7 +90,6 @@ impl Log {
         self.machine(name, &format!("Let go of {name}"), why);
     }
 
-    /// How many entries were written since Horde opened.
     pub fn written(&self) -> u64 {
         lock(&self.0.writing).written
     }
@@ -226,7 +224,6 @@ impl Log {
         Ok(())
     }
 
-    /// Everything, or one machine's entries and the app's, oldest first.
     pub fn entries(&self, machine: Option<&str>) -> Vec<Entry> {
         let _writing = lock(&self.0.writing);
         let read = |file| std::fs::read_to_string(self.0.folder.join(file)).unwrap_or_default();
@@ -237,7 +234,6 @@ impl Log {
             .collect()
     }
 
-    /// The newest `most`, newest first.
     pub fn shown(&self, machine: Option<&str>, most: usize) -> Vec<Shown> {
         let mut shown = runs(self.entries(machine));
         shown.reverse();
@@ -245,7 +241,6 @@ impl Log {
         shown
     }
 
-    /// Writes the file to share, in a folder that holds only it.
     pub fn share(&self, machine: Option<&str>) -> std::io::Result<PathBuf> {
         let folder = self.0.folder.join(SHARED);
         match std::fs::remove_dir_all(&folder) {
@@ -257,8 +252,13 @@ impl Log {
             "Horde {}, {}. Shared {now}\n\n",
             self.0.about, self.0.system
         );
-        for entry in self.entries(machine) {
-            text.push_str(&format!("{}  {}", entry.at, entry.what));
+        let entries = self.entries(machine);
+        let of = |entry: &Entry| entry.machine.clone().unwrap_or_else(|| "app".into());
+        let widest = entries.iter().map(|e| of(e).chars().count()).max();
+        let width = widest.unwrap_or_default();
+        for entry in entries {
+            let of = of(&entry);
+            text.push_str(&format!("{}  {of:width$}  {}", entry.at, entry.what));
             if !entry.detail.is_empty() {
                 text.push_str(&format!(": {}", entry.detail));
             }
@@ -317,7 +317,6 @@ impl Entry {
     }
 }
 
-/// How long a stamp's day is.
 const DAY: usize = 10;
 
 fn runs(entries: Vec<Entry>) -> Vec<Shown> {
@@ -366,7 +365,6 @@ fn runs(entries: Vec<Entry>) -> Vec<Shown> {
     runs.into_iter().map(|(_, shown)| shown).collect()
 }
 
-/// The heading over a day's entries.
 pub fn heading(day: &str) -> String {
     const MONTHS: [&str; 12] = [
         "January",
@@ -691,10 +689,15 @@ mod tests {
     fn the_shared_file_is_text_named_for_its_machine_and_day() {
         let folder = Folder::new("share");
         let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
+        log.app("Horde came back", "");
         log.let_go("a/b", "You picked devbox");
         log.machine("devbox", "Connected to devbox", "");
         let all = log.share(None).unwrap();
         assert!(all.exists());
+        let text = std::fs::read_to_string(&all).unwrap();
+        assert!(text.contains("  app     Horde came back\n"), "{text}");
+        assert!(text.contains("  a/b     Let go of a/b: "), "{text}");
+        assert!(text.contains("  devbox  Connected to devbox\n"), "{text}");
         let one = log.share(Some("a/b")).unwrap();
         assert!(!all.exists(), "only the last one is kept");
         let name = one.file_name().unwrap().to_str().unwrap();
@@ -705,7 +708,7 @@ mod tests {
         let text = std::fs::read_to_string(one).unwrap();
         assert!(text.contains(" on a phone, iOS 27.2. Shared 20"), "{text}");
         assert!(
-            text.contains("  Let go of a/b: You picked devbox\n"),
+            text.contains("  a/b  Let go of a/b: You picked devbox\n"),
             "{text}"
         );
         assert!(

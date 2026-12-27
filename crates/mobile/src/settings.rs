@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use crate::Session;
 use crate::log::{Log, Shown, heading};
 
-/// How many entries a log shows on screen.
 const ENTRIES: usize = 200;
 
 const MACHINES_FOOTER: &str = if cfg!(target_os = "android") {

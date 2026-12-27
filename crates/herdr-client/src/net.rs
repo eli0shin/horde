@@ -38,7 +38,6 @@ fn has_address(ip: IpAddr) -> bool {
     networks().is_none_or(|all| all.iter().any(|(_, here)| *here == ip))
 }
 
-/// This device's addresses, each with the name of the interface it's on.
 pub fn networks() -> Option<Vec<(String, IpAddr)>> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
