@@ -169,6 +169,12 @@ impl Guesses {
         (self.heard_raw, self.in_raw_word) = (self.raw_line(), self.raw_word());
     }
 
+    /// A new line in the same prompt was the last thing typed.
+    pub(super) fn new_line(&mut self, keyed: u64) {
+        self.stray(keyed);
+        self.in_raw_word = false;
+    }
+
     fn hear_raw(&mut self, prompt: &Prompt) {
         let line = Line::of(prompt);
         self.in_raw_word = prompt.raw && line.raw_word();
@@ -227,13 +233,16 @@ impl Guesses {
         } else if self.known.is_none()
             && !judged
             && prompt.raw
-            && !self.own.is_whole()
+            && !self.own.is_late(prompt)
             && self.own.is_in(prompt)
         {
             // One that's late can't say that a command has ended.
             let was = self.heard_raw;
             self.hear_raw(prompt);
             self.heard_raw |= was;
+        } else if !prompt.raw && self.own.follows_a_return() {
+            self.heard_raw = false;
+            self.in_raw_word = false;
         }
         let since = self.since.as_ref().filter(|_| trip.is_some());
         if let Some(since) = since
@@ -451,6 +460,10 @@ pub(super) fn edits(ev: &KeyEvent) -> Option<Vec<Edit>> {
         Key::Enter if !ev.mods.shift => Some(vec![Edit::Return]),
         _ => None,
     }
+}
+
+pub(super) fn is_new_line(ev: &KeyEvent) -> bool {
+    ev.key == Key::Enter && ev.mods.shift && !ev.mods.ctrl && !ev.mods.alt
 }
 
 pub(super) fn text_edits(text: &str) -> Option<Vec<Edit>> {

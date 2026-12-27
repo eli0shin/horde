@@ -114,8 +114,8 @@ pub(super) struct Own {
     typed: Line,
     /// It follows part of a word that may not be there.
     broken: bool,
-    /// It follows a Return, so it's all of its line.
-    whole: bool,
+    /// What was typed before the Return it follows.
+    sent: Option<String>,
 }
 
 impl Own {
@@ -130,7 +130,7 @@ impl Own {
         match edit {
             Edit::Return => {
                 *self = Own {
-                    whole: true,
+                    sent: Some(std::mem::take(&mut self.typed.before)),
                     ..Own::default()
                 }
             }
@@ -144,8 +144,18 @@ impl Own {
         (!hidden).then_some(&self.typed)
     }
 
-    pub fn is_whole(&self) -> bool {
-        self.whole
+    pub fn follows_a_return(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// Whether `prompt` may be from before the Return.
+    pub fn is_late(&self, prompt: &Prompt) -> bool {
+        self.sent.as_ref().is_some_and(|sent| {
+            let mut starts = sent
+                .char_indices()
+                .map(|(at, c)| &sent[..at + c.len_utf8()]);
+            starts.any(|start| prompt.before.ends_with(start))
+        })
     }
 
     pub fn has_a_space(&self) -> bool {

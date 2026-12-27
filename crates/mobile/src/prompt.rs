@@ -249,6 +249,7 @@ mod tests {
     const OTHER: &str = "t3";
     const PID: i32 = 42;
     const OTHER_PID: i32 = 43;
+    const SHIFT_RETURN: [&[u8]; 2] = [b"\x1b[27;2;13~", b"\x1b[13;2u"];
 
     /// A Pi whose connection takes `lag` frames each way.
     struct Phone {
@@ -273,6 +274,8 @@ mod tests {
         /// Whether a menu is open, which escape closes.
         menu: bool,
         quitting: bool,
+        /// What the next Return makes of the prompt by picking from a file menu.
+        picks: Option<String>,
         /// Frames between one key and the next.
         slow: usize,
         ack: u32,
@@ -340,6 +343,7 @@ mod tests {
                 left: String::new(),
                 menu: false,
                 quitting: false,
+                picks: None,
                 slow: 0,
                 ack: 0,
                 questions: 0,
@@ -439,6 +443,9 @@ mod tests {
                     self.menu = false;
                     self.focus = true;
                 }
+                Out::Input(bytes) if SHIFT_RETURN.contains(&bytes.as_slice()) => {
+                    self.before.clear();
+                }
                 Out::Input(bytes) if bytes.starts_with(b"\x1b") => return,
                 Out::Input(bytes) if bytes == b"\x03" => {
                     if self.quitting {
@@ -458,6 +465,9 @@ mod tests {
                             '\u{7f}' => {
                                 let last = self.before.grapheme_indices(true).next_back();
                                 self.before.truncate(last.map_or(0, |(at, _)| at));
+                            }
+                            '\r' if self.picks.is_some() => {
+                                self.before = self.picks.take().unwrap();
                             }
                             '\r' if self.before == "/settings" => {
                                 self.menu = true;

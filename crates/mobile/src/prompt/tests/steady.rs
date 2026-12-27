@@ -317,36 +317,71 @@ fn a_shell_command_stays_one_through_its_spaces_and_other_keys() {
     }
 }
 
+type NewLine = (&'static str, fn(&mut Phone));
+
+const NEW_LINES: [NewLine; 2] = [
+    ("a hardware keyboard", |phone| {
+        phone.rt.key(rune::KeyEvent {
+            key: Key::Enter,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+        phone.frame();
+    }),
+    ("the key bar's Shift", |phone| {
+        phone.rt.state.mobile_tap_modifier(Modifier::Shift, 0.0);
+        phone.types("\n");
+    }),
+];
+
 #[test]
 fn a_new_line_in_a_shell_command_leaves_it_one() {
-    type Presses<'a> = (&'a str, &'a dyn Fn(&mut Phone));
-    let presses: [Presses; 2] = [
-        ("a hardware keyboard", &|phone| {
-            phone.rt.key(rune::KeyEvent {
-                key: Key::Enter,
-                mods: rune::Mods {
-                    shift: true,
-                    ..Default::default()
-                },
-            });
-            phone.frame();
-        }),
-        ("the key bar's Shift", &|phone| {
-            phone.rt.state.mobile_tap_modifier(Modifier::Shift, 0.0);
-            phone.types("\n");
-        }),
-    ];
-    for (how, presses) in presses {
+    for (how, new_line) in NEW_LINES {
         for lag in [1, 40, 260] {
             let mut phone = Phone::new(lag);
             phone.raw = true;
             phone.writes("!cat <<x ");
-            presses(&mut phone);
+            new_line(&mut phone);
             phone.writes("teh ");
             assert_eq!(phone.traits(), RAW, "{how}, lag {lag}");
             phone.wait();
-            assert_eq!(phone.before, "!cat <<x teh ", "{how}, lag {lag}");
+            assert_eq!(phone.before, "teh ", "{how}, lag {lag}");
         }
+    }
+}
+
+#[test]
+fn a_new_line_ends_a_command_or_a_file() {
+    for (how, new_line) in NEW_LINES {
+        for start in ["see @src", "/mod"] {
+            for lag in [1, 40, 260] {
+                let mut phone = Phone::new(lag);
+                phone.writes(start);
+                new_line(&mut phone);
+                phone.writes("teh build adn ");
+                phone.wait();
+                let case = format!("{how}, {start}, lag {lag}");
+                assert_eq!(phone.before, "the build and ", "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_directory_picked_with_return_is_still_a_file() {
+    for lag in [12, 24, 40] {
+        let mut phone = Phone::new(lag);
+        phone.writes("see @sr");
+        press(&mut phone, Key::Down);
+        press(&mut phone, Key::Down);
+        phone.picks = Some("see @src/".into());
+        phone.types("\n");
+        (0..2 * lag + 2).for_each(|_| phone.frame());
+        phone.writes("teh ");
+        phone.wait();
+        assert_eq!(phone.before, "see @src/teh ", "lag {lag}");
     }
 }
 

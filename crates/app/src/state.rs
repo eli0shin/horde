@@ -3292,6 +3292,11 @@ impl State {
             latency::begin("key", viewer.terminal.id(), tx.input_time());
         }
         self.keyed_into(&address, guess::edits(ev));
+        if guess::is_new_line(ev)
+            && let Some(viewer) = self.viewers.get_mut(&address)
+        {
+            viewer.guesses.new_line(viewer.keyed.get());
+        }
         let question = self.question_with(&address, ev);
         if let Some(viewer) = self.viewers.get(&address) {
             match question {
