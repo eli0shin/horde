@@ -12,7 +12,9 @@ scripts/ci-affected                                 all
 .github/workflows/package-macos.yml                 none
 .github/workflows/prebuild-ghostty-vt.yml           none
 .github/workflows/release-artifacts.yml             none
+.github/workflows/republish-testflight.yml          none
 .github/workflows/rerun-unacquired.yml              none
+.github/workflows/testflight.yml                    none
 .github/workflows/version-check.yml                 none
 .github/workflows/version.yml                       none
 

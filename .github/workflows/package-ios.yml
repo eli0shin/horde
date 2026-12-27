@@ -14,6 +14,7 @@ on:
       - .github/actions/ios-sdk/**
       - .github/workflows/package-ios.yml
       - .github/workflows/release-artifacts.yml
+      - .github/workflows/testflight.yml
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml

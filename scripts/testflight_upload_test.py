@@ -101,7 +101,7 @@ class TestFlightUpload(unittest.TestCase):
             check=True, capture_output=True, text=True,
         ).stdout
 
-    def run_script(self, fake, *args):
+    def run_script(self, fake, *args, **env):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AppStoreConnect)
         server.fake = fake
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -116,17 +116,18 @@ class TestFlightUpload(unittest.TestCase):
                     "APP_STORE_CONNECT_API_ISSUER_ID": "ISSUER",
                     "APP_STORE_CONNECT_API_KEY_P8": self.key,
                     "TESTFLIGHT_POLL_SECONDS": "0.01",
+                    **env,
                 },
             )
         finally:
             server.shutdown()
             server.server_close()
 
-    def upload(self, fake, data=IPA):
+    def upload(self, fake, data=IPA, **env):
         with tempfile.TemporaryDirectory() as folder:
             ipa = Path(folder) / "horde-1.2.3-ios.ipa"
             ipa.write_bytes(data)
-            return self.run_script(fake, str(ipa))
+            return self.run_script(fake, str(ipa), **env)
 
     def test_uploads_every_part_and_waits_for_processing(self):
         fake = Fake()
@@ -143,6 +144,18 @@ class TestFlightUpload(unittest.TestCase):
         self.assertEqual(created["relationships"]["app"]["data"]["id"], "1")
         self.assertIs(bodies["PATCH", "/v1/buildUploadFiles/file"]["data"]["attributes"]["uploaded"], True)
         self.assertIn("TestFlight has Horde 1.2.3 (20261223.1)", result.stderr)
+
+    def test_only_a_processed_build_is_reported_as_processed(self):
+        for states, processing_seconds, reported in [
+            ([{"state": "COMPLETE"}], "60", "processed=true\n"),
+            ([{"state": "PROCESSING"}], "0", ""),
+        ]:
+            with self.subTest(states=states), tempfile.NamedTemporaryFile("r") as output:
+                result = self.upload(
+                    Fake(states=states), GITHUB_OUTPUT=output.name, TESTFLIGHT_PROCESSING_SECONDS=processing_seconds
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read(), reported)
 
     def test_a_rejected_build_fails_with_apples_reason(self):
         errors = [{"code": "90035", "description": "Invalid Signature."}]
