@@ -208,7 +208,9 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   nothing is tried in the background.
   - It stays on that machine, at the next launch too, as if it had been picked.
   - The session in use goes on there, matched by its core's id and its terminal's, with what was
-    typed and never sent. A session that machine doesn't show loses what was typed.
+    typed and never sent. That typing is dropped if anything went out in the 10 s before the
+    connection went quiet, as only the machine left behind knows whether it arrived, and if the new
+    machine doesn't show the session.
   - A machine that answers and refuses (its key, its host key, no `hc` or one too old) is stayed
     on, so Settings shows why.
   - A saved machine never connected to isn't tried: its host key would be trusted unseen.
