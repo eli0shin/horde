@@ -1,0 +1,453 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use herdr_frontend::link::{Fake, Out, Upload};
+use herdr_frontend::mobile::{Device, Line, Machines, machines};
+use herdr_frontend::{app, fixtures};
+use herdr_proto::types::MachineState;
+use rune::Env;
+
+use super::*;
+use crate::session::Core;
+
+const PHONE: (f32, f32) = (402.0, 874.0);
+
+/// Three machines that show the same sessions, which run on omarchy.
+struct Rig {
+    session: Session,
+    rt: Runtime<State>,
+    omarchy: Fake,
+    devbox: Fake,
+    macbook: Fake,
+    dialed: Rc<RefCell<Vec<String>>>,
+    start: Instant,
+    folder: std::path::PathBuf,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn own(id: &str) -> Fake {
+    let fake = fixtures::demo_core();
+    fake.core().id = Some(id.into());
+    for (i, t) in fake.core().terminals.values_mut().enumerate() {
+        t.pid = Some(100 + i as u32);
+    }
+    fake
+}
+
+/// A core whose own sessions have the same ids as the ones omarchy has.
+fn relay(id: &str, omarchy: &Fake) -> Fake {
+    let fake = own(id);
+    let theirs = omarchy.core();
+    let mut core = fake.core();
+    for t in core.terminals.values_mut() {
+        t.pid = Some(900);
+    }
+    core.machines = vec![fixtures::machine(
+        "arch",
+        "omarchy",
+        MachineState::Connected,
+    )];
+    core.machines[0].machine.id = theirs.id.clone().unwrap();
+    let doc = theirs.docs[&None].clone();
+    core.docs.insert(Some("arch".into()), doc);
+    for t in theirs.terminals.values() {
+        let address = format!("arch/{}", t.address);
+        let t = herdr_proto::Terminal {
+            address: address.clone(),
+            ..t.clone()
+        };
+        core.terminals.insert(address.clone(), t);
+        core.screens.insert(address, b"$ ".to_vec());
+    }
+    drop(core);
+    fake
+}
+
+impl Rig {
+    fn new(name: &str) -> Rig {
+        let folder =
+            std::env::temp_dir().join(format!("horde-reach-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("state")).unwrap();
+        let mut machines = Machines::default();
+        for name in ["devbox", "MacBook", "omarchy"] {
+            machines.add(name, "eli@127.0.0.1:1").unwrap();
+            machines.pin(name, "ssh-ed25519 AAAA");
+        }
+        machines.last = Some("omarchy".into());
+        std::fs::write(folder.join("state/machines.json"), machines.to_json()).unwrap();
+
+        let omarchy = own("omarchy-id");
+        let (devbox, macbook) = (relay("devbox-id", &omarchy), relay("macbook-id", &omarchy));
+        macbook.core().unreachable = true;
+        let (mut session, _, state) = Session::start(Boot::new(&folder, Device::Phone, "a test"));
+        let dialed = Rc::new(RefCell::new(Vec::new()));
+        let (seen, to) = (dialed.clone(), [devbox.clone(), macbook.clone()]);
+        session.reach.dial = Box::new(move |connection| {
+            let name = &connection.machine.name;
+            seen.borrow_mut().push(name.clone());
+            Box::new(to[usize::from(name == "MacBook")].clone())
+        });
+        let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
+        rt.state = state;
+        rt.state.connect(Box::new(omarchy.clone()));
+        State::setup(&mut rt.state, Arc::new(|| {}));
+        rt.state.window_sized(PHONE.0, PHONE.1);
+        rt.state.settle();
+        let mut rig = Rig {
+            session,
+            rt,
+            omarchy,
+            devbox,
+            macbook,
+            dialed,
+            start: Instant::now(),
+            folder,
+        };
+        rig.frames();
+        rig.show("pn-4");
+        assert_eq!(rig.at(0.0), Reached::default());
+        rig
+    }
+
+    fn frames(&mut self) {
+        for _ in 0..3 {
+            self.rt.invalidate();
+            self.rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn show(&mut self, pane: &str) {
+        let pane = pane.to_owned();
+        self.rt
+            .update(|s, tx| s.act(model::Action::FocusPane(pane), tx));
+        self.frames();
+    }
+
+    fn at(&mut self, secs: f64) -> Reached {
+        let now = self.start + Duration::from_secs_f64(secs);
+        let reached = self
+            .session
+            .reach(&mut self.rt, now, &(Arc::new(|| {}) as Waker));
+        self.frames();
+        reached
+    }
+
+    fn on(&self) -> &str {
+        self.rt
+            .state
+            .mobile()
+            .unwrap()
+            .connected
+            .as_deref()
+            .unwrap()
+    }
+
+    fn focused(&self) -> Option<String> {
+        self.rt.state.model.focused_pane()
+    }
+
+    fn dots(&self) -> [Line; 3] {
+        let rows = self.rt.state.mobile_machines();
+        ["omarchy", "devbox", "MacBook"]
+            .map(|name| rows.iter().find(|row| row.name == name).unwrap().line)
+    }
+
+    fn typed(&mut self, text: &'static str) {
+        crate::session::type_text(&mut self.rt, text);
+        self.frames();
+    }
+
+    fn dialed(&self) -> Vec<String> {
+        self.dialed.borrow().clone()
+    }
+}
+
+fn input(fake: &Fake, address: &str) -> String {
+    let sent = fake.sent_to(address);
+    let bytes = sent.iter().filter_map(|out| match out {
+        Out::Input(bytes) => Some(bytes.as_slice()),
+        _ => None,
+    });
+    String::from_utf8(bytes.collect::<Vec<_>>().concat()).unwrap()
+}
+
+const TRYING: Line = Line::Connecting;
+
+#[test]
+fn back_with_the_chosen_machine_out_of_reach_his_session_goes_on_through_another() {
+    let mut rig = Rig::new("back");
+    rig.session.leave(&mut rig.rt.state);
+    rig.session.let_go(&mut rig.rt.state);
+    assert_eq!(rig.at(1.0), Reached::default());
+    assert_eq!(rig.session.back(&mut rig.rt.state), Some(Core::LetGo));
+
+    assert_eq!(rig.at(60.0).wake_after, Some(5.0));
+    assert_eq!(rig.dots(), [TRYING, Line::Down, Line::Down]);
+    assert!(rig.at(64.9).wake_after.is_some_and(|after| after < 0.11));
+    assert!(rig.dialed().is_empty());
+
+    assert!(rig.at(65.0).switched);
+    assert_eq!(rig.dialed(), ["devbox", "MacBook"]);
+    assert_eq!(rig.on(), "devbox");
+    assert_eq!(rig.rt.state.status, Status::Connected);
+    assert_eq!(rig.focused().as_deref(), Some("arch/pn-4"));
+    assert_eq!(rig.dots(), [Line::Down, Line::Up, Line::Down]);
+    assert!(rig.macbook.core().closed);
+    let attached = |fake: &Fake| -> Vec<String> {
+        let core = fake.core();
+        core.attaches.iter().map(|a| a.terminal.clone()).collect()
+    };
+    assert_eq!(
+        attached(&rig.devbox),
+        ["arch/t4"],
+        "and no other on the way"
+    );
+    rig.typed("ls");
+    assert_eq!(input(&rig.devbox, "arch/t4"), "ls");
+
+    rig.omarchy.come_back();
+    assert_eq!(rig.at(120.0), Reached::default());
+    assert_eq!(rig.on(), "devbox", "it stays there");
+    let file = rig.folder.join("state").join(machines::FILE);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let last = || Machines::from_json(&std::fs::read_to_string(&file).unwrap()).last;
+    while last().as_deref() != Some("devbox") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(last().as_deref(), Some("devbox"), "at the next launch too");
+}
+
+#[test]
+fn what_he_types_while_its_frozen_goes_to_the_same_session_and_nothing_goes_twice() {
+    let mut rig = Rig::new("typed");
+    rig.typed("a");
+    assert_eq!(input(&rig.omarchy, "t4"), "a");
+    rig.omarchy.wait(true);
+    rig.frames();
+    rig.typed("b");
+    assert_eq!(rig.at(10.0).wake_after, Some(5.0));
+    assert_eq!(rig.dots(), [TRYING, Line::Down, Line::Down]);
+    rig.typed("c");
+    assert!(rig.at(15.0).switched);
+    rig.typed("d");
+    assert_eq!(input(&rig.devbox, "arch/t4"), "bcd");
+    assert_eq!(input(&rig.devbox, "t4"), "", "devbox has a t4 of its own");
+    assert_eq!(input(&rig.omarchy, "t4"), "a");
+    assert!(rig.omarchy.core().abandoned, "a can't arrive after them");
+}
+
+#[test]
+fn typing_for_a_program_that_has_ended_since_goes_nowhere() {
+    let mut rig = Rig::new("ended");
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.typed("rm");
+    let mut theirs = rig.devbox.core();
+    theirs.terminals.get_mut("arch/t4").unwrap().pid = Some(7);
+    drop(theirs);
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    rig.typed("x");
+    assert_eq!(input(&rig.devbox, "arch/t4"), "x");
+}
+
+#[test]
+fn with_all_of_them_out_of_reach_the_first_one_back_is_used() {
+    let mut rig = Rig::new("none");
+    rig.devbox.core().unreachable = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    for secs in [5.0, 30.0, 600.0] {
+        assert!(!rig.at(secs).switched);
+        assert_eq!(rig.dots(), [TRYING; 3]);
+        assert_eq!(rig.on(), "omarchy");
+    }
+    assert_eq!(rig.dialed().len(), 2, "one connect each, which retries");
+    rig.devbox.come_back();
+    assert!(rig.at(601.0).switched);
+    assert_eq!(rig.on(), "devbox");
+    assert_eq!(rig.focused().as_deref(), Some("arch/pn-4"));
+    assert_eq!(rig.dots(), [Line::Down, Line::Up, Line::Down]);
+}
+
+#[test]
+fn with_all_of_them_out_of_reach_the_chosen_one_is_used_when_its_first_back() {
+    let mut rig = Rig::new("chosen");
+    rig.devbox.core().unreachable = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    rig.at(5.0);
+    rig.omarchy.come_back();
+    rig.frames();
+    assert_eq!(rig.at(30.0), Reached::default());
+    assert_eq!(rig.on(), "omarchy");
+    assert_eq!(rig.dots(), [Line::Up, Line::Down, Line::Down]);
+    assert!(rig.devbox.core().closed && rig.macbook.core().closed);
+}
+
+#[test]
+fn a_short_drop_doesnt_change_machines_and_each_drop_is_timed_alone() {
+    let mut rig = Rig::new("short");
+    for start in [0.0, 6.0] {
+        rig.omarchy.lose_connection();
+        rig.frames();
+        assert_eq!(rig.at(start).wake_after, Some(5.0));
+        assert_eq!(rig.dots(), [TRYING, Line::Down, Line::Down]);
+        assert!(!rig.at(start + 3.4).switched);
+        rig.omarchy.come_back();
+        rig.frames();
+        assert_eq!(rig.at(start + 3.5), Reached::default());
+        assert_eq!(rig.dots(), [Line::Up, Line::Down, Line::Down]);
+    }
+    assert!(rig.dialed().is_empty());
+    assert_eq!(rig.on(), "omarchy");
+}
+
+#[test]
+fn on_another_network_the_chosen_machine_gets_its_time_again() {
+    let mut rig = Rig::new("network");
+    rig.devbox.core().unreachable = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    rig.at(5.0);
+    rig.session.network_changed(&mut rig.rt.state);
+    assert_eq!(rig.omarchy.core().network_changes, 1);
+    assert!(rig.devbox.core().closed);
+    rig.devbox.core().unreachable = false;
+    assert_eq!(rig.at(6.0).wake_after, Some(5.0));
+    assert!(!rig.at(10.9).switched);
+    assert!(rig.at(11.0).switched);
+}
+
+#[test]
+fn a_machine_that_answers_with_a_refusal_is_stayed_on_so_its_reason_shows() {
+    let mut rig = Rig::new("refused");
+    rig.omarchy.core().refuses = true;
+    rig.rt.state.connect(Box::new(rig.omarchy.clone()));
+    rig.frames();
+    for secs in [0.0, 5.0, 60.0] {
+        assert_eq!(rig.at(secs), Reached::default());
+    }
+    assert!(rig.dialed().is_empty());
+    let rows = rig.rt.state.mobile_machines();
+    let row = rows.iter().find(|row| row.connected).unwrap();
+    assert_eq!((row.status.as_str(), row.line), ("no answer", TRYING));
+}
+
+#[test]
+fn another_that_refuses_is_asked_once_and_one_never_reached_isnt() {
+    let mut rig = Rig::new("others");
+    rig.devbox.core().refuses = true;
+    let list = &mut rig.rt.state.mobile.as_mut().unwrap().machines.list;
+    let macbook = list.iter_mut().find(|m| m.name == "MacBook").unwrap();
+    macbook.host_key = None;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    for secs in [0.0, 5.0, 6.0, 60.0] {
+        assert!(!rig.at(secs).switched);
+    }
+    assert_eq!(rig.dialed(), ["devbox"]);
+    assert!(rig.devbox.core().closed);
+    assert_eq!(rig.dots(), [TRYING, Line::Down, Line::Down]);
+}
+
+#[test]
+fn a_machine_deleted_while_its_tried_isnt_gone_over_to() {
+    let mut rig = Rig::new("deleted");
+    rig.devbox.core().unreachable = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    rig.at(5.0);
+    rig.rt.state.mobile_remove_machine("devbox");
+    rig.devbox.come_back();
+    assert!(!rig.at(6.0).switched);
+    assert!(rig.devbox.core().closed);
+}
+
+#[test]
+fn a_layout_thats_slow_to_load_is_waited_for_behind_the_frozen_one() {
+    let mut rig = Rig::new("slow");
+    rig.devbox.core().hold_lists = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    assert_eq!(rig.at(5.0).wake_after, Some(2.0));
+    assert_eq!(rig.focused().as_deref(), Some("pn-4"));
+    assert_eq!(rig.dots(), [TRYING; 3]);
+    assert!(!rig.at(6.0).switched);
+    assert!(rig.devbox.core().attaches.is_empty());
+    let mut theirs = rig.devbox.core();
+    theirs.hold_lists = false;
+    let machines = theirs.machines.clone();
+    drop(theirs);
+    rig.devbox.set_machines(machines);
+    assert!(rig.at(6.5).switched);
+    assert_eq!(rig.focused().as_deref(), Some("arch/pn-4"));
+}
+
+#[test]
+fn a_session_the_other_machine_doesnt_show_doesnt_hold_it_up() {
+    let mut rig = Rig::new("elsewhere");
+    rig.devbox.core().machines.clear();
+    rig.devbox.core().hold_lists = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.typed("ls");
+    rig.at(0.0);
+    assert!(!rig.at(5.0).switched);
+    assert!(rig.at(7.0).switched);
+    assert_eq!(rig.on(), "devbox");
+    for address in ["t1", "t2", "t3", "t4"] {
+        assert_eq!(input(&rig.devbox, address), "");
+    }
+}
+
+#[test]
+fn the_chosen_machine_back_while_the_other_loads_is_kept() {
+    let mut rig = Rig::new("photo-finish");
+    rig.devbox.core().hold_lists = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    assert!(!rig.at(5.0).switched);
+    rig.omarchy.come_back();
+    rig.frames();
+    assert_eq!(rig.at(6.0), Reached::default());
+    assert_eq!(rig.on(), "omarchy");
+    assert!(rig.devbox.core().closed);
+}
+
+#[test]
+fn a_file_chosen_before_the_move_goes_to_the_same_session_after_it() {
+    let mut rig = Rig::new("file");
+    let file = |era: u64, address: &str| Waiting::Files {
+        era,
+        address: address.into(),
+        uploads: vec![Upload::Bytes {
+            name: "shot.png".into(),
+            data: vec![1].into(),
+        }],
+    };
+    let era = rig.session.era;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    rig.session.wait(file(era, "t4"));
+    assert!(rig.at(5.0).switched);
+    rig.session.wait(file(era, "t2"));
+    rig.session.unwait(&mut rig.rt);
+    let core = rig.devbox.core();
+    let to: Vec<&str> = core.puts.iter().map(|(a, _)| a.as_str()).collect();
+    assert_eq!(to, ["arch/t4", "arch/t2"]);
+}

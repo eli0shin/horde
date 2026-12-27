@@ -28,7 +28,7 @@ use crate::owner::Owner;
 use crate::questions::{self, Questions};
 use crate::view::{Before, SeenRecord, View};
 use crate::which_key::{self, Reveal, WhichKey};
-use crate::world::{SpaceExt, World, tab_name};
+use crate::world::{Place, SpaceExt, World, tab_name};
 
 pub const REVIEW_LABEL: &str = "dotfiles.review";
 pub const EDITOR_LABEL: &str = "dotfiles.navigator.editor";
@@ -410,6 +410,21 @@ impl Model {
 
     pub fn set_front(&mut self, front: Front) {
         self.front = front;
+    }
+
+    /// Whether the layout that has `place` is in, or it's known that none here does.
+    pub fn found(&self, place: Option<&Place>) -> bool {
+        if !self.connected || !self.listed || !self.world.loaded(None) {
+            return false;
+        }
+        let Some(place) = place else { return true };
+        if !self.machines_listed && self.world.core_id() != Some(place.core.as_str()) {
+            return false;
+        }
+        self.world.address_at(place).is_none_or(|address| {
+            let machine = self.world.machine(machine_of(&address));
+            self.world.loaded_for(&address) || machine.is_none_or(|m| !m.reachable())
+        })
     }
 
     pub fn world(&self) -> &World {

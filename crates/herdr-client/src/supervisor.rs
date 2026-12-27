@@ -91,6 +91,7 @@ struct State {
     connection: Option<Connection>,
     dialing: Option<Arc<Dial>>,
     renew: bool,
+    refused: bool,
     terminals: TerminalSet,
 }
 
@@ -223,7 +224,20 @@ impl Supervisor {
         self.handle().network_changed();
     }
 
+    /// Whether the last connect was answered with a refusal.
+    pub fn refused(&self) -> bool {
+        lock(&self.shared.state).refused
+    }
+
     pub fn stop(mut self) {
+        self.shutdown();
+    }
+
+    /// Stops, and drops what was sent and hasn't arrived.
+    pub fn abandon(mut self) {
+        if let Some(connection) = self.connection() {
+            connection.abandon();
+        }
         self.shutdown();
     }
 
@@ -398,6 +412,7 @@ fn run(shared: &Arc<Shared>, options: &SupervisorOptions, updates: &mpsc::Sender
                 if shared.stopped() {
                     return;
                 }
+                lock(&shared.state).refused = error.is_refusal();
                 post(Update::Unavailable { error, retry_in });
                 if shared.sleep(retry_in) {
                     return;
@@ -449,6 +464,7 @@ fn publish(shared: &Shared, dialed: Dialed) -> Result<(Connection, EventStream),
         connection.close();
         return Err(Error::Closed);
     }
+    state.refused = false;
     state.generation = connection.generation();
     state.terminals = TerminalSet::new(snapshot.seq, snapshot.terminals);
     state.connection = Some(connection.clone());

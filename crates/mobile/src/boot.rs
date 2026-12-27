@@ -111,50 +111,55 @@ impl Boot {
         machine: Option<Machine>,
         mobile: Option<Mobile>,
     ) -> (AppSpec<State>, State, Option<Connection>) {
-        let machines = match &mobile {
-            Some(mobile) => mobile.machines.clone(),
-            None => Machines::from_json(&self.home.read(machines::FILE).unwrap_or_default()),
-        };
-        let machine = machine.or_else(|| {
-            machines
-                .last
-                .as_deref()
-                .and_then(|name| machines.get(name))
-                .cloned()
-        });
-        let connection = machine.map(|machine| {
-            let mut target = Target::new(
-                machine.host.clone(),
-                machine.port,
-                machine.user.clone(),
-                self.identity.clone(),
-            );
-            *target.host_key.lock().unwrap() = machine.host_key.clone();
-            if let Some(command) = &machine.command {
-                target.command = command.clone();
-            }
-            Connection {
-                host_key: target.host_key.clone(),
-                machine,
-                target,
-            }
-        });
-        let link = connection
-            .as_ref()
-            .map_or_else(|| Box::new(Offline) as Box<dyn Link>, Connection::link);
-        let (spec, mut state) = herdr_frontend::embedded(link, Some(self.home.clone()));
-        let mut mobile = mobile.unwrap_or_else(|| {
+        let mobile = mobile.unwrap_or_else(|| {
             Mobile::new(
                 self.device,
-                machines.clone(),
+                Machines::from_json(&self.home.read(machines::FILE).unwrap_or_default()),
                 AppKey {
                     public: self.identity.public_line(),
                     authorize: self.identity.authorize_command(),
                 },
             )
         });
-        mobile.connected = connection.as_ref().map(|c| c.machine.name.clone());
-        state.set_mobile(mobile);
+        let machines = &mobile.machines;
+        let last = || machines.get(machines.last.as_deref()?).cloned();
+        let connection = machine.or_else(last).map(|m| self.connection(m));
+        let link = connection
+            .as_ref()
+            .map_or_else(|| Box::new(Offline) as Box<dyn Link>, Connection::link);
+        let name = connection.as_ref().map(|c| c.machine.name.clone());
+        let (spec, state) = self.state_over(link, name, mobile);
         (spec, state, connection)
+    }
+
+    pub fn state_over(
+        &self,
+        link: Box<dyn Link>,
+        machine: Option<String>,
+        mut mobile: Mobile,
+    ) -> (AppSpec<State>, State) {
+        let (spec, mut state) = herdr_frontend::embedded(link, Some(self.home.clone()));
+        mobile.connected = machine;
+        mobile.trying.clear();
+        state.set_mobile(mobile);
+        (spec, state)
+    }
+
+    pub fn connection(&self, machine: Machine) -> Connection {
+        let mut target = Target::new(
+            machine.host.clone(),
+            machine.port,
+            machine.user.clone(),
+            self.identity.clone(),
+        );
+        *target.host_key.lock().unwrap() = machine.host_key.clone();
+        if let Some(command) = &machine.command {
+            target.command = command.clone();
+        }
+        Connection {
+            host_key: target.host_key.clone(),
+            machine,
+            target,
+        }
     }
 }

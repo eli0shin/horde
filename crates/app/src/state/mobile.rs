@@ -1,10 +1,14 @@
+use std::collections::BTreeMap;
+
+use model::{Event, Place};
 use rune::{Key, KeyEvent};
 
 use super::{Attach, State};
 use crate::config::fonts::files::DEFAULT_NAME;
 use crate::config::{Config, SETTINGS};
 use crate::mobile::{
-    Asked, Device, Edit, Ends, Handle, Link, Machine, Mobile, Modifier, Press, Request, machines,
+    Asked, Device, Edit, Ends, Handle, Line, Link, Machine, MachineRow, Mobile, Modifier, Press,
+    Request, machines,
 };
 use terminal::{MouseAction, MouseButton, MouseEvent, SelectAction, SelectEvent};
 
@@ -63,15 +67,37 @@ impl State {
         Ok(edited)
     }
 
+    pub fn mobile_machines(&self) -> Vec<MachineRow> {
+        let Some(mobile) = self.mobile.as_ref() else {
+            return Vec::new();
+        };
+        let (status, line) = match &self.status {
+            super::Status::Connected if self.waiting => ("Connecting…", Line::Connecting),
+            super::Status::Connected => ("Connected", Line::Up),
+            super::Status::Connecting => ("Connecting…", Line::Connecting),
+            super::Status::Down(why) => (why.as_str(), Line::Connecting),
+            super::Status::Offline => ("Not connected", Line::Down),
+        };
+        let row = |m: &Machine| {
+            let connected = mobile.connected.as_deref() == Some(m.name.as_str());
+            let (status, line) = match connected {
+                true => (status, line),
+                false if mobile.trying.contains(&m.name) => ("", Line::Connecting),
+                false => ("", Line::Down),
+            };
+            MachineRow {
+                name: m.name.clone(),
+                destination: m.destination(),
+                connected,
+                status: status.to_owned(),
+                line,
+            }
+        };
+        mobile.machines.list.iter().map(row).collect()
+    }
+
     pub fn mobile_settings(&self) -> Option<crate::mobile::Settings> {
         let mobile = self.mobile.as_ref()?;
-        use crate::mobile::Line;
-        let (status, line) = match &self.status {
-            super::Status::Connected => ("Connected".to_owned(), Line::Up),
-            super::Status::Connecting => ("Connecting…".to_owned(), Line::Connecting),
-            super::Status::Down(why) => (why.clone(), Line::Down),
-            super::Status::Offline => ("Not connected".to_owned(), Line::Down),
-        };
         let mut fonts = crate::config::fonts::files::families();
         if !fonts.iter().any(|f| f == DEFAULT_NAME) {
             fonts.insert(0, DEFAULT_NAME.to_owned());
@@ -81,25 +107,7 @@ impl State {
             size: self.config.settings.font_size,
             fonts,
             finished_notifications: self.config.settings.finished_notifications,
-            machines: mobile
-                .machines
-                .list
-                .iter()
-                .map(|m| {
-                    let connected = mobile.connected.as_deref() == Some(m.name.as_str());
-                    crate::mobile::MachineRow {
-                        name: m.name.clone(),
-                        destination: m.destination(),
-                        connected,
-                        status: if connected {
-                            status.clone()
-                        } else {
-                            String::new()
-                        },
-                        line: if connected { line } else { Line::Down },
-                    }
-                })
-                .collect(),
+            machines: self.mobile_machines(),
             connected: mobile.connected.clone(),
             relayed: self
                 .model
@@ -900,6 +908,82 @@ impl State {
 
     pub fn release_link(&mut self) {
         std::mem::replace(&mut self.link, Box::new(Offline)).close_in_background();
+    }
+
+    pub fn answered(&self) -> bool {
+        self.status == super::Status::Connected && !self.waiting
+    }
+
+    pub fn refused(&self) -> bool {
+        matches!(self.status, super::Status::Down(_)) && self.link.refused()
+    }
+
+    /// The terminal the focused pane shows.
+    pub fn place(&self) -> Option<Place> {
+        let world = self.model.world();
+        world.place_of(world.address_of(&self.model.focused_pane()?)?)
+    }
+
+    /// Follows its core while `shown` is the one on screen, attaching and saving nothing.
+    pub fn follow_behind(&mut self, shown: &State) {
+        if !self.behind {
+            self.behind = true;
+            self.pause();
+            self.window_active = false;
+            self.step(shown.now, Event::WindowActive(false));
+        }
+        self.pump(shown.now);
+    }
+
+    /// Goes on from `shown`, which was on the same terminals through another core. Returns where
+    /// each of its terminals is now.
+    pub fn take_over(
+        &mut self,
+        shown: &mut State,
+        place: Option<&Place>,
+    ) -> BTreeMap<String, String> {
+        self.now = self.now.max(shown.now);
+        self.sidebar = shown.sidebar;
+        self.laid_out_as(shown);
+        self.behind = false;
+        let world = self.model.world();
+        let pane = place
+            .and_then(|place| world.address_at(place))
+            .and_then(|address| world.pane_of(&address));
+        if let Some(pane) = pane {
+            self.step(self.now, model::Action::FocusPane(pane));
+        }
+        let (before, world) = (shown.model.world(), self.model.world());
+        let moved: BTreeMap<String, String> = before
+            .live()
+            .filter_map(|t| {
+                let here = world.address_at(&before.place_of(&t.address)?)?;
+                world.is_live(&here).then(|| (t.address.clone(), here))
+            })
+            .collect();
+        for (address, mut viewer) in std::mem::take(&mut shown.viewers) {
+            if let Some(here) = moved.get(&address) {
+                viewer.address.clone_from(here);
+                viewer.lost();
+                self.viewers.insert(here.clone(), viewer);
+            }
+        }
+        self.prompts = std::mem::take(&mut shown.prompts);
+        self.typing_in = shown.typing_in.as_ref().and_then(|a| moved.get(a)).cloned();
+        for toast in shown.unsent("herdr-core isn't connected") {
+            self.toast(toast);
+        }
+        if let Some(mut mobile) = shown.mobile.take() {
+            mobile.moved_to(self.mobile().and_then(|m| m.connected.as_deref()));
+            self.set_mobile(*mobile);
+        }
+        self.resume();
+        self.window_active = shown.window_active;
+        self.step(self.now, Event::WindowActive(self.window_active));
+        self.save_view();
+        self.mobile_save_machines();
+        std::mem::replace(&mut shown.link, Box::new(Offline)).abandon_in_background();
+        moved
     }
 
     pub fn pause(&mut self) {

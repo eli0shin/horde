@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use herdr_proto::Terminal;
 use herdr_proto::types::{CoreInfo, MachineState, MachineView};
-use herdr_shared::{Document, Mirror, Node, Space, Tab, machine_of};
+use herdr_shared::{Document, Mirror, Node, Space, Tab, local, machine_of, qualify};
 
 use crate::checkouts::Checkout;
 
@@ -46,6 +46,13 @@ pub struct World {
     checkouts: BTreeMap<String, Checkout>,
     core: Option<CoreInfo>,
     every_machine: Vec<MachineView>,
+}
+
+/// A terminal by the core it runs on, the same whichever core shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub core: String,
+    pub terminal: String,
 }
 
 impl Default for World {
@@ -112,6 +119,34 @@ impl World {
 
     pub(crate) fn core_id(&self) -> Option<&str> {
         self.core.as_ref().map(|c| c.id.as_str())
+    }
+
+    pub fn place_of(&self, address: &str) -> Option<Place> {
+        let machine = machine_of(address);
+        let core = match machine {
+            None => self.core_id()?,
+            Some(name) => {
+                let mut machines = self.every_machine.iter();
+                let machine = machines.find(|m| m.machine.name == name)?;
+                machine.machine.id.as_str()
+            }
+        };
+        (!core.is_empty()).then(|| Place {
+            core: core.to_owned(),
+            terminal: local(address, machine).to_owned(),
+        })
+    }
+
+    pub fn address_at(&self, place: &Place) -> Option<String> {
+        if place.core.is_empty() {
+            return None;
+        }
+        if self.core_id() == Some(place.core.as_str()) {
+            return Some(place.terminal.clone());
+        }
+        let mut machines = self.every_machine.iter();
+        let machine = machines.find(|m| m.machine.id == place.core)?;
+        Some(qualify(&place.terminal, Some(&machine.machine.name)))
     }
 
     pub(crate) fn is_temporary(&self, name: &str) -> bool {

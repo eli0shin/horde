@@ -126,6 +126,31 @@ impl Link for Live {
         }
     }
 
+    fn abandon_in_background(mut self: Box<Self>) {
+        let Some(supervisor) = self.supervisor.take() else {
+            return self.close_in_background();
+        };
+        let spawned = std::thread::Builder::new()
+            .name("hc-abandon".into())
+            .spawn(move || {
+                supervisor.abandon();
+                drop(self);
+            });
+        if let Err(e) = spawned {
+            eprintln!("horde: can't drop the core's connection off the UI thread: {e}");
+        }
+    }
+
+    fn connected(&self) -> bool {
+        self.supervisor
+            .as_ref()
+            .is_some_and(|supervisor| supervisor.connection().is_some())
+    }
+
+    fn refused(&self) -> bool {
+        self.supervisor.as_ref().is_some_and(Supervisor::refused)
+    }
+
     fn network_changed(&mut self) {
         if let Some(supervisor) = &self.supervisor {
             supervisor.network_changed();

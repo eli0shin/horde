@@ -127,6 +127,16 @@ impl State {
         }
     }
 
+    pub(super) fn unsent(&mut self, why: &str) -> Vec<Toast> {
+        self.end_sends(why);
+        let ended = std::mem::take(&mut self.sends.ended);
+        let toasts = ended.iter().flat_map(|(address, failed)| {
+            let machine = self.machine_name(address);
+            failed.iter().map(move |f| failed_toast(f, &machine))
+        });
+        toasts.collect()
+    }
+
     fn sent_failures(&mut self, address: &str, failed: &[PutFailed]) {
         let machine = self.machine_name(address);
         for failure in failed {

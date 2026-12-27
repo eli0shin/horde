@@ -96,8 +96,22 @@ pub trait Link {
         None
     }
 
+    fn connected(&self) -> bool {
+        false
+    }
+
+    /// Whether the machine answered the last connect with a refusal.
+    fn refused(&self) -> bool {
+        false
+    }
+
     fn close_in_background(self: Box<Self>) {
         drop(self);
+    }
+
+    /// Closes, dropping what was sent and hasn't arrived.
+    fn abandon_in_background(self: Box<Self>) {
+        self.close_in_background();
     }
 }
 

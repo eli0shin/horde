@@ -2,7 +2,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
@@ -36,7 +36,7 @@ use rune::embed::LayerHost;
 use rune::{GesturePhase, TouchPhase, WheelEvent};
 
 use herdr_frontend::State;
-use herdr_frontend::mobile::{Device, Machine, Request};
+use herdr_frontend::mobile::{Device, Machine, MachineRow, Request};
 
 use herdr_frontend_mobile::boot::{self, Boot};
 use herdr_frontend_mobile::network::Path;
@@ -77,7 +77,7 @@ pub struct Host {
     keyboard_height: f32,
     held: Option<(keys::Press, u64)>,
     scrolled: (f32, f32),
-    status_seen: String,
+    machines_seen: Vec<MachineRow>,
 }
 
 impl Host {
@@ -91,9 +91,17 @@ impl Host {
         let frame = self.layer.frame();
         let mut asked = self.serve();
         asked |= self.session.unwait(self.layer.runtime_mut());
-        let status = format!("{:?}", self.layer.runtime().state.status);
-        if status != self.status_seen {
-            self.status_seen = status;
+        let reached = self
+            .session
+            .reach(self.layer.runtime_mut(), Instant::now(), &super::waker());
+        if reached.switched {
+            self.trace.note("over to another machine");
+            self.layout();
+            asked = true;
+        }
+        let machines = self.layer.runtime().state.mobile_machines();
+        if machines != self.machines_seen {
+            self.machines_seen = machines;
             super::settings::refresh_soon();
         }
         self.keyboard();
@@ -103,7 +111,8 @@ impl Host {
         let busy = asked || frame.animating || self.layer.runtime().has_pending_input();
         if !busy {
             self.link.setPaused(true);
-            if let Some(after) = frame.wake_after_secs {
+            let due = [frame.wake_after_secs, reached.wake_after];
+            if let Some(after) = due.into_iter().flatten().reduce(f64::min) {
                 self.wake_after(after);
             }
         }
@@ -312,7 +321,8 @@ impl Host {
 
     pub fn network_changed(&mut self, path: &Path) {
         let what = format!("network: {}", path.interfaces.join(", "));
-        self.layer.runtime_mut().state.network_changed();
+        self.session
+            .network_changed(&mut self.layer.runtime_mut().state);
         self.trace.start(&what, &self.layer.runtime().state);
         self.wake();
     }
@@ -1240,7 +1250,7 @@ impl MetalView {
             keyboard_height: 0.0,
             held: None,
             scrolled: (0.0, 0.0),
-            status_seen: String::new(),
+            machines_seen: Vec::new(),
         });
         super::with_host(Host::layout);
         super::with_host(Host::hardware_keyboard_changed);

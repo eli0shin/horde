@@ -47,4 +47,4 @@ pub use model::{
 };
 pub use names::TabPill;
 pub use view::{JumpList, View};
-pub use world::{Machine, MachineKey, SpaceExt, World, folder_name, tab_name};
+pub use world::{Machine, MachineKey, Place, SpaceExt, World, folder_name, tab_name};

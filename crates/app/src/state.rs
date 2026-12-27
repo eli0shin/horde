@@ -261,6 +261,14 @@ impl Viewer {
         }
     }
 
+    fn lost(&mut self) {
+        self.want();
+        self.told_grid = None;
+        self.taken.clear();
+        self.told_facts = None;
+        self.focus_sent = false;
+    }
+
     fn want(&mut self) {
         self.guesses.cut();
         self.mending = None;
@@ -479,6 +487,8 @@ pub struct State {
     pub status: Status,
     pub waiting: bool,
     paused: bool,
+    /// Another state is the one on screen.
+    behind: bool,
     pub viewers: BTreeMap<String, Viewer>,
     pub panes: Vec<TerminalPane>,
     pub font: Font,
@@ -671,6 +681,7 @@ impl State {
             status: Status::Offline,
             waiting: false,
             paused: false,
+            behind: false,
             viewers: BTreeMap::new(),
             panes: Vec::new(),
             font: Font::jetbrains_mono(TERMINAL_POINTS),
@@ -1058,11 +1069,7 @@ impl State {
         self.status = Status::Down(why);
         self.waiting = false;
         for viewer in self.viewers.values_mut() {
-            viewer.want();
-            viewer.told_grid = None;
-            viewer.taken.clear();
-            viewer.told_facts = None;
-            viewer.focus_sent = false;
+            viewer.lost();
         }
         self.in_use = None;
         self.step(self.now, Event::Lost);
@@ -1583,11 +1590,7 @@ impl State {
                 self.redraw = true;
             }
             Effect::QuestionCopy(step) => self.question_copy(step),
-            Effect::SaveView => {
-                if let Some(home) = &self.home {
-                    home.save(VIEW, self.model.saved_view().to_json());
-                }
-            }
+            Effect::SaveView => self.save_view(),
             Effect::App(command) => self.app_command(command),
             Effect::Toast(toast) => self.toast(toast),
             Effect::NotYet(action) => self.not_yet(&action),
@@ -1727,6 +1730,12 @@ impl State {
                     self.toast(Toast::new(Level::Error, "keys.json can't be used", why))
                 }
             }
+        }
+    }
+
+    fn save_view(&self) {
+        if let Some(home) = self.home.as_ref().filter(|_| !self.behind) {
+            home.save(VIEW, self.model.saved_view().to_json());
         }
     }
 
