@@ -117,6 +117,7 @@ pub enum Effect {
         command: TerminalCommand,
     },
     QuestionCopy(QuestionCopy),
+    QuestionFileShown,
     App(AppCommand),
     Focus(Focus),
     Toast(Toast),

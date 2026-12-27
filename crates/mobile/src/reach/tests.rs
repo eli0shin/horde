@@ -504,6 +504,99 @@ fn a_draft_left_in_a_closed_question_is_there_after_it() {
     assert_eq!(rig.rt.state.answer.text, "later");
 }
 
+fn act(rig: &mut Rig, action: model::Action) {
+    rig.rt.update(|s, tx| s.act(action, tx));
+    rig.frames();
+}
+
+fn half_answered(name: &str) -> Rig {
+    let mut rig = Rig::new(name);
+    asks(&mut rig);
+    act(&mut rig, model::Action::Open(model::Popup::Questions));
+    rig.typed("half");
+    rig
+}
+
+fn goes_over(rig: &mut Rig) {
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    assert_eq!(
+        *rig.rt.state.model.mode(),
+        model::Mode::Normal,
+        "it still waits"
+    );
+}
+
+fn question_is_back(rig: &mut Rig) {
+    let s = &rig.rt.state;
+    let shown = s.model.questions().shown().expect("the question");
+    assert_eq!(shown.key.machine.as_deref(), Some("arch"));
+    assert!(matches!(s.model.mode(), model::Mode::Popup(_)));
+    rig.typed("!");
+    assert_eq!(rig.rt.state.answer.text, "half!");
+    assert_eq!(input(&rig.devbox, "arch/t4"), "");
+}
+
+#[test]
+fn a_question_waiting_behind_a_file_comes_back_after_it() {
+    for (name, closes_it) in [("file-closed", true), ("file-left", false)] {
+        let mut rig = half_answered(name);
+        let cwd = rig.rt.state.model.world().folder_of("t4").unwrap_or("");
+        let argv = model::links::Lookup::of("/a.md").unwrap().argv(cwd);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        fixtures::exec_answers(&rig.omarchy, &argv, 0, "0\tf\t/a.md\n");
+        let link = model::Action::OpenLink {
+            address: "t4".into(),
+            link: "/a.md".into(),
+            click: None,
+        };
+        act(&mut rig, link);
+        let file = rig.rt.state.model.focused_terminal().unwrap().to_owned();
+        assert_ne!(file, "t4");
+        {
+            let theirs = rig.omarchy.core();
+            let mut core = rig.devbox.core();
+            let doc = theirs.docs[&None].clone();
+            core.docs.insert(Some("arch".into()), doc);
+            let address = format!("arch/{file}");
+            let terminal = herdr_proto::Terminal {
+                address: address.clone(),
+                ..theirs.terminals[&file].clone()
+            };
+            core.terminals.insert(address, terminal);
+        }
+        rig.rt.update(|s, tx| s.mobile_sidebar(true, tx));
+        rig.frames();
+
+        goes_over(&mut rig);
+        let model = &rig.rt.state.model;
+        assert_eq!(model.focused_terminal(), Some(&*format!("arch/{file}")));
+        assert!(
+            rig.rt.state.sidebar.shown().is_some(),
+            "{name}: the drawer stays as he left it"
+        );
+        if closes_it {
+            let tab = model.shown_tab().unwrap().id.clone();
+            act(&mut rig, model::Action::CloseTabOf(tab));
+        } else {
+            act(&mut rig, model::Action::FocusAgent("arch/t4".into()));
+        }
+        question_is_back(&mut rig);
+    }
+}
+
+#[test]
+fn a_question_waiting_behind_a_peek_comes_back_after_it() {
+    let mut rig = half_answered("peek");
+    act(&mut rig, model::Action::Peek("t2".into()));
+    goes_over(&mut rig);
+    assert_eq!(rig.rt.state.model.peeked(), Some("arch/t2"));
+    act(&mut rig, model::Action::ClosePeek);
+    question_is_back(&mut rig);
+}
+
 #[test]
 fn copy_mode_goes_on_in_the_same_session() {
     let mut rig = Rig::new("copy");

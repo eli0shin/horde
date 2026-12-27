@@ -1142,7 +1142,6 @@ impl State {
         self.now = self.now.max(now);
         let before = self.model.mode().clone();
         let which_key_before = self.which_key_seen();
-        let on_question = !self.model.question_waits_behind_a_file();
         let effects = self.model.step(self.now, input);
         self.agents_stale = true;
         let handled = effects.handled;
@@ -1162,9 +1161,6 @@ impl State {
         }
         for pick in picks {
             self.carry_out(pick);
-        }
-        if on_question && self.model.question_waits_behind_a_file() {
-            self.mobile_opened();
         }
         self.settle_reader_copy();
         self.show_answer();
@@ -1613,6 +1609,7 @@ impl State {
                 self.redraw = true;
             }
             Effect::QuestionCopy(step) => self.question_copy(step),
+            Effect::QuestionFileShown => self.mobile_opened(),
             Effect::SaveView => self.save_view(),
             Effect::App(command) => self.app_command(command),
             Effect::Toast(toast) => self.toast(toast),

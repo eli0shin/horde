@@ -986,6 +986,7 @@ impl Model {
         }
         self.view.focus_pane(&self.world, pane);
         self.peek = None;
+        fx.push(Effect::QuestionFileShown);
         if !self.questions_showing() {
             return;
         }
@@ -1007,10 +1008,6 @@ impl Model {
         } else if self.questions.open().iter().any(|a| a.key == key) {
             self.open_questions(Target::Question(key), fx);
         }
-    }
-
-    pub fn question_waits_behind_a_file(&self) -> bool {
-        self.question_behind.is_some()
     }
 
     pub(crate) fn return_to_question(&mut self, fx: &mut Effects) {
