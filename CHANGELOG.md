@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.24.0
+
+### Minor Changes
+
+- [#308](https://github.com/eli0shin/horde/pull/308) [`5cf9146`](https://github.com/eli0shin/horde/commit/5cf9146a911ce1a910bf6fc32ebf396e6e6c2e8a) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, iPad and Android, only the terminals on screen use the connection, so busy tabs in the background no longer slow down the one you're in. Going back to a tab shows its last screen at once and then catches up, and coming back to Horde loads what's on screen first.
+
 ## 0.23.0
 
 ### Minor Changes
