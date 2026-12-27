@@ -291,7 +291,9 @@ Its three steps each paid for a full compile (25+ minutes on PR #159's run 46794
 
 - **`main` and each PR save the dependencies they built.** A PR restores its own, else `main`'s, and
   a release restores and saves them too. Only a run that compiled everything saves, since a cache is
-  saved once per `Cargo.lock`. The packaging checks run on `main` too, and share their dependencies
+  saved once per version of the third-party dependencies in `Cargo.lock`. A feature turned on in a
+  crate's manifest saves nothing, so that crate is built again in every run until one of them
+  changes: if that's a slow one, rename the cache. The packaging checks run on `main` too, and share their dependencies
   with every PR and release. The macOS SDK, the Xcode subset and xtool are never cached.
 - **Jobs that build the same thing share one cache.** `check` and `e2e (linux)` both use `linux`,
   and `macos` holds both macOS builds and the iOS targets' in `macos-ios`: `just e2e`'s build is a
