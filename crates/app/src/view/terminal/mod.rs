@@ -149,7 +149,6 @@ impl TerminalPane {
         .transition(Transition::none())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn view_as(
         &self,
         key: &str,
