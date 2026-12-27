@@ -2893,7 +2893,7 @@ impl State {
             if self.synchronous {
                 for address in &shown {
                     if let Some(viewer) = self.viewers.get_mut(address)
-                        && let Some(snapshot) = viewer.terminal.snapshot_now(SETTLE)
+                        && let Some(snapshot) = viewer.terminal.snapshot_if_new(SETTLE)
                     {
                         viewer.show(snapshot);
                         changed = true;
@@ -3144,7 +3144,8 @@ impl State {
         }
     }
 
-    pub fn settle(&mut self) {
+    /// Whether anything changed.
+    pub fn settle(&mut self) -> bool {
         self.synchronous = true;
         if !self.started {
             let waker = self
@@ -3154,11 +3155,7 @@ impl State {
             self.link.start(waker);
             self.started = true;
         }
-        for _ in 0..8 {
-            if !self.pump(self.now) {
-                break;
-            }
-        }
+        (0..8).take_while(|_| self.pump(self.now)).count() > 0
     }
 
     pub fn setup(s: &mut State, waker: rune::Waker) {

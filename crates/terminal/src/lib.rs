@@ -121,6 +121,7 @@ enum Request {
     Publish,
     Handled(Sender<()>),
     SnapshotNow(Sender<Snapshot>),
+    SnapshotIfNew(Sender<Option<Snapshot>>),
     Stop,
 }
 
@@ -381,6 +382,13 @@ impl Terminal {
         let (tx, rx) = mpsc::channel();
         self.send(Request::SnapshotNow(tx));
         rx.recv_timeout(timeout).ok()
+    }
+
+    /// `None` when nothing has changed since the last snapshot taken.
+    pub fn snapshot_if_new(&self, timeout: Duration) -> Option<Snapshot> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Request::SnapshotIfNew(tx));
+        rx.recv_timeout(timeout).ok().flatten()
     }
 
     pub fn handled(&self, timeout: Duration) -> bool {
@@ -756,19 +764,29 @@ impl Worker {
             Request::Publish | Request::Stop => false,
             Request::SnapshotNow(reply) => {
                 self.flush();
-                {
-                    let mut handoff = self.handoff.lock().expect("handoff lock");
-                    handoff.snapshot = None;
-                    handoff.waiting = false;
-                    handoff.answer = false;
-                }
+                self.empty_handoff();
                 self.changed = false;
                 let _ = reply.send(self.vt.snapshot());
+                return;
+            }
+            Request::SnapshotIfNew(reply) => {
+                self.flush();
+                let untaken = self.empty_handoff();
+                let new = std::mem::take(&mut self.changed) || untaken;
+                let _ = reply.send(new.then(|| self.vt.snapshot()));
                 return;
             }
         };
         self.changed |= changed;
         self.flush();
+    }
+
+    /// Whether it held a snapshot nobody took.
+    fn empty_handoff(&self) -> bool {
+        let mut handoff = self.handoff.lock().expect("handoff lock");
+        handoff.waiting = false;
+        handoff.answer = false;
+        handoff.snapshot.take().is_some()
     }
 
     fn flush(&mut self) {
