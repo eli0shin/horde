@@ -1,11 +1,14 @@
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use crate::recovery::Proxy;
 use crate::support::IsolatedCore;
-use herdr_client::{AttachStream, ConnectOptions, Connection, EventItem, EventStream};
+use herdr_client::{AttachStream, ConnectOptions, Connection, EventItem, EventStream, Transport};
 use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures::{pane, split, tab};
 use herdr_frontend::link::Live;
 use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile};
+use herdr_frontend::state::Attach;
 use herdr_frontend::{State, app};
 use herdr_proto::event::{EventData, Notification};
 use herdr_proto::methods::{
@@ -170,6 +173,10 @@ impl Rig {
     }
 
     fn phone(&self) -> Runtime<State> {
+        self.phone_through(self.core.transport())
+    }
+
+    fn phone_through(&self, transport: Transport) -> Runtime<State> {
         let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
         rt.state.with_settings(Settings::fixture());
         rt.state.set_mobile(Mobile::new(
@@ -178,7 +185,7 @@ impl Rig {
             AppKey::default(),
         ));
         rt.state.window_sized(PHONE.0, PHONE.1);
-        rt.state.connect(Box::new(Live::new(self.core.transport())));
+        rt.state.connect(Box::new(Live::new(transport)));
         let space = self.id("sp-1");
         until(&mut rt, "the layout", |rt| {
             rt.state.model.world().space(&space).is_some()
@@ -432,5 +439,87 @@ fn a_busy_hidden_tab_goes_when_its_program_is_killed() {
     until(&mut rt, "the killed tab to go", |rt| {
         !rt.state.viewers.contains_key(&busy) && rt.state.model.world().pane_of(&busy).is_none()
     });
+    drop(rt);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Interrupted {
+    Hidden,
+    Stalled,
+    Cut,
+}
+
+#[test]
+fn a_repaint_cut_short_never_shows_old_scrollback_in_the_programs_place() {
+    let Some(rig) = Rig::new(false) else {
+        return;
+    };
+    let long = "x".repeat(180);
+    let busy = rig.run(&format!(
+        "for i in $(seq 2500); do echo \"shell $i {long}\"; done; \
+         printf '\\033[?1049h\\033[Hprogram\\r\\n'; exec cat"
+    ));
+    let quiet = rig.run("printf 'quiet\\n'; exec cat");
+    rig.tabs(&[&busy, &quiet]);
+    let proxy = Proxy::new(&rig.core);
+    let mut rt = rig.phone_through(proxy.transport());
+    show(&mut rt, "tb-1");
+    until(&mut rt, "the quiet tab", |rt| {
+        text_of(rt, &quiet).contains("quiet")
+    });
+    show(&mut rt, "tb-0");
+    until(&mut rt, "the program's screen", |rt| {
+        text_of(rt, &busy).contains("program")
+    });
+
+    let on_program = |text: String, how| {
+        assert!(
+            text.contains("program") && !text.contains("shell"),
+            "{how:?}: {text}"
+        );
+    };
+    let watch = |rt: &mut Runtime<State>, secs: f64, how| {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < end {
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+            on_program(text_of(rt, &busy), how);
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    };
+    for how in [Interrupted::Hidden, Interrupted::Stalled, Interrupted::Cut] {
+        rt.state.pause();
+        until(&mut rt, "the core to take its size back", |_| {
+            rig.size(&busy) == (200, 120)
+        });
+        let wire = &proxy.wire;
+        wire.bytes_per_second.store(200_000, Ordering::SeqCst);
+        rt.state.resume();
+        until(&mut rt, "the attach's answer", |rt| {
+            rt.state.viewers[&busy].attach == Attach::Attached
+        });
+        watch(&mut rt, 0.3, how);
+        match how {
+            Interrupted::Hidden => {
+                show(&mut rt, "tb-1");
+                watch(&mut rt, 2.5, how);
+                on_program(received_while_hidden(&rt, &busy), how);
+                show(&mut rt, "tb-0");
+            }
+            Interrupted::Stalled => {
+                wire.stalled.store(true, Ordering::SeqCst);
+                watch(&mut rt, 1.8, how);
+                wire.stalled.store(false, Ordering::SeqCst);
+            }
+            Interrupted::Cut => proxy.cut(),
+        }
+        let typed = format!("typed-{how:?}");
+        type_text(&mut rt, &typed);
+        until(&mut rt, "the program to be live", |rt| {
+            on_program(text_of(rt, &busy), how);
+            text_of(rt, &busy).contains(&typed)
+        });
+        wire.bytes_per_second.store(0, Ordering::SeqCst);
+    }
     drop(rt);
 }

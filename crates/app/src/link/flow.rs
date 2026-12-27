@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use herdr_client::{AttachStream, StreamControl, StreamItem};
 use herdr_proto::CloseReason;
@@ -8,8 +7,6 @@ use herdr_proto::frame::WINDOW;
 const TURN_BYTES: usize = 1 << 20;
 
 const PAINT_ENDS: [&[u8]; 2] = [b"\x1b[?9001l", b"\x1b[?9001h"];
-
-const PAINT_QUIET: Duration = Duration::from_secs(1);
 
 const PAINT_MOST: usize = 4 << 20;
 
@@ -63,31 +60,19 @@ impl Flow {
     }
 }
 
+#[derive(Default)]
 struct Paint {
     bytes: Vec<u8>,
-    heard: Instant,
 }
 
 impl Paint {
-    fn new() -> Paint {
-        Paint {
-            bytes: Vec::new(),
-            heard: Instant::now(),
-        }
-    }
-
     fn push(&mut self, bytes: &[u8]) -> bool {
         let from = self.bytes.len().saturating_sub(PAINT_ENDS[0].len() - 1);
         self.bytes.extend_from_slice(bytes);
-        self.heard = Instant::now();
         self.bytes.len() >= PAINT_MOST
             || self.bytes[from..]
                 .windows(PAINT_ENDS[0].len())
                 .any(|w| PAINT_ENDS.contains(&w))
-    }
-
-    fn overdue(&self) -> bool {
-        !self.bytes.is_empty() && self.heard.elapsed() >= PAINT_QUIET
     }
 }
 
@@ -111,7 +96,7 @@ impl Source {
                 owed: Mutex::default(),
             }),
             stream,
-            paint: repaints.then(Paint::new),
+            paint: repaints.then(Paint::default),
         }
     }
 
@@ -130,27 +115,22 @@ impl Source {
     pub(super) fn pull(&mut self, writer: Option<&terminal::Writer>) -> Pull {
         let mut moved = 0;
         while moved < TURN_BYTES {
-            let reason = match self.stream.try_recv() {
+            match self.stream.try_recv() {
                 Some(StreamItem::Data(bytes)) => {
                     moved += bytes.len();
                     self.flow.received(bytes.len());
                     if let Some(writer) = writer {
                         self.write(bytes, writer);
                     }
-                    continue;
                 }
-                Some(StreamItem::Resize { .. }) => continue,
-                Some(StreamItem::Closed(reason)) => Some(reason),
-                Some(StreamItem::Lost) => None,
-                None => {
-                    if self.paint.as_ref().is_some_and(Paint::overdue) {
-                        self.show_paint(writer);
-                    }
-                    return Pull::Idle;
+                Some(StreamItem::Resize { .. }) => {}
+                Some(StreamItem::Closed(reason)) => {
+                    self.show_paint(writer);
+                    return Pull::Ended(Some(reason));
                 }
-            };
-            self.show_paint(writer);
-            return Pull::Ended(reason);
+                Some(StreamItem::Lost) => return Pull::Ended(None),
+                None => return Pull::Idle,
+            }
         }
         Pull::More
     }
@@ -188,22 +168,11 @@ mod tests {
         for end in PAINT_ENDS {
             let whole = [b"\x18history\r\nscreen", end].concat();
             for cut in 0..whole.len() {
-                let mut paint = Paint::new();
+                let mut paint = Paint::default();
                 assert!(!paint.push(&whole[..cut]), "cut at {cut}");
                 assert!(paint.push(&whole[cut..]), "cut at {cut}");
                 assert_eq!(paint.bytes, whole);
             }
         }
-    }
-
-    #[test]
-    fn a_paint_without_an_end_shows_once_its_stream_is_quiet() {
-        let mut paint = Paint::new();
-        paint.heard -= PAINT_QUIET;
-        assert!(!paint.overdue(), "nothing to show");
-        assert!(!paint.push(b"half a screen"));
-        assert!(!paint.overdue());
-        paint.heard -= PAINT_QUIET;
-        assert!(paint.overdue());
     }
 }
