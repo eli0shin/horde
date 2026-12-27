@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.25.0
+
+### Minor Changes
+
+- [#310](https://github.com/eli0shin/horde/pull/310) [`4ec0f53`](https://github.com/eli0shin/horde/commit/4ec0f5316ac4cf08c3615baad7491ba67839aeda) Thanks [@eli0shin](https://github.com/eli0shin)! - On a phone or tablet with a slow connection, letters typed in Pi's prompt show at once instead of after a round trip to Pi. Pi's own text replaces them when it arrives. Where a letter may wrap the line, in `/commands` and `@files`, and after Return, they still wait for Pi. On a fast connection nothing changes. Pi needs its `prompt-text` extension.
+
 ## 0.24.0
 
 ### Minor Changes
