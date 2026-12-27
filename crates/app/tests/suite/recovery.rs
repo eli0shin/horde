@@ -153,11 +153,16 @@ fn letters_typed_for_a_program_that_restarted_dont_reach_the_new_one() {
     let from = fake.sent_to("t1").len();
     fake.wait(true);
     type_text(&mut rt, "rm");
-    fake.restart("t1");
+    fake.core().hold_attaches = true;
+    fake.restart("t1", 8);
     fake.wait(false);
+    pass(&mut rt, 0.1);
     type_text(&mut rt, "ls");
+    pass(&mut rt, 0.1);
+    assert_eq!(typed(&fake, from), "");
+    fake.core().finish_attaches();
     pass(&mut rt, 0.2);
-    assert_eq!(typed(&fake, from), "ls");
+    assert_eq!(typed(&fake, from), "ls", "typed for the new one");
 }
 
 #[test]

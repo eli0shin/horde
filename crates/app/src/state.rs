@@ -2156,9 +2156,11 @@ impl State {
             }
             News::Restarted(addresses) => {
                 for address in addresses {
+                    let program = self.model.world().terminal(&address).and_then(|t| t.pid);
                     if let Some(viewer) = self.viewers.get_mut(&address) {
                         viewer.want();
                         viewer.forget_input();
+                        viewer.program = program;
                     }
                 }
             }

@@ -217,9 +217,16 @@ impl Fake {
         core.post_machines();
     }
 
-    pub fn restart(&self, address: &str) {
-        let restarted = News::Restarted(vec![address.to_owned()]);
-        self.core().news.push_back(restarted);
+    pub fn restart(&self, address: &str, pid: u32) {
+        let mut core = self.core();
+        let Some(t) = core.terminals.get_mut(address) else {
+            return;
+        };
+        t.pid = Some(pid);
+        let t = t.clone();
+        core.changed(t);
+        core.news
+            .push_back(News::Restarted(vec![address.to_owned()]));
     }
 
     pub fn wait(&self, waiting: bool) {
