@@ -716,9 +716,8 @@ impl Inner {
         }
     }
 
-    fn expire(&self, id: Id) {
+    fn expire(&self, id: Id, now: Instant) {
         let mut routes = lock(&self.routes);
-        let now = Instant::now();
         let overtaken = routes.answered > id;
         if let Some(route) = routes.calls.get_mut(&id)
             && let Some(timeout) = route.timeout
@@ -873,7 +872,7 @@ fn run_timers(inner: &Inner) {
             Some((deadline, id)) if deadline <= now => {
                 timers.deadlines.remove(&(deadline, id));
                 drop(timers);
-                inner.expire(id);
+                inner.expire(id, now);
                 timers = lock(&inner.timers);
             }
             Some((deadline, _)) => {
@@ -1289,18 +1288,31 @@ mod tests {
 
     #[test]
     fn an_attach_waits_for_an_answer_still_behind_other_output() {
+        // Long enough that only the times the test passes to `expire` ever run out.
+        let timeout = Duration::from_secs(60 * 60);
         let options = ConnectOptions {
-            attach_timeout: Duration::from_millis(200),
+            attach_timeout: timeout,
             ..ConnectOptions::default()
         };
         let reply = json!({"jsonrpc": "2.0", "id": 0, "result": hello_result()});
         let (conn, mut core) = open_fake(reply, options);
         let conn = conn.unwrap();
-        let mut pending = conn.attach(attach("t1"));
+        let other = conn.attach(attach("t2"));
         let request = core.message();
-        for _ in 0..12 {
+        core.reply(
+            &request["id"],
+            json!({"channel": 9, "terminal": {"address": "t2"}}),
+        );
+        let mut other = other.wait().unwrap();
+        let pending = conn.attach(attach("t1"));
+        let request = core.message();
+        let id = request["id"].as_u64().unwrap();
+        for _ in 0..3 {
+            let before_output = Instant::now();
             core.send(Frame::data(9, b"output".to_vec()));
-            assert!(pending.wait_timeout(Duration::from_millis(50)).is_none());
+            assert_eq!(data(other.recv_timeout(timeout)), b"output");
+            conn.inner().expire(id, before_output + timeout);
+            assert!(!pending.is_ready());
         }
         core.reply(
             &request["id"],
@@ -1311,19 +1323,25 @@ mod tests {
 
     #[test]
     fn an_attach_the_core_answered_past_is_given_up_on() {
+        // Long enough that only the time the test passes to `expire` ever runs out.
+        let timeout = Duration::from_secs(60 * 60);
         let options = ConnectOptions {
-            attach_timeout: Duration::from_millis(200),
+            attach_timeout: timeout,
+            call_timeout: timeout,
             ..ConnectOptions::default()
         };
         let reply = json!({"jsonrpc": "2.0", "id": 0, "result": hello_result()});
         let (conn, mut core) = open_fake(reply, options);
         let conn = conn.unwrap();
         let attaching = conn.attach(attach("t1"));
-        core.message();
+        let id = core.message()["id"].as_u64().unwrap();
         let later = conn.call(get("t1"));
         let request = core.message();
+        let before_answer = Instant::now();
         core.reply(&request["id"], json!({"address": "t1"}));
         later.wait().unwrap();
+        conn.inner().expire(id, before_answer + timeout);
+        assert!(attaching.is_ready());
         assert!(matches!(attaching.wait(), Err(Error::Timeout { .. })));
         assert_eq!(core.message()["method"], "$/cancelRequest");
     }
