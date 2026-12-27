@@ -974,6 +974,7 @@ impl Model {
             return;
         }
         self.question_behind = None;
+        self.peeked_from = None;
         let lookups = self.questions.open_on(&target);
         self.open_popup(PopupState::List(ListPopup::new(Popup::Questions)), fx);
         self.look_up_questions(lookups, fx);

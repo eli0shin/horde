@@ -702,6 +702,21 @@ fn opening_the_question_again_by_hand_has_the_draft_and_it_returns_no_second_tim
 }
 
 #[test]
+fn opening_the_question_by_hand_over_a_peek_has_the_draft_and_it_returns_no_second_time() {
+    let (mut rt, _) = desktop(HERE, "Is t13 done?");
+    let at = question(&rt, "t13");
+    cmd_click(&mut rt, at);
+    assert_eq!(rt.state.model.peeked(), Some("t13"));
+    act(&mut rt, model::Action::Open(Popup::Questions));
+    draft_waits(&mut rt, "q1");
+    act(&mut rt, model::Action::Popup(model::PopupAction::Close));
+    assert_eq!(rt.state.model.peeked(), Some("t13"));
+    act(&mut rt, model::Action::ClosePeek);
+    assert_eq!(rt.state.model.peeked(), None);
+    assert!(!showing(&rt));
+}
+
+#[test]
 fn a_question_answered_elsewhere_meanwhile_doesnt_come_back() {
     let (mut rt, fake) = desktop(HERE, "Which one?");
     notes_open(&mut rt, &fake, HERE);
