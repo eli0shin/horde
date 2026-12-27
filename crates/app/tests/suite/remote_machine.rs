@@ -58,13 +58,17 @@ struct Relayed {
 }
 
 fn relayed() -> Option<Relayed> {
+    relayed_over(IsolatedCore::via)
+}
+
+fn relayed_over(way: impl Fn(&IsolatedCore) -> String) -> Option<Relayed> {
     let here = IsolatedCore::new()?;
     let there = IsolatedCore::new()?;
     let added = here.hc(&[
         "machine",
         "add",
         "--via",
-        &there.via(),
+        &way(&there),
         "--name",
         "devbox",
         "--json",
@@ -183,6 +187,63 @@ fn a_session_goes_on_through_another_core_with_what_was_held_for_it() {
         text_of(rt, &address).contains("three")
     });
     assert!(text_of(&rt, &address).contains("one-two-three"));
+}
+
+#[test]
+fn the_top_bar_says_reconnecting_until_the_core_reaches_the_tabs_machine_again() {
+    let Some(Relayed {
+        here,
+        there,
+        address,
+    }) = relayed_over(|there| {
+        let folder = there.folder();
+        std::fs::write(folder.join("up"), "").unwrap();
+        let script = format!(
+            "#!/bin/sh\ncd '{}' && [ -e up ] || exit 1\necho $$ > pid\nexec {} \"exec $*\"\n",
+            folder.display(),
+            there.via()
+        );
+        std::fs::write(folder.join("way"), script).unwrap();
+        format!("sh {}", folder.join("way").display())
+    })
+    else {
+        return;
+    };
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(Live::new(here.transport())));
+    until(&mut rt, "devbox's layout", |rt| {
+        rt.state.model.world().space("devbox/sp-r").is_some()
+    });
+    rt.state.step(0.0, Action::ShowSpace("devbox/sp-r".into()));
+    until(&mut rt, "devbox's terminal to draw", |rt| {
+        text_of(rt, &address).contains("remote-ready")
+    });
+    let says = |rt: &Runtime<State>| label(rt, "tab-reconnecting");
+    assert_eq!(says(&rt), None);
+
+    let up = there.folder().join("up");
+    std::fs::remove_file(&up).unwrap();
+    let pid = std::fs::read_to_string(there.folder().join("pid")).unwrap();
+    let killed = std::process::Command::new("kill").arg(pid.trim()).status();
+    assert!(killed.expect("kill").success());
+    until(&mut rt, "it to say so", |rt| {
+        says(rt).as_deref() == Some("reconnecting")
+    });
+    assert_eq!(label(&rt, "tab-machine-name").as_deref(), Some("devbox"));
+    until(&mut rt, "a try to fail", |rt| {
+        state_of(rt, "devbox") == Some(MachineState::Unreachable)
+    });
+    assert!(says(&rt).is_some(), "the core goes on trying");
+
+    std::fs::write(&up, "").unwrap();
+    until(&mut rt, "the tab to be back", |rt| says(rt).is_none());
+    assert_eq!(state_of(&rt, "devbox"), Some(MachineState::Connected));
+    until(&mut rt, "its pane to be in use", |rt| {
+        rt.state.in_use() == Some(address.as_str())
+    });
+    drop(rt);
+    drop((here, there));
 }
 
 #[test]

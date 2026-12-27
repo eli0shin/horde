@@ -60,11 +60,31 @@ impl SupervisorOptions {
 
 #[derive(Clone, Debug)]
 pub enum Update {
-    Connected { generation: u64, hello: Box<Hello> },
-    Changed { generation: u64, changes: Changes },
-    Waiting { generation: u64, waiting: bool },
-    Lost { generation: u64, error: Error },
-    Unavailable { error: Error, retry_in: Duration },
+    Connected {
+        generation: u64,
+        hello: Box<Hello>,
+    },
+    Changed {
+        generation: u64,
+        changes: Changes,
+    },
+    Waiting {
+        generation: u64,
+        waiting: bool,
+    },
+    /// It has stopped answering, and another is being opened beside it.
+    Replacing {
+        generation: u64,
+        replacing: bool,
+    },
+    Lost {
+        generation: u64,
+        error: Error,
+    },
+    Unavailable {
+        error: Error,
+        retry_in: Duration,
+    },
 }
 
 pub struct Supervisor {
@@ -540,6 +560,7 @@ struct Watch<'a> {
     options: &'a SupervisorOptions,
     connection: &'a Connection,
     waiting: bool,
+    replacing: bool,
     beside: Option<Beside>,
     failures: u32,
     retry_at: Option<Instant>,
@@ -561,7 +582,15 @@ impl Watch<'_> {
                 waiting,
             });
         }
-        if health != Health::Gone {
+        let replacing = health == Health::Gone;
+        if replacing != self.replacing {
+            self.replacing = replacing;
+            post(Update::Replacing {
+                generation: self.connection.generation(),
+                replacing,
+            });
+        }
+        if !replacing {
             if let Some(mut beside) = self.beside.take() {
                 beside.dial.cancel();
                 if let Some(Ok(unused)) = beside.poll() {
@@ -604,6 +633,7 @@ fn pump(
         options,
         connection,
         waiting: false,
+        replacing: false,
         beside: None,
         failures: 0,
         retry_at: None,
@@ -779,6 +809,13 @@ mod tests {
         }
     }
 
+    fn replaces(supervisor: &Supervisor, expected: bool) {
+        match supervisor.recv_timeout(Duration::from_secs(5)) {
+            Some(Update::Replacing { replacing, .. }) => assert_eq!(replacing, expected),
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn type_into(supervisor: &Supervisor) -> crate::AttachStream {
         let connection = supervisor.connection().expect("connected");
         let stream = connection
@@ -857,6 +894,7 @@ mod tests {
         let typed = Instant::now();
         waits(&supervisor, true);
         assert!(typed.elapsed() < Duration::from_secs(4));
+        replaces(&supervisor, true);
         assert!(matches!(
             supervisor.recv_timeout(Duration::from_secs(5)),
             Some(Update::Lost { generation: 1, .. })
@@ -905,7 +943,9 @@ mod tests {
         assert_eq!(next_connected(&supervisor), 1);
         let stream = type_into(&supervisor);
         waits(&supervisor, true);
+        replaces(&supervisor, true);
         waits(&supervisor, false);
+        replaces(&supervisor, false);
         for _ in 0..3 {
             stream.input(b"b");
             assert!(
@@ -941,6 +981,7 @@ mod tests {
         let started = std::time::Instant::now();
         supervisor.network_changed();
         waits(&supervisor, true);
+        replaces(&supervisor, true);
         match supervisor.recv_timeout(Duration::from_secs(5)) {
             Some(Update::Lost {
                 generation: 1,

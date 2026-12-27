@@ -347,7 +347,7 @@ fn the_supervisor_reconnects_after_the_core_restarts() {
                 break hello;
             }
             Update::Changed { generation, .. } => assert_eq!(generation, 1),
-            Update::Unavailable { .. } | Update::Waiting { .. } => {}
+            Update::Unavailable { .. } | Update::Waiting { .. } | Update::Replacing { .. } => {}
         }
     };
     assert_eq!(hello.generation, 1);

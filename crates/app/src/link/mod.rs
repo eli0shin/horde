@@ -20,6 +20,8 @@ use model::{Request, Token};
 pub enum News {
     Connected(Option<Box<Hello>>),
     Waiting(bool),
+    /// The connection has stopped answering, and another is being opened.
+    Replacing(bool),
     /// The terminals whose last input may not have arrived before the connection was lost.
     InDoubt(Vec<String>),
     Lost(String),

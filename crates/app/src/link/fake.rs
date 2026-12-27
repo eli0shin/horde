@@ -246,6 +246,10 @@ impl Fake {
         self.core().news.push_back(News::Waiting(waiting));
     }
 
+    pub fn replace(&self, replacing: bool) {
+        self.core().news.push_back(News::Replacing(replacing));
+    }
+
     pub fn drop_connection(&self) {
         self.lose_connection();
         self.core().connect();

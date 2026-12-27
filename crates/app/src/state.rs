@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use ghostty_vt_sys::{GHOSTTY_KEY_C, GHOSTTY_KEY_V};
 use herdr_proto::Display;
 use herdr_proto::methods::{InitialSize, TerminalAttach, TerminalRun};
+use herdr_proto::types::MachineState;
+use herdr_shared::machine_of;
 use model::agents::{self, Sort, Tracker};
 use model::mode::PopupState;
 use model::{
@@ -104,6 +106,8 @@ pub struct Viewer {
     key: String,
     focused: bool,
     pub attach: Attach,
+    /// It lost the terminal, and doesn't have it back yet.
+    cut_off: bool,
     refusals: i32,
     retry_at: f64,
     hidden: bool,
@@ -268,6 +272,7 @@ impl Viewer {
 
     fn lost(&mut self) {
         self.want();
+        self.cut_off = true;
         self.told_grid = None;
         self.taken.clear();
         self.told_facts = None;
@@ -285,6 +290,7 @@ impl Viewer {
     fn refused(&mut self, now: f64) {
         let [first, most] = RETRY_ATTACH;
         self.attach = Attach::Want { fresh: true };
+        self.cut_off = true;
         self.retry_at = now + (first * f64::from(self.refusals).exp2()).min(most);
         self.refusals = (self.refusals + 1).min(8);
     }
@@ -491,6 +497,7 @@ pub struct State {
     echo_waited: (f64, Duration),
     pub status: Status,
     pub waiting: bool,
+    replacing: bool,
     paused: bool,
     /// Another state is the one on screen.
     behind: bool,
@@ -688,6 +695,7 @@ impl State {
             echo_waited: (f64::NEG_INFINITY, Duration::ZERO),
             status: Status::Offline,
             waiting: false,
+            replacing: false,
             paused: false,
             behind: false,
             viewers: BTreeMap::new(),
@@ -1079,6 +1087,7 @@ impl State {
     fn lost(&mut self, why: String) {
         self.status = Status::Down(why);
         self.waiting = false;
+        self.replacing = false;
         for viewer in self.viewers.values_mut() {
             viewer.lost();
         }
@@ -1100,6 +1109,31 @@ impl State {
         {
             for viewer in self.viewers.values_mut() {
                 viewer.forget_input();
+            }
+        }
+    }
+
+    /// Whether the tab he's looking at is cut off and Horde, or the core it goes through, is
+    /// connecting to it again.
+    pub fn reconnecting(&self) -> bool {
+        match self.status {
+            Status::Offline => return false,
+            Status::Connecting | Status::Down(_) => return true,
+            Status::Connected if self.replacing => return true,
+            Status::Connected => {}
+        }
+        let world = self.model.world();
+        let space = self.model.active_space();
+        let machine = space.and_then(|space| world.machine(machine_of(&space.id)));
+        match machine.and_then(|m| m.status.as_ref()).map(|v| &v.state) {
+            // The core dials a machine it can't reach again by itself.
+            Some(MachineState::Connecting | MachineState::Unreachable) => true,
+            // These wait for a person.
+            Some(MachineState::NeedsLogin | MachineState::NeedsUpdate) => false,
+            _ => {
+                let shown = self.shown_panes().into_iter();
+                let mut viewers = shown.filter_map(|(.., a)| self.viewers.get(&a?));
+                viewers.any(|v| v.cut_off)
             }
         }
     }
@@ -2270,6 +2304,7 @@ impl State {
             News::Connected(hello) => {
                 self.status = Status::Connected;
                 self.waiting = false;
+                self.replacing = false;
                 for viewer in self.viewers.values_mut() {
                     viewer.want();
                 }
@@ -2282,6 +2317,7 @@ impl State {
             }
             News::Machine { call, result } => self.machine_answered(call, result),
             News::Waiting(waiting) => self.waiting = waiting,
+            News::Replacing(replacing) => self.replacing = replacing,
             News::InDoubt(addresses) => self.doubt(addresses),
             News::Lost(why) => self.lost(why),
             News::Unavailable(why) => self.status = Status::Down(why),
@@ -2330,6 +2366,7 @@ impl State {
                 match result {
                     Ok(attachment) => {
                         viewer.attach = Attach::Attached;
+                        viewer.cut_off = false;
                         viewer.in_doubt &= !viewer.held.is_empty();
                         viewer.runs(attachment.terminal.pid);
                         let asked = viewer.asking.attached(&viewer.held);
@@ -2360,9 +2397,13 @@ impl State {
                     match reason {
                         Some(_) => {
                             viewer.attach = Attach::Ended;
+                            viewer.cut_off = false;
                             viewer.forget_input();
                         }
-                        None => viewer.want(),
+                        None => {
+                            viewer.want();
+                            viewer.cut_off = true;
+                        }
                     }
                     viewer.focus_sent = false;
                     viewer.told_grid = None;
@@ -2556,6 +2597,7 @@ impl State {
             key: String::new(),
             focused: false,
             attach: Attach::Want { fresh: false },
+            cut_off: false,
             refusals: 0,
             retry_at: 0.0,
             hidden: false,

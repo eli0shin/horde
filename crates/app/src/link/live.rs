@@ -232,6 +232,11 @@ impl Link for Live {
                     waiting,
                 } if generation == self.generation => news.push(News::Waiting(waiting)),
                 Update::Waiting { .. } => {}
+                Update::Replacing {
+                    generation,
+                    replacing,
+                } if generation == self.generation => news.push(News::Replacing(replacing)),
+                Update::Replacing { .. } => {}
                 Update::Lost { generation, error } if generation == self.generation => {
                     self.controls.clear();
                     news.push(News::InDoubt(in_doubt(&self.typed)));

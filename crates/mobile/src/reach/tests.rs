@@ -242,6 +242,7 @@ fn back_with_the_chosen_machine_out_of_reach_his_session_goes_on_through_another
 
     assert_eq!(rig.at(60.0).wake_after, Some(5.0));
     assert_eq!(rig.dots(), [TRYING, Line::Down, Line::Down]);
+    assert!(rig.rt.state.reconnecting());
     assert!(rig.at(64.9).wake_after.is_some_and(|after| after < 0.11));
     assert!(rig.dialed().is_empty());
 
@@ -261,6 +262,7 @@ fn back_with_the_chosen_machine_out_of_reach_his_session_goes_on_through_another
         ["arch/t4"],
         "and no other on the way"
     );
+    assert!(!rig.rt.state.reconnecting());
     rig.typed("ls");
     assert_eq!(input(&rig.devbox, "arch/t4"), "ls");
 
