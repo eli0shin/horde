@@ -195,9 +195,8 @@ impl Host {
         let hardware = rt.state.mobile().is_some_and(|m| m.hardware_keyboard);
         let on_screen = !hardware || self.keyboard_height > SHORTCUTS_BAR;
         let news = prompt::turn(&view.field, rt, view.soft.get() && on_screen);
-        if let Some(caret) = prompt::caret(rt) {
-            view.caret.set(caret.map(|v| v * rt.zoom()));
-        }
+        let caret = prompt::caret(rt).unwrap_or_default();
+        view.caret.set(caret.map(|v| v * rt.zoom()));
         // In this order: told of the text first, a third-party keyboard gets the traits one change late.
         if news.traits {
             self.view.reloadInputViews();

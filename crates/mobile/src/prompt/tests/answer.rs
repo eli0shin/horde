@@ -88,8 +88,31 @@ fn a_word_at_the_end_of_an_answer_is_corrected() {
     assert_eq!(phone.text(), answer(&phone));
     assert_eq!(phone.news, [], "the keyboard hears nothing of its own text");
     assert_eq!(phone.before, "", "Pi gets none of it");
-    let [_, _, w, _] = caret(&phone.rt).expect("a cursor");
-    assert_eq!(w, phone.rt.state.face(2.0).cell_pt().0, "a letter's width");
+}
+
+#[test]
+fn at_every_zoom_the_keyboard_is_told_a_letter_in_an_answer_is_as_wide_as_in_pis_prompt() {
+    let mut phone = Phone::new(2);
+    phone.draws = true;
+    asks(&mut phone, &[("q1", "Merge it?")]);
+    let mut zooms = Vec::new();
+    for steps in [0, 3, -5] {
+        phone.rt.state.zoom_by(steps);
+        phone.wait();
+        phone.pi_has("hi", "");
+        zooms.push(phone.rt.zoom());
+        let elements = phone.rt.elements();
+        let cursor = elements.iter().find(|e| e.key.as_deref() == Some("ime"));
+        let [_, _, prompt, _] = cursor.expect("a cursor in Pi's prompt").rect;
+        opens(&mut phone);
+        let [_, _, answer, _] = caret(&phone.rt).expect("a cursor in the answer");
+        assert!(
+            (answer - prompt).abs() < 0.01,
+            "{answer}, {prompt}: {zooms:?}"
+        );
+        act(&mut phone, Action::Popup(PopupAction::Close));
+    }
+    assert!(zooms[0] != zooms[1] && zooms[1] != zooms[2], "{zooms:?}");
 }
 
 #[test]
