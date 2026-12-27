@@ -78,6 +78,21 @@ pub fn no_zoom() {
 #[cfg(not(target_os = "macos"))]
 pub fn no_zoom() {}
 
+/// While an input method is on, macOS offers accents for a held key instead of repeating it.
+#[cfg(target_os = "macos")]
+pub fn held_keys_repeat() {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSDictionary, NSNumber, NSString, NSUserDefaults};
+
+    let key = NSString::from_str("ApplePressAndHoldEnabled");
+    let no = NSNumber::new_bool(false);
+    let defaults = NSDictionary::<NSString, AnyObject>::from_slices(&[&*key], &[no.as_ref()]);
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn held_keys_repeat() {}
+
 #[cfg(target_os = "macos")]
 pub fn check_in() {
     let _ = current_process();
@@ -238,6 +253,24 @@ mod tests {
         no_zoom();
         let action = defaults.stringForKey(&key).map(|v| v.to_string());
         assert_eq!(action, Some(global.unwrap_or_else(|| "None".into())));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_held_key_repeats_unless_system_settings_say_otherwise() {
+        use objc2_foundation::{NSNumber, NSString, NSUserDefaults};
+
+        let key = NSString::from_str("ApplePressAndHoldEnabled");
+        let defaults = NSUserDefaults::standardUserDefaults();
+        let global = defaults
+            .persistentDomainForName(&NSString::from_str("NSGlobalDomain"))
+            .and_then(|d| d.objectForKey(&key))
+            .and_then(|v| v.downcast::<NSNumber>().ok())
+            .map(|v| v.as_bool());
+        held_keys_repeat();
+        let accents = defaults.objectForKey(&key).expect("registered");
+        let accents = accents.downcast::<NSNumber>().unwrap().as_bool();
+        assert_eq!(accents, global.unwrap_or(false));
     }
 
     #[cfg(target_os = "macos")]
