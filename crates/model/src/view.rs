@@ -5,7 +5,7 @@ use herdr_shared::{Node, Space, Tab, labels};
 use serde::{Deserialize, Serialize};
 
 use crate::moves::Unfinished;
-use crate::world::{SpaceExt, World};
+use crate::world::{Place, SpaceExt, World};
 
 pub const FOCUS_HISTORY: usize = 32;
 pub const RECENT_SPACES: usize = 20;
@@ -183,6 +183,9 @@ impl Before {
 #[serde(default)]
 pub struct View {
     pub active: Option<String>,
+    /// The terminal the focused pane shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
     pub spaces: BTreeMap<String, String>,
     pub tabs: BTreeMap<String, TabView>,
     pub recent: Vec<Recent>,

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use herdr_proto::Terminal;
 use herdr_proto::types::{CoreInfo, MachineState, MachineView};
 use herdr_shared::{Document, Mirror, Node, Space, Tab, local, machine_of, qualify};
+use serde::{Deserialize, Serialize};
 
 use crate::checkouts::Checkout;
 
@@ -49,7 +50,7 @@ pub struct World {
 }
 
 /// A terminal by the core it runs on, the same whichever core shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub core: String,
     pub terminal: String,

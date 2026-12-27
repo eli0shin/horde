@@ -923,10 +923,9 @@ impl State {
         matches!(self.status, super::Status::Down(_)) && self.link.refused()
     }
 
-    /// The terminal the focused pane shows.
+    /// The terminal the focused pane shows, or showed at the last launch until a layout is in.
     pub fn place(&self) -> Option<Place> {
-        let world = self.model.world();
-        world.place_of(world.address_of(&self.model.focused_pane()?)?)
+        self.model.view().place.clone()
     }
 
     /// Follows its core while `shown` is the one on screen, attaching and saving nothing.

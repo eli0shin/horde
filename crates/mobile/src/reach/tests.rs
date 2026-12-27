@@ -69,6 +69,34 @@ fn relay(id: &str, omarchy: &Fake) -> Fake {
     fake
 }
 
+fn launch(
+    folder: &std::path::Path,
+    cores: [Fake; 3],
+    dialed: &Rc<RefCell<Vec<String>>>,
+) -> (Session, Runtime<State>) {
+    let (mut session, _, state) = Session::start(Boot::new(folder, Device::Phone, "a test"));
+    let of = move |name: &str| {
+        let at = ["omarchy", "devbox", "MacBook"]
+            .iter()
+            .position(|n| *n == name);
+        cores[at.unwrap()].clone()
+    };
+    let chosen = of(&session.connection.as_ref().unwrap().machine.name);
+    let seen = dialed.clone();
+    session.reach.dial = Box::new(move |connection| {
+        let name = &connection.machine.name;
+        seen.borrow_mut().push(name.clone());
+        Box::new(of(name))
+    });
+    let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
+    rt.state = state;
+    rt.state.connect(Box::new(chosen));
+    State::setup(&mut rt.state, Arc::new(|| {}));
+    rt.state.window_sized(PHONE.0, PHONE.1);
+    rt.state.settle();
+    (session, rt)
+}
+
 impl Rig {
     fn new(name: &str) -> Rig {
         let folder =
@@ -86,20 +114,9 @@ impl Rig {
         let omarchy = own("omarchy-id");
         let (devbox, macbook) = (relay("devbox-id", &omarchy), relay("macbook-id", &omarchy));
         macbook.core().unreachable = true;
-        let (mut session, _, state) = Session::start(Boot::new(&folder, Device::Phone, "a test"));
         let dialed = Rc::new(RefCell::new(Vec::new()));
-        let (seen, to) = (dialed.clone(), [devbox.clone(), macbook.clone()]);
-        session.reach.dial = Box::new(move |connection| {
-            let name = &connection.machine.name;
-            seen.borrow_mut().push(name.clone());
-            Box::new(to[usize::from(name == "MacBook")].clone())
-        });
-        let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
-        rt.state = state;
-        rt.state.connect(Box::new(omarchy.clone()));
-        State::setup(&mut rt.state, Arc::new(|| {}));
-        rt.state.window_sized(PHONE.0, PHONE.1);
-        rt.state.settle();
+        let cores = [&omarchy, &devbox, &macbook].map(Clone::clone);
+        let (session, rt) = launch(&folder, cores, &dialed);
         let mut rig = Rig {
             session,
             rt,
@@ -116,6 +133,27 @@ impl Rig {
         rig.frames();
         assert_eq!(rig.at(0.0), Reached::default());
         rig
+    }
+
+    /// Starts Horde again, once what it keeps for that is on disk.
+    fn launch_again(&mut self) {
+        let state = self.folder.join("state");
+        let place = self.rt.state.place();
+        assert!(place.is_some());
+        let last = self.on().to_owned();
+        let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+        let saved = || {
+            model::View::from_json(&read("view.json")).is_ok_and(|v| v.place == place)
+                && Machines::from_json(&read(machines::FILE)).last.as_ref() == Some(&last)
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !saved() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(saved());
+        let cores = [&self.omarchy, &self.devbox, &self.macbook].map(Clone::clone);
+        (self.session, self.rt) = launch(&self.folder, cores, &self.dialed);
+        self.frames();
     }
 
     fn frames(&mut self) {
@@ -224,6 +262,65 @@ fn back_with_the_chosen_machine_out_of_reach_his_session_goes_on_through_another
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(last().as_deref(), Some("devbox"), "at the next launch too");
+}
+
+#[test]
+fn launched_with_the_chosen_machine_out_of_reach_his_session_opens_through_another() {
+    let mut rig = Rig::new("launch-away");
+    rig.omarchy.core().unreachable = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.launch_again();
+    assert_eq!(rig.focused(), None);
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    assert_eq!(rig.on(), "devbox");
+    assert_eq!(rig.focused().as_deref(), Some("arch/pn-4"));
+
+    rig.devbox.lose_connection();
+    rig.frames();
+    rig.launch_again();
+    assert_eq!(rig.on(), "devbox");
+    assert_eq!(rig.focused().as_deref(), Some("arch/pn-4"), "it was kept");
+}
+
+#[test]
+fn launched_with_the_chosen_machine_in_reach_his_session_opens_there() {
+    let mut rig = Rig::new("launch");
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.launch_again();
+    for secs in [0.0, 5.0, 60.0] {
+        assert_eq!(rig.at(secs), Reached::default());
+    }
+    assert_eq!(rig.on(), "omarchy");
+    assert_eq!(rig.focused().as_deref(), Some("pn-4"));
+    assert!(rig.dialed().is_empty());
+}
+
+#[test]
+fn a_launch_that_loses_its_machine_before_his_session_is_in_still_finds_it() {
+    let mut rig = Rig::new("launch-lost");
+    rig.omarchy.core().unreachable = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    rig.devbox.lose_connection();
+    rig.frames();
+    rig.devbox.core().hold_lists = true;
+    rig.launch_again();
+    assert_eq!(rig.on(), "devbox");
+    let first = rig.focused();
+    assert!(first.is_some() && first.as_deref() != Some("arch/pn-4"));
+    rig.devbox.core().unreachable = true;
+    rig.devbox.lose_connection();
+    rig.omarchy.core().unreachable = false;
+    rig.frames();
+    rig.at(10.0);
+    assert!(rig.at(15.0).switched);
+    assert_eq!(rig.on(), "omarchy");
+    assert_eq!(rig.focused().as_deref(), Some("pn-4"));
 }
 
 #[test]

@@ -207,6 +207,7 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   (`docs/research/durable-transport.md` §10). The 5 s start again when the network changes, and
   nothing is tried in the background.
   - It stays on that machine, at the next launch too, as if it had been picked.
+  - At a launch too: the session last in use is kept with the view (`view.json`) and opened there.
   - The session in use goes on there, matched by its core's id and its terminal's, with what was
     typed and never sent. That typing is dropped if the core left behind never
     confirmed what went out before it, and if the new machine doesn't show the session.
