@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.23.0
+
+### Minor Changes
+
+- [#302](https://github.com/eli0shin/horde/pull/302) [`24917ef`](https://github.com/eli0shin/horde/commit/24917ef4fa8fe8fd86ba2899caeb182ceb938526) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, the keyboard's autocorrect works in Pi's prompt, on a slow connection too. It stays off in `/commands`, `@files` and `!` shell commands, in Pi's menus, and everywhere else in the terminal. Pi needs its `prompt-text` extension. Apple's keyboard shows its suggestion bar there, which makes it a little taller.
+
 ## 0.22.1
 
 ### Patch Changes
