@@ -1323,19 +1323,25 @@ mod tests {
 
     #[test]
     fn an_attach_the_core_answered_past_is_given_up_on() {
+        // Long enough that only the time the test passes to `expire` ever runs out.
+        let timeout = Duration::from_secs(60 * 60);
         let options = ConnectOptions {
-            attach_timeout: Duration::from_millis(200),
+            attach_timeout: timeout,
+            call_timeout: timeout,
             ..ConnectOptions::default()
         };
         let reply = json!({"jsonrpc": "2.0", "id": 0, "result": hello_result()});
         let (conn, mut core) = open_fake(reply, options);
         let conn = conn.unwrap();
         let attaching = conn.attach(attach("t1"));
-        core.message();
+        let id = core.message()["id"].as_u64().unwrap();
         let later = conn.call(get("t1"));
         let request = core.message();
+        let before_answer = Instant::now();
         core.reply(&request["id"], json!({"address": "t1"}));
         later.wait().unwrap();
+        conn.inner().expire(id, before_answer + timeout);
+        assert!(attaching.is_ready());
         assert!(matches!(attaching.wait(), Err(Error::Timeout { .. })));
         assert_eq!(core.message()["method"], "$/cancelRequest");
     }
