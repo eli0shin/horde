@@ -59,7 +59,7 @@ impl Line {
     }
 
     /// Pi says so too, a moment later.
-    pub(super) fn raw(&self) -> bool {
+    pub fn raw(&self) -> bool {
         self.raw_word() || self.shell()
     }
 
