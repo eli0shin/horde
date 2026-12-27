@@ -1,5 +1,15 @@
 # herdr-frontend
 
+## 0.27.0
+
+### Minor Changes
+
+- [#327](https://github.com/eli0shin/horde/pull/327) [`6708c63`](https://github.com/eli0shin/horde/commit/6708c63ff33ba7c47d5fd162f917627b2c7c531e) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, iPad and Android, when the machine you're connected to can't be reached, Horde connects through another saved machine by itself after about 5 seconds. The session you were in opens there, and Horde stays on that machine. What you typed while it was frozen goes along, unless something you typed just before may already have arrived. In Settings, a machine's dot is orange for as long as Horde is trying to connect to it.
+
+### Patch Changes
+
+- [#326](https://github.com/eli0shin/horde/pull/326) [`63f6983`](https://github.com/eli0shin/horde/commit/63f6983d1fc123dddea5fe4df227c9777be9e3eb) Thanks [@eli0shin](https://github.com/eli0shin)! - What the keyboard draws at the cursor, such as Apple's correction bubble, is in the right place in Pi's prompt on iPhone and iPad. On the desktop, input methods for languages such as Japanese and Chinese work in terminals and open their window at the cursor.
+
 ## 0.26.3
 
 ### Patch Changes
