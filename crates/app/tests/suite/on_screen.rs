@@ -25,11 +25,19 @@ const PHONE: (f32, f32) = (402.0, 700.0);
 
 const OTHER: (u16, u16) = (77, 21);
 
+/// A frame as long as the time that went by: the app times programs that answer in real time.
+fn pass(rt: &mut Runtime<State>, last: &mut Instant) {
+    let now = Instant::now();
+    rt.invalidate();
+    rt.frame((now - *last).as_secs_f64().max(1.0 / 60.0));
+    *last = now;
+}
+
 fn until(rt: &mut Runtime<State>, what: &str, mut done: impl FnMut(&mut Runtime<State>) -> bool) {
     let deadline = Instant::now() + WAIT;
+    let mut last = Instant::now();
     loop {
-        rt.invalidate();
-        rt.frame(1.0 / 60.0);
+        pass(rt, &mut last);
         if done(rt) {
             return;
         }
@@ -40,9 +48,9 @@ fn until(rt: &mut Runtime<State>, what: &str, mut done: impl FnMut(&mut Runtime<
 
 fn idle(rt: &mut Runtime<State>) {
     let until = Instant::now() + Duration::from_millis(700);
+    let mut last = Instant::now();
     while Instant::now() < until {
-        rt.invalidate();
-        rt.frame(1.0 / 60.0);
+        pass(rt, &mut last);
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -648,7 +656,8 @@ fn a_prompt_on_another_machine_comes_back_with_its_tab() {
     a_hidden_prompt(true, true, true);
 }
 
-/// A Pi that takes a moment over each key, says its prompt's text and then draws it.
+/// A Pi that takes a moment over each key, says its prompt's text and then draws it. While there's
+/// a `hold` file it reads nothing.
 const DRAWN_PROMPT: &str = r#"
 use MIME::Base64; use Time::HiRes; $| = 1;
 my ($dir) = @ARGV; my ($text, $ack, $flooded, $in) = ("first", 0, 0, "");
@@ -662,6 +671,7 @@ while (1) {
     if (!$flooded && -e "$dir/go-1") {
         say_so() for 1..25000; $flooded = 1; $text = "second"; say_so();
     }
+    if (-e "$dir/hold") { select(undef, undef, undef, 0.02); next; }
     my $ready = ""; vec($ready, 0, 1) = 1;
     next unless select($ready, undef, undef, 0.02) > 0;
     sysread(STDIN, $in, 4096, length $in) or exit;
@@ -695,11 +705,16 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
         let pane = rt.state.viewers.get(&pi).and_then(|v| v.pane.as_ref());
         pane.map(|p| p.drawn().line(1)).unwrap_or_default()
     };
+    let hold = rig.core.folder().join("hold");
+    let known = |rt: &mut Runtime<State>, text: &str| {
+        until(rt, "Pi's text to be known", |rt| {
+            let seen = rt.state.prompt(None);
+            text_of(rt, &pi).contains(text)
+                && seen.is_some_and(|s| s.prompt.before == text && s.answer != Answer::Awaited)
+        });
+    };
     show(&mut rt, "tb-0");
-    until(&mut rt, "the prompt", |rt| {
-        drawn(rt) == "first" && rt.state.in_use() == Some(pi.as_str())
-    });
-    idle(&mut rt);
+    known(&mut rt, "first");
     let mut text = "first".to_owned();
     let types = |rt: &mut Runtime<State>, text: &mut String, letters: &str| {
         type_text(rt, letters);
@@ -712,6 +727,7 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
         text_of(rt, &pi).contains("first+a") && drawn(rt) == "first+a"
     });
     if unconfirmed {
+        std::fs::write(&hold, "").expect("hold Pi");
         types(&mut rt, &mut text, "+b");
         assert_eq!(drawn(&rt), "first+a+b", "{case}: drawn at once");
     }
@@ -719,6 +735,9 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
     until(&mut rt, "the quiet tab", |rt| {
         text_of(rt, &quiet).contains("quiet")
     });
+    if unconfirmed {
+        std::fs::remove_file(&hold).expect("let Pi go on");
+    }
     if floods {
         until(&mut rt, "Pi to have what was typed", |_| {
             rig.screen(&pi).contains(&text)
@@ -755,15 +774,12 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
         assert_eq!(seen[0], "first+a+b", "{case}: a drawn letter went away");
     }
 
-    until(&mut rt, "letters to be drawn at once again", |rt| {
-        rt.state
-            .prompt(None)
-            .is_some_and(|seen| seen.prompt.before == text)
-    });
-    idle(&mut rt);
+    known(&mut rt, &text);
+    std::fs::write(&hold, "").expect("hold Pi");
     types(&mut rt, &mut text, "+d");
     assert_eq!(drawn(&rt), text, "{case}");
     assert!(!text_of(&rt, &pi).contains(&text), "{case}: Pi has them");
+    std::fs::remove_file(&hold).expect("let Pi go on");
     until(&mut rt, "Pi to have them", |rt| {
         text_of(rt, &pi).contains(&text)
     });
