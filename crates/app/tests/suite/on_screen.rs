@@ -231,14 +231,15 @@ impl Rig {
             .expect("terminal.attach")
     }
 
-    fn go(&self) {
-        std::fs::write(self.core.folder().join("go"), "").expect("say go");
+    fn go(&self, flood: u8) {
+        std::fs::write(self.core.folder().join(format!("go-{flood}")), "").expect("say go");
     }
 
     fn flood(&self) -> String {
         format!(
-            "printf 'ready\\n'; while [ ! -e {}/go ]; do sleep 0.05; done; \
-             yes flood | head -c 3000000; printf 'caught-up\\n'; exec cat",
+            "printf 'ready\\n'; for n in 1 2; do \
+             while [ ! -e {}/go-$n ]; do sleep 0.05; done; \
+             yes flood | head -c 3000000; printf \"caught-up-$n\\n\"; done; exec cat",
             self.core.folder().display()
         )
     }
@@ -285,14 +286,14 @@ fn a_busy_hidden_tab(relayed: bool, shared: bool) {
     until(&mut rt, "the quiet tab to draw", |rt| {
         text_of(rt, &quiet).contains("quiet")
     });
-    rig.go();
+    rig.go(1);
     until(&mut rt, "the hidden program to finish printing", |_| {
-        rig.screen(&busy).contains("caught-up")
+        rig.screen(&busy).contains("caught-up-1")
     });
     idle(&mut rt);
     let received = received_while_hidden(&rt, &busy);
     assert!(
-        received.contains("flood") && !received.contains("caught-up"),
+        received.contains("flood") && !received.contains("caught-up-1"),
         "all 3 MB of the hidden tab's output came: {received}"
     );
     assert_eq!(
@@ -310,19 +311,43 @@ fn a_busy_hidden_tab(relayed: bool, shared: bool) {
     until(&mut rt, "it to catch up", |rt| {
         let text = text_of(rt, &busy);
         assert!(!text.trim().is_empty(), "it went blank on the way");
-        text.contains("caught-up") && text.contains("typed-at-once")
+        text.contains("caught-up-1") && text.contains("typed-at-once")
     });
     type_text(&mut rt, "-and-later");
     until(&mut rt, "it to be live", |rt| {
         text_of(rt, &busy).contains("typed-at-once-and-later")
     });
 
-    show(&mut rt, &rig.id("tb-1"));
     idle(&mut rt);
-    show(&mut rt, &rig.id("tb-0"));
+    let painted = generation(&rt, &busy);
+    for _ in 0..3 {
+        show(&mut rt, &rig.id("tb-1"));
+        idle(&mut rt);
+        show(&mut rt, &rig.id("tb-0"));
+        idle(&mut rt);
+    }
+    assert_eq!(
+        generation(&rt, &busy),
+        painted,
+        "it was painted again without having printed"
+    );
     type_text(&mut rt, "-again");
     until(&mut rt, "it to be live a second time", |rt| {
         text_of(rt, &busy).contains("typed-at-once-and-later-again")
+    });
+
+    show(&mut rt, &rig.id("tb-1"));
+    rig.go(2);
+    until(&mut rt, "it to finish printing again", |_| {
+        rig.screen(&busy).contains("caught-up-2")
+    });
+    idle(&mut rt);
+    assert!(!received_while_hidden(&rt, &busy).contains("caught-up-2"));
+    show(&mut rt, &rig.id("tb-0"));
+    type_text(&mut rt, "once-more");
+    until(&mut rt, "it to catch up again", |rt| {
+        let text = text_of(rt, &busy);
+        text.contains("caught-up-2") && text.contains("once-more")
     });
     show(&mut rt, &rig.id("tb-1"));
     idle(&mut rt);
@@ -393,9 +418,9 @@ fn a_busy_hidden_tab_goes_when_its_program_is_killed() {
     until(&mut rt, "the quiet tab", |rt| {
         text_of(rt, &quiet).contains("quiet")
     });
-    rig.go();
+    rig.go(1);
     until(&mut rt, "the hidden program to finish printing", |_| {
-        rig.screen(&busy).contains("caught-up")
+        rig.screen(&busy).contains("caught-up-1")
     });
     rig.conn
         .call(TerminalKill {

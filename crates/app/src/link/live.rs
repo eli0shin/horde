@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use herdr_client::{
     AttachStream, Connection, Error, MachineUpdate, MachineWatcher, POLL_EVERY, Pending,
-    Supervisor, SupervisorOptions, Transport, Update,
+    StreamControl, Supervisor, SupervisorOptions, Transport, Update,
 };
 use herdr_proto::methods::{
     DocGetResult, DocSetResult, ExecResult, MachineAdd, MachineConnect, MachineRename, MachineRm,
@@ -22,7 +22,7 @@ use model::machines::MachineCall;
 use model::moves::Ask;
 use model::{Event, Request, TerminalUpdate, Token};
 
-use super::flow::{Flow, Pull, Source};
+use super::flow::{Pull, Source};
 use super::logout::{self, EarlierLogin};
 use super::{Attachment, Link, News, Out, PutFailed, Upload, unavailable};
 
@@ -35,7 +35,7 @@ pub struct Live {
     calls: Vec<(Token, CallAnswer)>,
     docs: Vec<(Option<String>, DocAnswer)>,
     machine_calls: Vec<(MachineCall, MachineAnswer)>,
-    flows: HashMap<String, Arc<Flow>>,
+    controls: HashMap<String, StreamControl>,
     ready: Vec<News>,
     puts: (Sender<News>, Receiver<News>),
     wake: Option<rune::Waker>,
@@ -87,7 +87,7 @@ impl Live {
             calls: Vec::new(),
             docs: Vec::new(),
             machine_calls: Vec::new(),
-            flows: HashMap::new(),
+            controls: HashMap::new(),
             ready: Vec::new(),
             puts: mpsc::channel(),
             wake: None,
@@ -157,7 +157,7 @@ impl Link for Live {
             match update {
                 Update::Connected { generation, hello } => {
                     self.generation = generation;
-                    self.flows.clear();
+                    self.controls.clear();
                     news.push(News::Connected(Some(hello)));
                     let update = supervisor.with_terminals(|set| TerminalUpdate {
                         resynced: true,
@@ -193,7 +193,7 @@ impl Link for Live {
                 } if generation == self.generation => news.push(News::Waiting(waiting)),
                 Update::Waiting { .. } => {}
                 Update::Lost { generation, error } if generation == self.generation => {
-                    self.flows.clear();
+                    self.controls.clear();
                     news.push(News::Lost(error.to_string()));
                 }
                 Update::Lost { .. } => {}
@@ -276,9 +276,9 @@ impl Link for Live {
                     StreamNews::Attached {
                         address, result, ..
                     } => {
-                        let result = result.map(|(terminal, flow)| {
-                            let caps = flow.control().caps();
-                            self.flows.insert(address.clone(), flow);
+                        let result = result.map(|(terminal, control)| {
+                            let caps = control.caps();
+                            self.controls.insert(address.clone(), control);
                             Attachment { terminal, caps }
                         });
                         news.push(News::Attached { address, result });
@@ -286,7 +286,7 @@ impl Link for Live {
                     StreamNews::Ended {
                         address, reason, ..
                     } => {
-                        self.flows.remove(&address);
+                        self.controls.remove(&address);
                         news.push(News::Ended { address, reason });
                     }
                 }
@@ -411,7 +411,7 @@ impl Link for Live {
             });
             return;
         };
-        self.flows.remove(&address);
+        self.controls.remove(&address);
         let pending = connection.attach_with(params, streams.wake());
         streams.command(Command::Attach {
             address,
@@ -423,7 +423,7 @@ impl Link for Live {
     }
 
     fn send(&mut self, address: &str, out: Out) {
-        let Some(control) = self.flows.get(address).map(|flow| flow.control()) else {
+        let Some(control) = self.controls.get(address) else {
             return;
         };
         match out {
@@ -437,38 +437,28 @@ impl Link for Live {
     }
 
     fn detach(&mut self, address: &str) {
-        self.flows.remove(address);
+        self.controls.remove(address);
         if let Some(streams) = &self.streams {
             streams.command(Command::Detach(address.to_owned()));
         }
     }
 
     fn hide(&mut self, address: &str) {
-        let (Some(flow), Some(streams)) = (self.flows.get(address), &self.streams) else {
-            return;
-        };
-        flow.hold();
-        streams.command(Command::CloseView(address.to_owned()));
+        if let Some(streams) = &self.streams {
+            streams.command(Command::Hide(address.to_owned()));
+        }
     }
 
     fn show(&mut self, params: TerminalAttach) {
-        let address = params.terminal.clone();
-        let (Some(connection), Some(streams), Some(flow)) =
-            (self.connection(), &self.streams, self.flows.get(&address))
-        else {
-            return;
-        };
-        if flow.release() {
-            return;
+        if let (Some(connection), Some(streams)) = (self.connection(), &self.streams) {
+            streams.command(Command::Show {
+                connection,
+                params: TerminalAttach {
+                    observe: true,
+                    ..params
+                },
+            });
         }
-        let pending = connection.attach_with(
-            TerminalAttach {
-                observe: true,
-                ..params
-            },
-            streams.wake(),
-        );
-        streams.command(Command::View { address, pending });
     }
 
     fn put(&mut self, id: u64, address: &str, uploads: Vec<Upload>) {
@@ -539,11 +529,11 @@ enum Command {
         fresh: bool,
     },
     Detach(String),
-    View {
-        address: String,
-        pending: Pending<AttachStream>,
+    Hide(String),
+    Show {
+        connection: Connection,
+        params: TerminalAttach,
     },
-    CloseView(String),
     Stop,
 }
 
@@ -551,7 +541,7 @@ enum StreamNews {
     Attached {
         address: String,
         generation: u64,
-        result: Result<(Box<Terminal>, Arc<Flow>), String>,
+        result: Result<(Box<Terminal>, StreamControl), String>,
     },
     Ended {
         address: String,
@@ -632,9 +622,28 @@ enum View {
 }
 
 struct Reading {
-    held: Source,
+    first: Source,
     view: View,
     writer: terminal::Writer,
+}
+
+impl Reading {
+    fn hide(&mut self) {
+        match &self.view {
+            View::Open(view) => view.hold(),
+            _ => {
+                self.view = View::Closed;
+                self.first.hold();
+            }
+        }
+    }
+
+    fn release(&self) -> bool {
+        match &self.view {
+            View::Open(view) => view.release(),
+            _ => self.first.release(),
+        }
+    }
 }
 
 fn read_streams(
@@ -680,14 +689,18 @@ fn read_streams(
                     reading.remove(&address);
                     attaching.retain(|a| a.address != address);
                 }
-                Command::View { address, pending } => {
+                Command::Hide(address) => {
                     if let Some(r) = reading.get_mut(&address) {
-                        r.view = View::Asked(pending);
+                        r.hide();
                     }
                 }
-                Command::CloseView(address) => {
-                    if let Some(r) = reading.get_mut(&address) {
-                        r.view = View::Closed;
+                Command::Show { connection, params } => {
+                    if let Some(r) = reading.get_mut(&params.terminal)
+                        && !r.release()
+                    {
+                        let signal = signal.clone();
+                        let wake = Arc::new(move || signal.notify());
+                        r.view = View::Asked(connection.attach_with(params, wake));
                     }
                 }
                 Command::Stop => return,
@@ -701,16 +714,16 @@ fn read_streams(
             match result {
                 Ok(stream) => {
                     let terminal = Box::new(stream.terminal().clone());
-                    let held = Source::new(stream, a.fresh);
+                    let first = Source::new(stream, a.fresh);
                     post(StreamNews::Attached {
                         address: address.clone(),
                         generation,
-                        result: Ok((terminal, held.flow())),
+                        result: Ok((terminal, first.control())),
                     });
                     reading.insert(
                         address.clone(),
                         Reading {
-                            held,
+                            first,
                             view: View::Closed,
                             writer: a.writer.clone(),
                         },
@@ -726,7 +739,7 @@ fn read_streams(
             false
         });
         reading.retain(|address, r| {
-            let generation = r.held.flow().control().generation();
+            let generation = r.first.control().generation();
             if let View::Asked(pending) = &mut r.view
                 && let Poll::Ready(result) = Pin::new(pending).poll(&mut cx)
             {
@@ -743,8 +756,8 @@ fn read_streams(
                 };
             }
             let pulls = match &mut r.view {
-                View::Open(view) => [r.held.pull(None), view.pull(Some(&r.writer))],
-                _ => [r.held.pull(Some(&r.writer)), Pull::Idle],
+                View::Open(view) => [r.first.pull(None), view.pull(Some(&r.writer))],
+                _ => [r.first.pull(Some(&r.writer)), Pull::Idle],
             };
             for pull in pulls {
                 match pull {

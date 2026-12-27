@@ -13,7 +13,7 @@ const PAINT_QUIET: Duration = Duration::from_secs(1);
 
 const PAINT_MOST: usize = 4 << 20;
 
-pub(super) struct Flow {
+struct Flow {
     control: StreamControl,
     owed: Mutex<Owed>,
 }
@@ -26,19 +26,15 @@ struct Owed {
 }
 
 impl Flow {
-    pub(super) fn control(&self) -> &StreamControl {
-        &self.control
-    }
-
     fn owed(&self) -> MutexGuard<'_, Owed> {
         self.owed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn hold(&self) {
+    fn hold(&self) {
         self.owed().held = true;
     }
 
-    pub(super) fn release(&self) -> bool {
+    fn release(&self) -> bool {
         let mut owed = self.owed();
         if owed.received >= WINDOW {
             return false;
@@ -119,8 +115,16 @@ impl Source {
         }
     }
 
-    pub(super) fn flow(&self) -> Arc<Flow> {
-        self.flow.clone()
+    pub(super) fn control(&self) -> StreamControl {
+        self.flow.control.clone()
+    }
+
+    pub(super) fn hold(&self) {
+        self.flow.hold();
+    }
+
+    pub(super) fn release(&self) -> bool {
+        self.flow.release()
     }
 
     pub(super) fn pull(&mut self, writer: Option<&terminal::Writer>) -> Pull {
