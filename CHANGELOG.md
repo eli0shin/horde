@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.22.0
+
+### Minor Changes
+
+- [#303](https://github.com/eli0shin/horde/pull/303) [`d3bd9b9`](https://github.com/eli0shin/horde/commit/d3bd9b9242847aa643aa1b6fcbe43f8e2cae72cd) Thanks [@eli0shin](https://github.com/eli0shin)! - The "finished" notification shown when an agent finishes can be turned off: set `"finished_notifications": false` in `settings.json`, or use the Agent Finished switch in Settings on iPhone, iPad and Android. Notifications for agents that need you, questions and errors still show, and the sidebar still marks finished agents.
+
 ## 0.21.8
 
 ### Patch Changes
