@@ -1,0 +1,411 @@
+use std::time::{Duration, Instant};
+
+use crate::support::IsolatedCore;
+use herdr_client::{AttachStream, ConnectOptions, Connection, EventItem, EventStream};
+use herdr_frontend::config::settings::Settings;
+use herdr_frontend::fixtures::{pane, split, tab};
+use herdr_frontend::link::Live;
+use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile};
+use herdr_frontend::{State, app};
+use herdr_proto::event::{EventData, Notification};
+use herdr_proto::methods::{
+    DocGet, DocSet, EventsSubscribe, TerminalAttach, TerminalGet, TerminalKill, TerminalRead,
+    TerminalRun,
+};
+use model::Action;
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use serde_json::json;
+
+const WAIT: Duration = Duration::from_secs(60);
+
+const PHONE: (f32, f32) = (402.0, 700.0);
+
+const OTHER: (u16, u16) = (77, 21);
+
+fn until(rt: &mut Runtime<State>, what: &str, mut done: impl FnMut(&mut Runtime<State>) -> bool) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        if done(rt) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn idle(rt: &mut Runtime<State>) {
+    let until = Instant::now() + Duration::from_millis(700);
+    while Instant::now() < until {
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn text_of(rt: &Runtime<State>, address: &str) -> String {
+    rt.state
+        .viewers
+        .get(address)
+        .and_then(|v| v.pane.as_ref())
+        .map(|p| p.snapshot.text())
+        .unwrap_or_default()
+}
+
+fn generation(rt: &Runtime<State>, address: &str) -> u64 {
+    let pane = rt.state.viewers[address].pane.as_ref();
+    pane.expect("a drawn terminal").snapshot.generation
+}
+
+fn received_while_hidden(rt: &Runtime<State>, address: &str) -> String {
+    rt.state.viewers[address]
+        .terminal
+        .snapshot_now(WAIT)
+        .expect("a snapshot")
+        .text()
+}
+
+fn show(rt: &mut Runtime<State>, tab: &str) {
+    rt.state.step(0.0, Action::ShowTab(tab.into()));
+    rt.invalidate();
+    rt.frame(1.0 / 60.0);
+}
+
+fn type_text(rt: &mut Runtime<State>, text: &str) {
+    for c in text.chars() {
+        rt.key(KeyEvent {
+            key: Key::Text(c.to_string()),
+            mods: Mods::default(),
+        });
+    }
+}
+
+struct Rig {
+    core: IsolatedCore,
+    _there: Option<IsolatedCore>,
+    conn: Connection,
+    on: Option<String>,
+}
+
+impl Rig {
+    fn new(relayed: bool) -> Option<Rig> {
+        let core = IsolatedCore::new()?;
+        let there = if relayed {
+            let there = IsolatedCore::new()?;
+            let via = there.via();
+            let added = core.hc(&["machine", "add", "--via", &via, "--name", "devbox"]);
+            assert!(
+                added.status.success(),
+                "hc machine add: {}",
+                String::from_utf8_lossy(&added.stderr)
+            );
+            Some(there)
+        } else {
+            None
+        };
+        let conn =
+            Connection::open(&core.transport(), &ConnectOptions::default()).expect("connect");
+        Some(Rig {
+            core,
+            on: there.as_ref().map(|_| "devbox".to_owned()),
+            _there: there,
+            conn,
+        })
+    }
+
+    fn run(&self, script: &str) -> String {
+        self.conn
+            .call(TerminalRun {
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                on: self.on.clone(),
+                keep: true,
+                ..Default::default()
+            })
+            .wait()
+            .expect("terminal.run")
+            .terminal
+            .address
+    }
+
+    fn id(&self, id: &str) -> String {
+        match &self.on {
+            Some(machine) => format!("{machine}/{id}"),
+            None => id.to_owned(),
+        }
+    }
+
+    fn tabs(&self, terminals: &[&str]) {
+        let tabs: Vec<_> = terminals
+            .iter()
+            .enumerate()
+            .map(|(i, address)| {
+                let local = address.rsplit('/').next().expect("an address");
+                let id = format!("tb-{i}");
+                let root = split(&id, "row", vec![pane(&format!("pn-{i}"), local)]);
+                tab(&id, &format!("tab {i}"), root)
+            })
+            .collect();
+        let read = self
+            .conn
+            .call(DocGet {
+                name: "herdr-app".into(),
+                on: self.on.clone(),
+                ..Default::default()
+            })
+            .wait()
+            .expect("doc.get");
+        self.conn
+            .call(DocSet {
+                name: "herdr-app".into(),
+                value: json!({"spaces": [{
+                    "id": "sp-1", "name": "isolated", "folder": "/tmp", "tabs": tabs,
+                }]}),
+                version: read.version,
+                on: self.on.clone(),
+                ..Default::default()
+            })
+            .wait()
+            .expect("doc.set");
+    }
+
+    fn phone(&self) -> Runtime<State> {
+        let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
+        rt.state.with_settings(Settings::fixture());
+        rt.state.set_mobile(Mobile::new(
+            Device::Phone,
+            Machines::default(),
+            AppKey::default(),
+        ));
+        rt.state.window_sized(PHONE.0, PHONE.1);
+        rt.state.connect(Box::new(Live::new(self.core.transport())));
+        let space = self.id("sp-1");
+        until(&mut rt, "the layout", |rt| {
+            rt.state.model.world().space(&space).is_some()
+        });
+        rt.state.step(0.0, Action::ShowSpace(space));
+        rt
+    }
+
+    fn size(&self, terminal: &str) -> (u16, u16) {
+        let t = self
+            .conn
+            .call(TerminalGet {
+                terminal: terminal.into(),
+                ..Default::default()
+            })
+            .wait()
+            .expect("terminal.get");
+        (t.cols, t.rows)
+    }
+
+    fn screen(&self, terminal: &str) -> String {
+        self.conn
+            .call(TerminalRead {
+                terminal: terminal.into(),
+                ..Default::default()
+            })
+            .wait()
+            .expect("terminal.read")
+            .text
+    }
+
+    fn events(&self) -> EventStream {
+        self.conn
+            .subscribe(EventsSubscribe::default())
+            .wait()
+            .expect("events.subscribe")
+            .1
+    }
+
+    fn other_device(&self, terminal: &str) -> AttachStream {
+        self.conn
+            .attach(TerminalAttach {
+                terminal: terminal.into(),
+                cols: OTHER.0,
+                rows: OTHER.1,
+                resumed: true,
+                ..Default::default()
+            })
+            .wait()
+            .expect("terminal.attach")
+    }
+
+    fn go(&self) {
+        std::fs::write(self.core.folder().join("go"), "").expect("say go");
+    }
+
+    fn flood(&self) -> String {
+        format!(
+            "printf 'ready\\n'; while [ ! -e {}/go ]; do sleep 0.05; done; \
+             yes flood | head -c 3000000; printf 'caught-up\\n'; exec cat",
+            self.core.folder().display()
+        )
+    }
+}
+
+fn resizes(events: &mut EventStream, address: &str) -> Vec<(u16, u16)> {
+    let mut sizes = Vec::new();
+    while let Some(item) = events.next_timeout(Duration::from_millis(200)) {
+        if let EventItem::Notification(Notification::Event(e)) = item
+            && let EventData::Size(size) = e.data
+            && e.terminal.as_deref() == Some(address)
+        {
+            sizes.push((size.cols, size.rows));
+        }
+    }
+    sizes
+}
+
+fn a_busy_hidden_tab(relayed: bool, shared: bool) {
+    let Some(rig) = Rig::new(relayed) else {
+        return;
+    };
+    let busy = rig.run(&rig.flood());
+    let quiet = rig.run("printf 'quiet\\n'; exec cat");
+    rig.tabs(&[&busy, &quiet]);
+    let _other = shared.then(|| rig.other_device(&busy));
+
+    let mut rt = rig.phone();
+    show(&mut rt, &rig.id("tb-0"));
+    until(&mut rt, "the busy tab to draw at the phone's size", |rt| {
+        let pane = rt.state.viewers.get(&busy).and_then(|v| v.pane.as_ref());
+        let drawn = pane.map(|p| (p.snapshot.cols, p.snapshot.rows));
+        text_of(rt, &busy).contains("ready")
+            && rt.state.in_use() == Some(busy.as_str())
+            && drawn == Some(rig.size(&busy))
+            && drawn != Some(OTHER)
+    });
+    type_text(&mut rt, "x");
+    idle(&mut rt);
+    let phone = rig.size(&busy);
+    let mut events = rig.events();
+
+    show(&mut rt, &rig.id("tb-1"));
+    until(&mut rt, "the quiet tab to draw", |rt| {
+        text_of(rt, &quiet).contains("quiet")
+    });
+    rig.go();
+    until(&mut rt, "the hidden program to finish printing", |_| {
+        rig.screen(&busy).contains("caught-up")
+    });
+    idle(&mut rt);
+    let received = received_while_hidden(&rt, &busy);
+    assert!(
+        received.contains("flood") && !received.contains("caught-up"),
+        "all 3 MB of the hidden tab's output came: {received}"
+    );
+    assert_eq!(
+        resizes(&mut events, &busy),
+        [],
+        "hiding it changed its size"
+    );
+
+    show(&mut rt, &rig.id("tb-0"));
+    assert!(
+        !text_of(&rt, &busy).trim().is_empty(),
+        "its old screen shows at once"
+    );
+    type_text(&mut rt, "typed-at-once");
+    until(&mut rt, "it to catch up", |rt| {
+        let text = text_of(rt, &busy);
+        assert!(!text.trim().is_empty(), "it went blank on the way");
+        text.contains("caught-up") && text.contains("typed-at-once")
+    });
+    type_text(&mut rt, "-and-later");
+    until(&mut rt, "it to be live", |rt| {
+        text_of(rt, &busy).contains("typed-at-once-and-later")
+    });
+
+    show(&mut rt, &rig.id("tb-1"));
+    idle(&mut rt);
+    show(&mut rt, &rig.id("tb-0"));
+    type_text(&mut rt, "-again");
+    until(&mut rt, "it to be live a second time", |rt| {
+        text_of(rt, &busy).contains("typed-at-once-and-later-again")
+    });
+    show(&mut rt, &rig.id("tb-1"));
+    idle(&mut rt);
+    assert_eq!(resizes(&mut events, &busy), []);
+    assert_eq!(rig.size(&busy), phone);
+    drop(rt);
+}
+
+#[test]
+fn a_busy_hidden_tab_stops_streaming_keeps_its_size_and_catches_up() {
+    a_busy_hidden_tab(false, false);
+}
+
+#[test]
+fn a_busy_hidden_tab_keeps_the_phones_size_while_another_device_shows_it() {
+    a_busy_hidden_tab(false, true);
+}
+
+#[test]
+fn a_busy_hidden_tab_on_another_machine_stops_streaming_and_catches_up() {
+    a_busy_hidden_tab(true, false);
+}
+
+#[test]
+fn a_quiet_tab_comes_back_without_being_painted_again() {
+    let Some(rig) = Rig::new(false) else {
+        return;
+    };
+    let a = rig.run("printf 'first\\n'; exec cat");
+    let b = rig.run("printf 'second\\n'; exec cat");
+    rig.tabs(&[&a, &b]);
+    let mut rt = rig.phone();
+    show(&mut rt, "tb-0");
+    until(&mut rt, "the first tab", |rt| {
+        text_of(rt, &a).contains("first") && rt.state.in_use() == Some(a.as_str())
+    });
+    idle(&mut rt);
+    show(&mut rt, "tb-1");
+    until(&mut rt, "the second tab", |rt| {
+        text_of(rt, &b).contains("second")
+    });
+    idle(&mut rt);
+    let before = generation(&rt, &a);
+    show(&mut rt, "tb-0");
+    idle(&mut rt);
+    assert_eq!(generation(&rt, &a), before, "it was painted again");
+    type_text(&mut rt, "typed");
+    until(&mut rt, "it to be live", |rt| {
+        text_of(rt, &a).contains("typed")
+    });
+    drop(rt);
+}
+
+#[test]
+fn a_busy_hidden_tab_goes_when_its_program_is_killed() {
+    let Some(rig) = Rig::new(false) else {
+        return;
+    };
+    let busy = rig.run(&rig.flood());
+    let quiet = rig.run("printf 'quiet\\n'; exec cat");
+    rig.tabs(&[&busy, &quiet]);
+    let mut rt = rig.phone();
+    show(&mut rt, "tb-0");
+    until(&mut rt, "the busy tab", |rt| {
+        text_of(rt, &busy).contains("ready")
+    });
+    show(&mut rt, "tb-1");
+    until(&mut rt, "the quiet tab", |rt| {
+        text_of(rt, &quiet).contains("quiet")
+    });
+    rig.go();
+    until(&mut rt, "the hidden program to finish printing", |_| {
+        rig.screen(&busy).contains("caught-up")
+    });
+    rig.conn
+        .call(TerminalKill {
+            terminal: busy.clone(),
+            ..Default::default()
+        })
+        .wait()
+        .expect("terminal.kill");
+    until(&mut rt, "the killed tab to go", |rt| {
+        !rt.state.viewers.contains_key(&busy) && rt.state.model.world().pane_of(&busy).is_none()
+    });
+    drop(rt);
+}

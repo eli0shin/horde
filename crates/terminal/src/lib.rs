@@ -77,6 +77,7 @@ enum Request {
     Scrollback(Scrollback),
     Theme(Theme),
     Reset,
+    Repaint(Vec<u8>),
     Key(KeyEvent),
     KeyWith(KeyEvent, Vec<u8>),
     Mouse(MouseEvent),
@@ -442,6 +443,10 @@ impl Writer {
         let _ = self.requests.send(Request::Reset);
     }
 
+    pub fn repaint(&self, bytes: Vec<u8>) {
+        let _ = self.requests.send(Request::Repaint(bytes));
+    }
+
     pub fn ui_awaits_answer(&self) -> bool {
         self.handoff.lock().expect("handoff lock").ui_waiting
     }
@@ -594,6 +599,12 @@ impl Worker {
                 self.vt.reset();
                 self.prompts.clear();
                 self.out(Output::Event(Event::Prompt(None)));
+                true
+            }
+            Request::Repaint(bytes) => {
+                self.vt.reset();
+                self.vt.write(&bytes);
+                self.unshown += bytes.len();
                 true
             }
             Request::Key(event) => {

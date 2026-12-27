@@ -1,4 +1,5 @@
 mod fake;
+mod flow;
 mod live;
 mod logout;
 mod put;
@@ -77,6 +78,10 @@ pub trait Link {
 
     fn detach(&mut self, address: &str);
 
+    fn hide(&mut self, address: &str);
+
+    fn show(&mut self, params: TerminalAttach);
+
     fn put(&mut self, id: u64, address: &str, uploads: Vec<Upload>);
 
     fn machine(&mut self, call: MachineCall);
@@ -125,6 +130,8 @@ impl Link for Offline {
     fn attach(&mut self, _params: TerminalAttach, _writer: terminal::Writer, _fresh: bool) {}
     fn send(&mut self, _address: &str, _out: Out) {}
     fn detach(&mut self, _address: &str) {}
+    fn hide(&mut self, _address: &str) {}
+    fn show(&mut self, _params: TerminalAttach) {}
     fn put(&mut self, _id: u64, _address: &str, _uploads: Vec<Upload>) {}
     fn machine(&mut self, _call: MachineCall) {}
 }

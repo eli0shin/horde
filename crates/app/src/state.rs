@@ -97,6 +97,7 @@ pub struct Viewer {
     pub attach: Attach,
     refusals: i32,
     retry_at: f64,
+    hidden: bool,
     vt: (u16, u16, u32, u32),
     core: (u16, u16),
     taken: Vec<(u16, u16)>,
@@ -130,6 +131,19 @@ pub struct FindBar {
 }
 
 impl Viewer {
+    fn attach_params(&self, display: &Display) -> TerminalAttach {
+        let (cols, rows, ..) = self.vt;
+        TerminalAttach {
+            terminal: self.address.clone(),
+            cols,
+            rows,
+            history: HISTORY,
+            display: Some(display.clone()),
+            resumed: true,
+            ..Default::default()
+        }
+    }
+
     fn show(&mut self, snapshot: terminal::Snapshot) {
         let scrolled = snapshot.scrolled;
         self.scrolls.retain(|&(seq, _)| seq > scrolled);
@@ -1939,6 +1953,7 @@ impl State {
         changed |= self.rebar();
         changed |= self.keep_viewers();
         changed |= self.fit(now);
+        self.stream_on_screen();
         changed |= self.drain_terminals();
         self.ask_owed();
         changed |= self.place_grids();
@@ -2170,6 +2185,9 @@ impl State {
                 for address in addresses {
                     let program = self.model.world().terminal(&address).and_then(|t| t.pid);
                     if let Some(viewer) = self.viewers.get_mut(&address) {
+                        if viewer.hidden {
+                            self.link.detach(&address);
+                        }
                         viewer.want();
                         viewer.forget_input();
                         viewer.program = program;
@@ -2196,6 +2214,7 @@ impl State {
                         viewer.automatic_input = false;
                     }
                 }
+                viewer.hidden = false;
                 viewer.told_facts = None;
                 viewer.told_grid = None;
                 viewer.taken.clear();
@@ -2307,26 +2326,28 @@ impl State {
         if self.status == Status::Connected && !self.paused {
             let display = self.display();
             let mut retry_at = f64::INFINITY;
+            let on_screen = self
+                .mobile
+                .is_some()
+                .then(|| self.model.visible_terminals());
             for viewer in self.viewers.values_mut() {
                 let Attach::Want { fresh } = viewer.attach else {
                     continue;
                 };
+                if on_screen
+                    .as_ref()
+                    .is_some_and(|shown| !shown.contains(&viewer.address))
+                    && viewer.held.is_empty()
+                {
+                    continue;
+                }
                 if viewer.retry_at > self.now {
                     retry_at = retry_at.min(viewer.retry_at);
                     continue;
                 }
-                let (cols, rows, ..) = viewer.vt;
                 viewer.attach = Attach::Attaching;
                 self.link.attach(
-                    TerminalAttach {
-                        terminal: viewer.address.clone(),
-                        cols,
-                        rows,
-                        history: HISTORY,
-                        display: Some(display.clone()),
-                        resumed: true,
-                        ..Default::default()
-                    },
+                    viewer.attach_params(&display),
                     viewer.terminal.writer(),
                     fresh,
                 );
@@ -2336,6 +2357,26 @@ impl State {
             }
         }
         changed
+    }
+
+    fn stream_on_screen(&mut self) {
+        if self.mobile.is_none() {
+            return;
+        }
+        let shown = self.model.visible_terminals();
+        let display = self.display();
+        for (address, viewer) in &mut self.viewers {
+            let hidden = !shown.contains(address);
+            if viewer.attach != Attach::Attached || viewer.hidden == hidden {
+                continue;
+            }
+            viewer.hidden = hidden;
+            if hidden {
+                self.link.hide(address);
+            } else {
+                self.link.show(viewer.attach_params(&display));
+            }
+        }
     }
 
     fn viewer(&self, address: &str, cols: u16, rows: u16) -> Viewer {
@@ -2367,6 +2408,7 @@ impl State {
             attach: Attach::Want { fresh: false },
             refusals: 0,
             retry_at: 0.0,
+            hidden: false,
             vt: (cols, rows, cell.width, cell.height),
             core: (cols, rows),
             taken: Vec::new(),
@@ -2669,6 +2711,9 @@ impl State {
                 if let Some(viewer) = self.viewers.get_mut(&address) {
                     viewer.held.push(bytes);
                     viewer.pressed.retain(|b| Some(*b) != lifted);
+                    if matches!(viewer.attach, Attach::Want { .. }) {
+                        self.wake_at(self.now);
+                    }
                 }
             }
             let sent = outputs

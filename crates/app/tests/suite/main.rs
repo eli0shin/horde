@@ -31,6 +31,7 @@ mod mobile_input;
 mod mobile_questions;
 mod multi_viewer;
 mod no_animations;
+mod on_screen;
 mod open_links;
 mod panes;
 mod peek;

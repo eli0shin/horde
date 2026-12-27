@@ -1929,6 +1929,122 @@ fn a_quick_switch_detaches_the_panes_and_reattaches_them_over_the_same_core() {
     assert_eq!(focus.last(), Some(&true), "the pane in use has focus again");
 }
 
+fn attached_since(fake: &herdr_frontend::link::Fake, from: usize) -> Vec<String> {
+    let core = fake.core();
+    let mut attached: Vec<String> = core.attaches[from..]
+        .iter()
+        .map(|a| a.terminal.clone())
+        .collect();
+    attached.sort();
+    attached
+}
+
+#[test]
+fn coming_back_attaches_only_what_is_on_screen_and_a_hidden_tab_once_it_shows() {
+    let (mut rt, fake, _) = runtime_with_core("on-screen");
+    let show = |rt: &mut Runtime<State>, tab: &str| {
+        rt.state.step(0.0, model::Action::ShowTab(tab.into()));
+        frames(rt, 2);
+        rt.state.settle();
+    };
+    show(&mut rt, "tb-logs");
+    show(&mut rt, "tb-work");
+    let work = ["t1", "t2", "t3"];
+    let mut from = fake.core().attaches.len();
+    for reconnects in [false, true] {
+        if reconnects {
+            fake.drop_connection();
+        } else {
+            rt.state.pause();
+            frames(&mut rt, 2);
+            rt.state.resume();
+        }
+        frames(&mut rt, 3);
+        rt.state.settle();
+        assert_eq!(
+            attached_since(&fake, from),
+            work,
+            "reconnects: {reconnects}"
+        );
+        from = fake.core().attaches.len();
+        show(&mut rt, "tb-logs");
+        assert_eq!(attached_since(&fake, from), ["t4"]);
+        show(&mut rt, "tb-work");
+        from = fake.core().attaches.len();
+    }
+}
+
+#[test]
+fn letters_typed_into_a_tab_before_it_attaches_reach_it() {
+    for leaves in [false, true] {
+        let (mut rt, fake, _) = runtime_with_core("on-screen-typed");
+        let show = |rt: &mut Runtime<State>, tab: &str| {
+            rt.state.step(0.0, model::Action::ShowTab(tab.into()));
+            frames(rt, 3);
+        };
+        show(&mut rt, "tb-logs");
+        show(&mut rt, "tb-work");
+        rt.state.pause();
+        frames(&mut rt, 2);
+        rt.state.resume();
+        frames(&mut rt, 3);
+        rt.state.settle();
+
+        fake.core().hold_attaches = true;
+        show(&mut rt, "tb-logs");
+        let from = fake.sent_to("t4").len();
+        for c in "lost".chars() {
+            rt.key(KeyEvent {
+                key: Key::Text(c.to_string()),
+                mods: Mods::default(),
+            });
+        }
+        frames(&mut rt, 3);
+        rt.state.settle();
+        assert_eq!(typed_and_focus(&fake, "t4", from).0, "");
+        if leaves {
+            show(&mut rt, "tb-work");
+        }
+        fake.core().finish_attaches();
+        frames(&mut rt, 3);
+        rt.state.settle();
+        assert_eq!(
+            typed_and_focus(&fake, "t4", from).0,
+            "lost",
+            "leaves: {leaves}"
+        );
+    }
+}
+
+#[test]
+fn an_upload_to_a_tab_left_hidden_still_pastes_after_coming_back() {
+    use herdr_frontend::link::Upload;
+    let (mut rt, fake, _) = runtime_with_core("on-screen-send");
+    rt.state.step(0.0, model::Action::ShowTab("tb-logs".into()));
+    frames(&mut rt, 2);
+    rt.state.settle();
+    fake.core().hold_puts = true;
+    let upload = Upload::Bytes {
+        name: "shot.png".into(),
+        data: vec![7u8; 1 << 10].into(),
+    };
+    rt.update(|s: &mut State, tx| s.mobile_send("t4", vec![upload], tx));
+    rt.state.step(0.0, model::Action::ShowTab("tb-work".into()));
+    frames(&mut rt, 2);
+    rt.state.pause();
+    frames(&mut rt, 2);
+    rt.state.resume();
+    frames(&mut rt, 2);
+    rt.state.settle();
+    let from = fake.sent_to("t4").len();
+    fake.core().finish_puts();
+    frames(&mut rt, 3);
+    rt.state.settle();
+    frames(&mut rt, 2);
+    let (typed, _) = typed_and_focus(&fake, "t4", from);
+    assert!(typed.contains("/there/shot.png"), "{typed:?}");
+}
+
 #[test]
 fn an_upload_carries_on_through_a_quick_switch_and_its_paths_paste_once_back() {
     use herdr_frontend::link::Upload;
