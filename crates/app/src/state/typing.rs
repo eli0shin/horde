@@ -30,6 +30,16 @@ pub struct Line {
     pub cut: bool,
 }
 
+impl Edit {
+    pub fn key(self) -> Vec<u8> {
+        match self {
+            Edit::Type(c) => c.to_string().into_bytes(),
+            Edit::Backspace => b"\x7f".to_vec(),
+            Edit::Return => b"\r".to_vec(),
+        }
+    }
+}
+
 impl Line {
     pub(super) fn of(prompt: &Prompt) -> Line {
         Line {
@@ -104,6 +114,38 @@ impl Known {
         }
         self.confirmed = line;
         Some(self.unconfirmed.drain(..done).collect())
+    }
+
+    /// How many of the first `sent` Pi has: the most its text allows, so that nothing goes twice.
+    pub fn arrived(&self, prompt: &Prompt, sent: usize) -> Option<(usize, Line)> {
+        let mut line = self.confirmed.clone();
+        let mut arrived = line.is(prompt).then(|| (0, line.clone()));
+        for (i, &edit) in self.unconfirmed.iter().take(sent).enumerate() {
+            line.edit(edit);
+            if line.is(prompt) {
+                arrived = Some((i + 1, line.clone()));
+            }
+        }
+        arrived
+    }
+
+    /// The end of the line the first `sent` make, from the start of the word that the edits after
+    /// them delete into.
+    pub fn deleted_into(&self, sent: usize) -> Option<String> {
+        let mut line = self.confirmed.clone();
+        let mut edits = self.unconfirmed.iter().copied();
+        edits.by_ref().take(sent).for_each(|edit| line.edit(edit));
+        let whole = line.before.clone();
+        let mut kept = whole.len();
+        for edit in edits.take_while(|&edit| edit != Edit::Return) {
+            line.edit(edit);
+            kept = kept.min(line.before.len());
+        }
+        let word = whole[..kept].rfind(char::is_whitespace);
+        let word = word.map_or(0, |at| {
+            at + whole[at..].chars().next().map_or(0, char::len_utf8)
+        });
+        (kept < whole.len()).then(|| whole[word..].to_owned())
     }
 }
 

@@ -1,8 +1,9 @@
 use rune::{Key, KeyEvent};
 use terminal::Prompt;
 
-use super::typing::Line;
+use super::typing::{Edit, Line};
 use super::{Attach, State, Viewer, wall_ms};
+use crate::link::Out;
 
 pub(super) struct Prompts {
     question: u32,
@@ -46,6 +47,19 @@ const MARGIN: f64 = 0.5;
 /// The most of a round trip to count: one answer may have waited out a stall.
 const SLOWEST: f64 = 2.0;
 
+/// How long Pi gets to say what it has before what's held goes out without its answer.
+const GIVES_UP: f64 = 10.0;
+
+/// Asking the program what it has of the typing that was on its way when the connection was lost.
+/// Everything typed is held until it answers.
+#[derive(Default)]
+pub(super) struct Mending {
+    question: Option<u32>,
+    /// When a repaint may have left out the answer.
+    doubted: Option<f64>,
+    since: Option<f64>,
+}
+
 impl Asking {
     pub(super) fn owe(&mut self) {
         self.owed = true;
@@ -73,6 +87,21 @@ impl Asking {
             self.doubted = None;
             self.timed = self.timed.map(|(question, _)| (question, now));
         }
+    }
+
+    /// Takes the last question out of what's `held`: the program may be gone before it's read.
+    fn withdraw(&mut self, held: &mut Vec<Vec<u8>>) {
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let question = Prompt::question(asked.question);
+        for bytes in held.iter_mut() {
+            let at = bytes.windows(question.len()).position(|w| w == question);
+            if let Some(at) = at {
+                bytes.drain(at..at + question.len());
+            }
+        }
+        held.retain(|bytes| !bytes.is_empty());
     }
 
     fn repainted(&mut self, now: f64) {
@@ -206,15 +235,8 @@ impl State {
             return;
         };
         viewer.asking.released(held, self.now);
-        if !prompting && let Some(asked) = viewer.asking.asked.take() {
-            let question = Prompt::question(asked.question);
-            for bytes in held.iter_mut() {
-                let at = bytes.windows(question.len()).position(|w| w == question);
-                if let Some(at) = at {
-                    bytes.drain(at..at + question.len());
-                }
-            }
-            held.retain(|bytes| !bytes.is_empty());
+        if !prompting {
+            viewer.asking.withdraw(held);
         }
     }
 
@@ -227,13 +249,18 @@ impl State {
                 viewer.guesses.answer_lost();
             }
             viewer.asking.repainted(self.now);
+            if let Some(mending) = &mut viewer.mending {
+                mending.doubted = mending.question.map(|_| self.now);
+            }
             return;
         };
         let prompting = prompt.focus.then_some(prompt.pid);
+        let mut releases = false;
         if prompting.is_none() || viewer.prompting != prompting {
             viewer.asking.asked = None;
             viewer.asking.doubted = None;
             viewer.guesses.forget();
+            releases = viewer.mending.take().is_some();
         }
         viewer.asking.owed = false;
         viewer.prompting = prompting;
@@ -241,13 +268,75 @@ impl State {
         let trip = viewer.asking.trip.filter(|_| answers);
         let trip = trip.map(|trip| trip.answered - trip.asked);
         let keyed = viewer.keyed.get();
+        let mut lost = Vec::new();
+        let mending = &mut viewer.mending;
+        if (mending.take_if(|m| m.question == Some(prompt.ack))).is_some() {
+            releases = true;
+            lost = viewer.guesses.mend(&prompt);
+            // It may quit Pi.
+            if lost.contains(&Edit::Return) {
+                viewer.asking.unasked = Some(self.now);
+                viewer.asking.withdraw(&mut viewer.held);
+            }
+        }
         viewer.guesses.hear(&prompt, trip, keyed, self.now);
         viewer.prompt = Some(prompt);
+        if releases {
+            for edit in lost {
+                self.send_data(address, edit.key());
+            }
+            self.send_held(address);
+        }
+    }
+
+    pub(super) fn mend_prompts(&mut self) {
+        let mending = self.viewers.iter();
+        let mending = mending.filter(|(_, v)| v.mending.is_some() && v.attach == Attach::Attached);
+        let mending: Vec<String> = mending.map(|(address, _)| address.clone()).collect();
+        for address in mending {
+            let prompting = self.prompting(&address);
+            let (now, waiting) = (self.now, self.waiting);
+            let viewer = self.viewers.get_mut(&address).expect("found above");
+            let mending = viewer.mending.as_mut().expect("found above");
+            if prompting && waiting {
+                mending.since = None;
+                continue;
+            }
+            let until = *mending.since.get_or_insert(now) + GIVES_UP;
+            if !prompting || now >= until {
+                viewer.mending = None;
+                let word = viewer.guesses.leave_cut();
+                for edit in word.into_iter().filter(|_| prompting) {
+                    self.send_data(&address, edit.key());
+                }
+                continue;
+            }
+            let again = mending.doubted.map(|at| viewer.asking.settles(at));
+            let due = mending.question.map_or(now, |_| again.unwrap_or(until));
+            if now >= due {
+                self.prompts.question = self.prompts.question.wrapping_add(1);
+                let question = self.prompts.question;
+                mending.question = Some(question);
+                mending.doubted = None;
+                let question = Prompt::question(question);
+                if viewer.automatic_input {
+                    self.link.send(&address, Out::Automatic(question));
+                } else {
+                    self.send_data(&address, question);
+                }
+                self.wake_at(until);
+            } else {
+                self.wake_at(due);
+            }
+        }
     }
 
     /// Whether what's typed now waits here rather than going to the program.
     pub(super) fn holding(&self, viewer: &Viewer) -> bool {
-        self.waiting || viewer.attach != Attach::Attached || !viewer.held.is_empty()
+        self.waiting
+            || viewer.attach != Attach::Attached
+            || viewer.mending.is_some()
+            || !viewer.held.is_empty()
     }
 
     /// Asked without its prompt focused, a program may have given the terminal to an editor, which

@@ -44,6 +44,8 @@ pub enum Output {
     /// From [`Terminal::automatic`]: unlike a reply, it goes behind the input before it.
     Automatic(Vec<u8>),
     Input(Vec<u8>),
+    /// From [`Terminal::mark`], behind everything typed before it.
+    Mark(u64),
     Mouse {
         action: MouseAction,
         button: Option<MouseButton>,
@@ -88,6 +90,7 @@ enum Request {
     },
     Input(Vec<u8>),
     Automatic(Vec<u8>),
+    Mark(u64),
     Select(SelectEvent),
     ClearSelection,
     SelectAll,
@@ -288,6 +291,10 @@ impl Terminal {
         if !bytes.is_empty() {
             self.send(Request::Input(bytes));
         }
+    }
+
+    pub fn mark(&self, at: u64) {
+        self.send(Request::Mark(at));
     }
 
     pub fn select(&self, event: SelectEvent) {
@@ -655,6 +662,10 @@ impl Worker {
             Request::Automatic(bytes) => {
                 self.flush();
                 self.out(Output::Automatic(bytes));
+                false
+            }
+            Request::Mark(at) => {
+                self.out(Output::Mark(at));
                 false
             }
             Request::Select(event) => {

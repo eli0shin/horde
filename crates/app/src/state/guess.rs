@@ -21,9 +21,18 @@ pub(super) struct Guesses {
     known: Option<Known>,
     /// Only Pi knows what the last key did. What was typed before it still counts.
     stopped: bool,
-    /// How many of the unconfirmed were on their way when the connection stopped answering. They
-    /// may never arrive.
-    unsure: usize,
+    /// A key that isn't an [`Edit`] has gone to Pi since its text was last known.
+    strayed: bool,
+    /// One is held, and hasn't gone yet.
+    stray_held: bool,
+    /// How many of the unconfirmed were on their way when the connection was lost, until Pi says
+    /// which of them it has.
+    cut: Option<usize>,
+    /// How many edits have been typed, the last of them that's in the unconfirmed, and the last
+    /// that has gone to Pi.
+    typed: u64,
+    last: u64,
+    sent: u64,
     holding: bool,
     /// What the keyboard corrects in while only Pi knows its text.
     own: Own,
@@ -47,7 +56,8 @@ impl Guesses {
     pub(super) fn lose(&mut self) {
         self.known = None;
         self.stopped = false;
-        self.unsure = 0;
+        self.strayed = false;
+        self.cut = None;
         self.typed_at.clear();
         self.behind.clear();
     }
@@ -59,11 +69,109 @@ impl Guesses {
             self.keyed = keyed;
             self.since = None;
             self.stopped = self.known.is_some();
+            self.strays();
         }
+    }
+
+    fn strays(&mut self) {
+        match self.holding {
+            true => self.stray_held = true,
+            false => self.strayed = true,
+        }
+    }
+
+    /// Something else may have typed into Pi meanwhile.
+    pub(super) fn revisited(&mut self, before: u64, keyed: u64) {
+        self.stray(before);
+        let strayed = (self.strayed, self.stray_held);
+        self.stray(keyed);
+        (self.strayed, self.stray_held) = strayed;
+    }
+
+    /// The first `sent` edits typed have gone to Pi.
+    pub(super) fn sent(&mut self, sent: u64) {
+        self.sent = sent;
+    }
+
+    /// What was held goes to Pi, up to the first `sent` edits typed.
+    pub(super) fn released(&mut self, sent: u64) {
+        self.sent(sent);
+        self.strayed |= std::mem::take(&mut self.stray_held);
+    }
+
+    pub(super) fn typed_so_far(&self) -> u64 {
+        self.typed
+    }
+
+    /// The connection is gone, and maybe what was on its way.
+    pub(super) fn cut(&mut self) {
+        let known = self.known.as_ref().filter(|_| !self.strayed);
+        if let Some(known) = known.filter(|_| self.cut.is_none()) {
+            let held = self.last.saturating_sub(self.sent) as usize;
+            let on_their_way = known.unconfirmed.len().saturating_sub(held);
+            self.cut = (on_their_way > 0).then_some(on_their_way);
+        }
+    }
+
+    pub(super) fn is_cut(&self) -> bool {
+        self.cut.is_some()
+    }
+
+    /// `prompt` has all that arrived before the connection was lost. The answer is what to type
+    /// ahead of what was held.
+    pub(super) fn mend(&mut self, prompt: &Prompt) -> Vec<Edit> {
+        let Some((sent, known)) = self.cut.take().zip(self.known.as_mut()) else {
+            return Vec::new();
+        };
+        if let Some((arrived, line)) = known.arrived(prompt, sent) {
+            known.confirmed = line;
+            known.unconfirmed.drain(..arrived);
+            self.typed_at.drain(..arrived);
+            self.behind.clear();
+            let lost = known.unconfirmed.iter().take(sent - arrived);
+            return lost.copied().collect();
+        }
+        // What was held may delete letters that aren't there, and would take Pi's instead.
+        let word = known.deleted_into(sent).unwrap_or_default();
+        let word = Some(word).filter(|word| !prompt.before.ends_with(word));
+        let word: Vec<Edit> = word
+            .iter()
+            .flat_map(|w| w.chars())
+            .map(Edit::Type)
+            .collect();
+        let edits = known
+            .unconfirmed
+            .iter()
+            .copied()
+            .zip(self.typed_at.iter().copied());
+        let held: Vec<(Edit, f64)> = edits.skip(sent).collect();
+        let at = held.first().map_or(0.0, |&(_, at)| at);
+        let held_keys = (self.stopped, self.stray_held, self.last);
+        self.start(prompt);
+        self.behind.clear();
+        for (edit, at) in word.iter().map(|&edit| (edit, at)).chain(held) {
+            self.edit(edit, at);
+        }
+        (self.stopped, self.stray_held, self.last) = held_keys;
+        word
+    }
+
+    /// Pi never said what it has. The answer is what to type ahead of what was held, so that
+    /// deletes in it can't take Pi's own letters.
+    pub(super) fn leave_cut(&mut self) -> Vec<Edit> {
+        let cut = self.cut.zip(self.known.as_ref());
+        let word = cut.and_then(|(sent, known)| known.deleted_into(sent));
+        if !self.lost() {
+            self.keep_raw();
+            self.own = Own::after(!self.own.ends_a_word());
+        }
+        self.lose();
+        word.unwrap_or_default().chars().map(Edit::Type).collect()
     }
 
     fn typed(&mut self, edits: &[Edit], now: f64) {
         for &edit in edits {
+            self.typed += 1;
             if let Some(since) = &mut self.since {
                 since.push((edit, now));
             }
@@ -78,14 +186,17 @@ impl Guesses {
 
     fn edit(&mut self, edit: Edit, now: f64) {
         let Some(known) = self.known.as_mut().filter(|_| !self.stopped) else {
+            self.strays();
             return;
         };
         if edit == Edit::Backspace && known.line.before.is_empty() {
             self.stopped = true;
             self.own = Own::default();
+            self.strays();
         } else {
             known.edit(edit);
             self.typed_at.push_back(now);
+            self.last = self.typed;
         }
     }
 
@@ -101,13 +212,8 @@ impl Guesses {
 
     fn holds(&mut self, holding: bool) {
         let held = std::mem::replace(&mut self.holding, holding);
-        let on_their_way = match self.lost() {
-            true => !self.own.is_empty(),
-            false => !self.typed_at.is_empty(),
-        };
-        if holding && !held && on_their_way {
+        if holding && !held && self.lost() && !self.own.is_empty() {
             self.keep_raw();
-            self.unsure = self.typed_at.len();
             self.own = Own::after(!self.own.ends_a_word());
         }
     }
@@ -115,7 +221,7 @@ impl Guesses {
     /// On a new connection, where only what was held for it arrives.
     pub(super) fn attached(&mut self, asked: bool) {
         self.holds(true);
-        if self.lost() {
+        if self.lost() && !self.is_cut() {
             self.lose();
         }
         if !asked {
@@ -125,7 +231,7 @@ impl Guesses {
 
     /// Whether only Pi can say what its text is now.
     fn lost(&self) -> bool {
-        self.known.is_none() || self.stopped || self.unsure > 0
+        self.known.is_none() || self.stopped
     }
 
     /// What's certain to be before the cursor, and after it where that's known.
@@ -186,6 +292,7 @@ impl Guesses {
     /// Pi's text no longer counts, nor does anything on its way to it.
     pub(super) fn forget(&mut self) {
         self.since = None;
+        self.stray_held = false;
         self.own = Own::default();
         self.heard_raw = false;
         self.in_raw_word = false;
@@ -196,6 +303,9 @@ impl Guesses {
     pub(super) fn hear(&mut self, prompt: &Prompt, trip: Option<f64>, keyed: u64, now: f64) {
         self.stray(keyed);
         self.trip = trip.unwrap_or(self.trip);
+        if self.is_cut() {
+            return;
+        }
         let mut judged = false;
         if let Some(known) = &mut self.known {
             let was = known.confirmed.clone();
@@ -203,7 +313,6 @@ impl Guesses {
             match known.confirm(prompt) {
                 Some(edits) if edits.is_empty() => {}
                 Some(edits) => {
-                    self.unsure = self.unsure.saturating_sub(edits.len());
                     let typed_at = self.typed_at.drain(..edits.len()).next_back();
                     self.trip = typed_at.map_or(self.trip, |at| now - at);
                     self.behind.push_back((was, edits));
@@ -261,7 +370,9 @@ impl Guesses {
     /// Pi has everything typed, and `prompt` is what came of it.
     fn start(&mut self, prompt: &Prompt) {
         self.stopped = false;
-        self.unsure = 0;
+        self.strayed = false;
+        self.stray_held = false;
+        self.cut = None;
         self.heard_raw = prompt.raw;
         self.typed_at.clear();
         self.known = Some(Known::new(prompt));
@@ -513,6 +624,7 @@ impl State {
             guesses.weigh(now);
             if let Some(prompt) = prompt
                 && in_use
+                && !guesses.is_cut()
                 && guesses.lost()
             {
                 match answer {
