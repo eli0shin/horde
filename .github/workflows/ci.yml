@@ -231,8 +231,8 @@ jobs:
 
   android-phone:
     name: android (phone)
-    needs: android
-    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    needs: changes
+    if: ${{ !cancelled() && github.head_ref != 'changeset-release/main' && (needs.changes.result != 'success' || needs.changes.outputs.android == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
