@@ -128,6 +128,12 @@ impl Own {
         (!hidden).then_some(&self.typed)
     }
 
+    /// Whether `prompt` has all of it.
+    pub fn is_in(&self, prompt: &Prompt) -> bool {
+        let (ours, theirs) = (self.typed.before.as_str(), prompt.before.as_str());
+        theirs.ends_with(ours) || units(theirs) >= CUT && ours.ends_with(theirs)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.typed.before.is_empty()
     }

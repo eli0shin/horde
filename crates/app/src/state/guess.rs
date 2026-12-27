@@ -27,7 +27,8 @@ pub(super) struct Guesses {
     holding: bool,
     /// What the keyboard corrects in while only Pi knows its text.
     own: Own,
-    /// Whether Pi's text was something other than prose, as far as Pi has said.
+    /// Whether Pi's text was something other than prose, as far as Pi has said. While only Pi
+    /// knows its text, that's the text before `own`.
     heard_raw: bool,
     /// When each of the unconfirmed was typed.
     typed_at: VecDeque<f64>,
@@ -148,6 +149,7 @@ impl Guesses {
     pub(super) fn forget(&mut self) {
         self.since = None;
         self.own = Own::default();
+        self.heard_raw = false;
         self.lose();
     }
 
@@ -155,7 +157,6 @@ impl Guesses {
     pub(super) fn hear(&mut self, prompt: &Prompt, trip: Option<f64>, keyed: u64, now: f64) {
         self.stray(keyed);
         self.trip = trip.unwrap_or(self.trip);
-        self.heard_raw = prompt.raw;
         if let Some(known) = &mut self.known {
             let was = known.confirmed.clone();
             let has_all = known.unconfirmed.is_empty() && !self.stopped;
@@ -177,6 +178,7 @@ impl Guesses {
                         let ended = on_their_way.back();
                         let ended = matches!(ended, Some(Edit::Type(c)) if c.is_whitespace());
                         self.own = Own::after(!ended);
+                        self.heard_raw = prompt.raw;
                     }
                     self.lose();
                     if has_all {
@@ -185,6 +187,16 @@ impl Guesses {
                     }
                 }
             }
+        }
+        let outstanding = self
+            .known
+            .as_ref()
+            .is_some_and(|k| !k.unconfirmed.is_empty());
+        if !self.lost() {
+            self.heard_raw = prompt.raw;
+        } else if !outstanding && self.own.is_in(prompt) {
+            // A report that's late can't say that a command has ended.
+            self.heard_raw |= prompt.raw;
         }
         let since = self.since.as_ref().filter(|_| trip.is_some());
         if let Some(since) = since

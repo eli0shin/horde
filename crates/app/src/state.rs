@@ -492,6 +492,8 @@ pub struct State {
     /// Opened again, though the system hasn't said it's in front yet.
     returning: bool,
     in_use: Option<String>,
+    /// The terminal the keyboard is on, attached or not.
+    typing_in: Option<String>,
     prompts: prompt::Prompts,
     synchronous: bool,
     home: Option<Home>,
@@ -684,6 +686,7 @@ impl State {
             window_active: true,
             returning: false,
             in_use: None,
+            typing_in: None,
             prompts: prompt::Prompts::default(),
             synchronous: false,
             home,
@@ -2586,15 +2589,22 @@ impl State {
             }
         }
 
-        let in_use = self
+        let typing_in = self
             .window_active
             .then(|| self.model.keyboard_terminal().map(str::to_owned))
-            .flatten()
-            .filter(|a| {
-                self.viewers
-                    .get(a)
-                    .is_some_and(|v| v.attach == Attach::Attached)
-            });
+            .flatten();
+        if self.typing_in != typing_in {
+            // Another device may have typed into it meanwhile.
+            if let Some(viewer) = typing_in.as_ref().and_then(|a| self.viewers.get(a)) {
+                viewer.keyed();
+            }
+            self.typing_in.clone_from(&typing_in);
+        }
+        let in_use = typing_in.filter(|a| {
+            self.viewers
+                .get(a)
+                .is_some_and(|v| v.attach == Attach::Attached)
+        });
         let mut reassert = None;
         if self.in_use != in_use {
             if let Some(old) = self.in_use.take()

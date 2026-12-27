@@ -192,6 +192,64 @@ fn letters_pi_took_out_itself_are_never_corrected_again() {
     assert_eq!(phone.before, "wrote on the Macand");
 }
 
+fn active(phone: &mut Phone, active: bool) {
+    phone.rt.update(|s, tx| State::on_focus(s, active, tx));
+}
+
+#[test]
+fn a_draft_changed_elsewhere_meanwhile_loses_nothing_to_a_correction() {
+    for lag in [1, 5, 40] {
+        for repainted in [false, true] {
+            for away in ["another session", "the background"] {
+                for now in ["wrote hi", ""] {
+                    let case = format!("lag {lag}, {repainted}, {away}, {now:?}");
+                    let mut phone = Phone::new(lag);
+                    phone.pi_has("", "");
+                    phone.types("say te");
+                    phone.wait();
+                    match away {
+                        "the background" => active(&mut phone, false),
+                        _ => phone.focus(OTHER),
+                    }
+                    phone.wait();
+                    phone.before = now.into();
+                    if repainted {
+                        phone.repaints();
+                    }
+                    match away {
+                        "the background" => active(&mut phone, true),
+                        _ => phone.focus(PI),
+                    }
+                    phone.writes("h teh ");
+                    phone.wait();
+                    assert_eq!(phone.before, format!("{now}h the "), "{case}");
+                    assert_eq!(phone.text(), phone.before, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_late_report_doesnt_say_what_the_word_typed_now_is() {
+    for lag in (1..60).step_by(3) {
+        let mut phone = Phone::new(lag);
+        phone.writes("see @src/");
+        phone.ctrl('e');
+        phone.writes("teh ");
+        phone.wait();
+        assert_eq!(phone.before, "see @src/teh ", "lag {lag}");
+
+        let mut phone = Phone::new(lag);
+        phone.pi_has("say ", "");
+        press(&mut phone, Key::Left);
+        press(&mut phone, Key::Left);
+        phone.writes("see @a teh build adn it ");
+        phone.wait();
+        assert_eq!(phone.before, "say see @a the build and it ", "lag {lag}");
+    }
+}
+
 #[test]
 fn return_ends_a_command_only_pi_knew_of() {
     let mut phone = Phone::new(20);
