@@ -365,6 +365,28 @@ fn the_input_methods_window_opens_at_the_cursor_of_the_pane_in_use() {
 }
 
 #[test]
+fn the_input_method_is_off_from_ctrl_g_until_the_shortcut_finishes() {
+    let (mut rt, fake, _) = runtime();
+    shell(&mut rt, &fake, "$ ");
+    let ctrl = with(|m| m.ctrl = true);
+    let key = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(1.0 / 60.0);
+    };
+    let at = rt.ime_area;
+    assert!(at.is_some());
+    for (last, mods) in [(Key::Text("l".into()), ctrl), (Key::Escape, NONE)] {
+        key(&mut rt, Key::Text("g".into()), ctrl);
+        assert_eq!(rt.ime_area, None, "before {last:?}");
+        assert_eq!(rt.presented_focus_key(), Some("pane-pn-1"));
+        let pane = rt.state.viewers["t1"].pane.as_ref().unwrap();
+        assert!(pane.focused, "its cursor stays as it was");
+        key(&mut rt, last.clone(), mods);
+        assert_eq!(rt.ime_area, at, "after {last:?}");
+    }
+}
+
+#[test]
 fn a_click_on_the_cursor_reaches_the_program_while_the_input_method_composes() {
     let (mut rt, fake, _) = runtime();
     shell(&mut rt, &fake, "$ ");

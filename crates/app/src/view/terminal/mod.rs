@@ -119,21 +119,56 @@ impl TerminalPane {
             look,
             under,
             true,
+            true,
         )
         .transition(Transition::none())
     }
 
-    pub fn view_in(&self, pane_h: f32, face: &Face, look: &Look, under: Color) -> El {
+    pub fn view_in(
+        &self,
+        pane_h: f32,
+        composes: bool,
+        face: &Face,
+        look: &Look,
+        under: Color,
+    ) -> El {
         let padding = Padding {
             top: top_padding(pane_h, face),
             ..self.padding
         };
-        self.draw(&self.key, self.focused, padding, face, look, under, true)
-            .transition(Transition::none())
+        self.draw(
+            &self.key,
+            self.focused,
+            padding,
+            face,
+            look,
+            under,
+            true,
+            composes,
+        )
+        .transition(Transition::none())
     }
 
-    pub fn view_as(&self, key: &str, focused: bool, face: &Face, look: &Look, under: Color) -> El {
-        self.draw(key, focused, self.padding, face, look, under, false)
+    #[allow(clippy::too_many_arguments)]
+    pub fn view_as(
+        &self,
+        key: &str,
+        focused: bool,
+        composes: bool,
+        face: &Face,
+        look: &Look,
+        under: Color,
+    ) -> El {
+        self.draw(
+            key,
+            focused,
+            self.padding,
+            face,
+            look,
+            under,
+            false,
+            composes,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -146,6 +181,7 @@ impl TerminalPane {
         look: &Look,
         under: Color,
         whole: bool,
+        composes: bool,
     ) -> El {
         let snapshot = self.drawn();
         let cursor_focused = focused || snapshot.copy.is_some();
@@ -232,13 +268,13 @@ impl TerminalPane {
                     .children(atlas.iter().map(|(row, cell)| cell.view(*row, face)))
                     .children(cursor::overlay(snapshot, cursor_focused, face, look))
                     .children(layers.above_text)
-                    .children(self.ime(focused, face)),
+                    .children(self.ime(focused && composes, face)),
             )
             .children(top_margin(snapshot, padding.top, face))
     }
 
-    fn ime(&self, focused: bool, face: &Face) -> Option<El> {
-        if !focused {
+    fn ime(&self, on: bool, face: &Face) -> Option<El> {
+        if !on {
             return None;
         }
         let snapshot = self.drawn();

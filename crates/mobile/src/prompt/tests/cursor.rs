@@ -76,3 +76,12 @@ fn switching_sessions_tells_the_keyboard_the_cursor_of_the_one_in_use() {
     phone.wait();
     is_told(&phone, "pn-1", 2, 3);
 }
+
+#[test]
+fn the_keyboard_still_knows_where_the_cursor_is_after_ctrl_g() {
+    let mut phone = drawing(2);
+    phone.ctrl('g');
+    let mode = phone.rt.state.model.mode();
+    assert!(matches!(mode, model::Mode::Prefix { .. }), "{mode:?}");
+    is_told(&phone, "pn-1", 2, 3);
+}
