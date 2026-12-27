@@ -192,7 +192,7 @@ fn letters_pi_took_out_itself_are_never_corrected_again() {
     assert_eq!(phone.before, "wrote on the Macand");
 }
 
-fn active(phone: &mut Phone, active: bool) {
+pub fn active(phone: &mut Phone, active: bool) {
     phone.rt.update(|s, tx| State::on_focus(s, active, tx));
 }
 
@@ -482,7 +482,10 @@ fn words_typed_while_the_connection_is_replaced_are_corrected() {
         assert_eq!(phone.before, "say ", "Pi has none of it yet");
         phone.fake.core().finish_attaches();
         phone.wait();
-        assert_eq!(phone.before, format!("say {}", corrected(SHORT)));
+        assert_eq!(
+            phone.before,
+            format!("say {unconfirmed}{}", corrected(SHORT))
+        );
         assert_eq!(phone.text(), phone.before);
         assert!(!phone.flickered(), "{:?}", phone.news);
     }
@@ -587,6 +590,8 @@ fn the_text_shown_is_never_wrong_whatever_is_typed_dropped_or_delayed() {
         let mut phone = Phone::new([1, 5, 12, 40][seed as usize % 4]);
         let lag = phone.lag;
         let (mut shown, mut frames) = (0, 0);
+        // What should be there once the letters lost with a connection are typed again.
+        let mut mended: Option<Line> = None;
         for step in 0..150 {
             let act = roll(60);
             match act {
@@ -608,18 +613,32 @@ fn the_text_shown_is_never_wrong_whatever_is_typed_dropped_or_delayed() {
                     mods: Default::default(),
                 }),
                 6 => {
+                    let before = phone.text();
+                    mended = Some(Line {
+                        before,
+                        ..Line::default()
+                    });
                     phone.up.clear();
                     phone.reconnects();
                 }
                 7..15 => phone.does(Field::delete),
                 letter => phone.types(&char::from(b'a' + letter as u8 % 26).to_string()),
             }
+            if let Some(line) = &mut mended {
+                match act {
+                    2 => line.edit(Edit::Return),
+                    7..15 => line.edit(Edit::Backspace),
+                    letter @ 15.. => line.edit(Edit::Type((b'a' + letter as u8 % 26).into())),
+                    _ => {}
+                }
+            }
             for _ in 0..roll(9) {
                 phone.frame();
                 let text = phone.text();
                 frames += 1;
                 shown += usize::from(!text.is_empty());
-                let right = arriving(&phone).ends_with(&text);
+                let mended = mended.as_ref().is_some_and(|l| l.before.ends_with(&text));
+                let right = mended || arriving(&phone).ends_with(&text);
                 assert!(
                     right,
                     "seed {seed}, step {step}: {text:?} for {:?}",

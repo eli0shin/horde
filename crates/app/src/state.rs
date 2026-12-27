@@ -138,9 +138,12 @@ pub struct Viewer {
     /// The program whose prompt last had focus.
     prompting: Option<i32>,
     asking: prompt::Asking,
+    mending: Option<prompt::Mending>,
     /// How many keys, pastes and clicks have gone to the program.
     keyed: Cell<u64>,
     guesses: guess::Guesses,
+    /// How many of the edits typed the terminal has encoded.
+    drained: u64,
 }
 
 #[derive(Default)]
@@ -259,6 +262,8 @@ impl Viewer {
     }
 
     fn want(&mut self) {
+        self.guesses.cut();
+        self.mending = None;
         self.attach = Attach::Want { fresh: true };
         self.refusals = 0;
         self.retry_at = 0.0;
@@ -274,12 +279,23 @@ impl Viewer {
     fn forget_input(&mut self) {
         self.held.clear();
         self.pressed.clear();
+        self.mending = None;
+        self.guesses.forget();
     }
 
     fn runs(&mut self, program: Option<u32>) {
         if self.program != program {
             self.program = program;
             self.forget_input();
+        }
+    }
+
+    fn moused(&mut self, action: MouseAction, button: Option<MouseButton>) {
+        let Some(button) = button else { return };
+        match action {
+            MouseAction::Press if !wheel(button) => self.pressed.push(button),
+            MouseAction::Release => self.pressed.retain(|b| *b != button),
+            _ => {}
         }
     }
 
@@ -293,6 +309,11 @@ impl Viewer {
 
     fn keyed(&self) {
         self.keyed.set(self.keyed.get() + 1);
+    }
+
+    /// Behind the key or text just typed, so what's sent of it is known.
+    fn mark(&self) {
+        self.terminal.mark(self.guesses.typed_so_far());
     }
 
     fn takes_input(&self) -> bool {
@@ -2022,6 +2043,7 @@ impl State {
         changed |= self.keep_viewers();
         changed |= self.fit(now);
         self.stream_on_screen();
+        self.mend_prompts();
         changed |= self.drain_terminals();
         changed |= self.draw_guesses();
         self.ask_owed();
@@ -2281,6 +2303,7 @@ impl State {
                         viewer.runs(attachment.terminal.pid);
                         let asked = viewer.asking.attached(&viewer.held);
                         viewer.guesses.attached(asked);
+                        viewer.mending = viewer.guesses.is_cut().then(Default::default);
                         viewer.automatic_input = attachment.caps.automatic_input;
                         viewer.refusals = 0;
                     }
@@ -2460,7 +2483,8 @@ impl State {
         let shown = self.model.visible_terminals();
         let display = self.display();
         for (address, viewer) in &mut self.viewers {
-            let hidden = !shown.contains(address);
+            // Pi's answer is output too.
+            let hidden = !shown.contains(address) && viewer.mending.is_none();
             if viewer.attach != Attach::Attached || viewer.hidden == hidden {
                 continue;
             }
@@ -2531,6 +2555,8 @@ impl State {
             prompt: None,
             prompting: None,
             asking: prompt::Asking::default(),
+            mending: None,
+            drained: 0,
             keyed: Cell::new(0),
             guesses: guess::Guesses::default(),
         }
@@ -2595,8 +2621,10 @@ impl State {
             .flatten();
         if self.typing_in != typing_in {
             // Another device may have typed into it meanwhile.
-            if let Some(viewer) = typing_in.as_ref().and_then(|a| self.viewers.get(a)) {
+            if let Some(viewer) = typing_in.as_ref().and_then(|a| self.viewers.get_mut(a)) {
+                let before = viewer.keyed.get();
                 viewer.keyed();
+                viewer.guesses.revisited(before, viewer.keyed.get());
             }
             self.typing_in.clone_from(&typing_in);
         }
@@ -2773,18 +2801,17 @@ impl State {
         let mut reports_on = Vec::new();
         let mut typed_into = Vec::new();
         let mut prompts = Vec::new();
+        let mut marks = Vec::new();
         let waiting = self.waiting;
-        let ready: Vec<(String, Vec<Vec<u8>>)> = self
+        let ready: Vec<String> = self
             .viewers
-            .iter_mut()
-            .filter(|(_, v)| v.attach == Attach::Attached && !waiting && !v.held.is_empty())
-            .map(|(a, v)| (a.clone(), std::mem::take(&mut v.held)))
+            .iter()
+            .filter(|(_, v)| v.attach == Attach::Attached && !waiting)
+            .filter(|(_, v)| v.mending.is_none() && !v.held.is_empty())
+            .map(|(a, _)| a.clone())
             .collect();
-        for (address, mut inputs) in ready {
-            self.release_questions(&address, &mut inputs);
-            for bytes in inputs {
-                self.send_data(&address, bytes);
-            }
+        for address in ready {
+            self.send_held(&address);
         }
         let rounds = if self.synchronous { 4 } else { 1 };
         for _ in 0..rounds {
@@ -2802,6 +2829,8 @@ impl State {
             let mut holds = Vec::new();
             for viewer in self.viewers.values() {
                 let attached = viewer.attach == Attach::Attached;
+                let mending = attached && !waiting && viewer.mending.is_some();
+                let goes = attached && !waiting && !mending;
                 while let Ok(output) = viewer.terminal.output().try_recv() {
                     match output {
                         Output::Selection(text) => self.ui.copy = Some(text),
@@ -2823,11 +2852,10 @@ impl State {
                         Output::Reply(_) if attached => {
                             outputs.push((viewer.address.clone(), output))
                         }
-                        Output::Input(_) | Output::Automatic(_) | Output::Mouse { .. }
-                            if attached && !waiting =>
-                        {
+                        Output::Input(_) | Output::Automatic(_) | Output::Mouse { .. } if goes => {
                             outputs.push((viewer.address.clone(), output))
                         }
+                        Output::Mark(at) => marks.push((viewer.address.clone(), at, goes)),
                         Output::Automatic(bytes) if attached => {
                             holds.push((viewer.address.clone(), bytes, None));
                         }
@@ -2838,17 +2866,19 @@ impl State {
                             action,
                             button,
                             bytes,
-                        } if viewer.lifts(action, button) => {
-                            holds.push((viewer.address.clone(), bytes, button));
+                        } if mending || viewer.lifts(action, button) => {
+                            holds.push((viewer.address.clone(), bytes, Some((action, button))));
                         }
                         _ => {}
                     }
                 }
             }
-            for (address, bytes, lifted) in holds {
+            for (address, bytes, mouse) in holds {
                 if let Some(viewer) = self.viewers.get_mut(&address) {
                     viewer.held.push(bytes);
-                    viewer.pressed.retain(|b| Some(*b) != lifted);
+                    if let Some((action, button)) = mouse {
+                        viewer.moused(action, button);
+                    }
                     if matches!(viewer.attach, Attach::Want { .. }) {
                         self.wake_at(self.now);
                     }
@@ -2872,14 +2902,8 @@ impl State {
                         bytes,
                     } => {
                         self.send_data(&address, bytes);
-                        if let Some(viewer) = self.viewers.get_mut(&address)
-                            && let Some(button) = button
-                        {
-                            match action {
-                                MouseAction::Press if !wheel(button) => viewer.pressed.push(button),
-                                MouseAction::Release => viewer.pressed.retain(|b| *b != button),
-                                _ => {}
-                            }
+                        if let Some(viewer) = self.viewers.get_mut(&address) {
+                            viewer.moused(action, button);
                         }
                         typed_into.push(address);
                     }
@@ -2929,6 +2953,14 @@ impl State {
                 self.wake_at(now + REASSERT_AFTER[0]);
             }
         }
+        for (address, at, goes) in marks {
+            if let Some(viewer) = self.viewers.get_mut(&address) {
+                viewer.drained = at;
+                if goes {
+                    viewer.guesses.sent(at);
+                }
+            }
+        }
         for (address, prompt) in prompts {
             self.hear_prompt(&address, prompt);
         }
@@ -2955,6 +2987,18 @@ impl State {
             changed = true;
         }
         changed
+    }
+
+    fn send_held(&mut self, address: &str) {
+        let Some(viewer) = self.viewers.get_mut(address) else {
+            return;
+        };
+        viewer.guesses.sent(viewer.drained);
+        let mut held = std::mem::take(&mut viewer.held);
+        self.release_questions(address, &mut held);
+        for bytes in held {
+            self.send_data(address, bytes);
+        }
     }
 
     fn send_reply(&mut self, address: &str, bytes: Vec<u8>) {
@@ -3303,6 +3347,9 @@ impl State {
                 Some(question) => viewer.terminal.key_with(key, question),
                 None => viewer.terminal.key(key),
             }
+            if self.mobile.is_some() {
+                viewer.mark();
+            }
             viewer.terminal.handled(ENCODE_WAIT);
         }
         self.after_input(tx);
@@ -3363,8 +3410,12 @@ impl State {
                 if in_use || active && viewer.unattached() {
                     latency::begin("text", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.input(text.as_bytes());
-                    viewer.terminal.handled(ENCODE_WAIT);
                     s.keyed_into(&address, guess::text_edits(text));
+                    let viewer = &s.viewers[&address];
+                    if s.mobile.is_some() {
+                        viewer.mark();
+                    }
+                    viewer.terminal.handled(ENCODE_WAIT);
                 }
                 s.after_input(tx);
                 true

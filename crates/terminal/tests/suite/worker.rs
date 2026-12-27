@@ -541,6 +541,17 @@ fn what_goes_with_a_key_is_in_the_keys_own_write() {
     assert_eq!(next_output(&terminal), Output::Automatic(b"?".to_vec()));
 }
 
+#[test]
+fn a_mark_comes_out_behind_whats_typed_before_it() {
+    let (terminal, _wakes) = spawn(config());
+    terminal.input("a");
+    terminal.mark(1);
+    terminal.input("b");
+    let outputs = [(); 3].map(|()| next_output(&terminal));
+    let input = |text: &str| Output::Input(text.into());
+    assert_eq!(outputs, [input("a"), Output::Mark(1), input("b")]);
+}
+
 fn spawn_urgent(config: Config) -> (Terminal, Receiver<bool>) {
     let (woke, wakes) = mpsc::channel();
     let urgent = std::sync::Mutex::new(woke.clone());

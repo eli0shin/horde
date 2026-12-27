@@ -407,6 +407,7 @@ mod tests {
 
     mod answer;
     mod drawn;
+    mod dropped;
     mod steady;
 
     const PI: &str = "t1";
@@ -445,6 +446,8 @@ mod tests {
         /// Frames between one key and the next.
         slow: usize,
         ack: u32,
+        /// What Return has sent, one after another.
+        messages: Vec<String>,
         questions: usize,
         shell: Vec<u8>,
         news: Vec<News>,
@@ -512,6 +515,7 @@ mod tests {
                 picks: None,
                 slow: 0,
                 ack: 0,
+                messages: Vec::new(),
                 questions: 0,
                 shell: Vec::new(),
                 news: Vec::new(),
@@ -645,6 +649,7 @@ mod tests {
                                 self.focus = false;
                             }
                             '\r' => {
+                                self.messages.push([&*self.before, &*self.after].concat());
                                 self.before.clear();
                                 self.after.clear();
                             }
@@ -1166,13 +1171,13 @@ mod tests {
     }
 
     #[test]
-    fn a_word_on_its_way_when_the_connection_stops_isnt_corrected_until_pi_has_it() {
+    fn a_word_on_its_way_when_the_connection_stops_is_corrected() {
         for (goes_quiet, reconnects) in [(true, true), (true, false), (false, true)] {
             let mut phone = Phone::new(20);
             phone.pi_has("please say ", "");
+            phone.news.clear();
             phone.types("te");
             let case = format!("goes quiet {goes_quiet}, reconnects {reconnects}");
-            assert_eq!(phone.text(), "please say te", "{case}");
             if reconnects {
                 phone.up.clear();
             }
@@ -1184,32 +1189,20 @@ mod tests {
                 (0..3).for_each(|_| phone.frame());
             }
             phone.types("h");
-            assert_eq!(phone.text(), "", "{case}");
+            phone.corrects("teh", "the");
             phone.types(" nwo");
-            assert_eq!(phone.text(), " nwo", "{case}");
             phone.corrects("nwo", "now ");
             phone.wait();
-            // Only a connection that's still there can say that Pi has the start of it.
-            let known = if reconnects {
-                " now "
-            } else {
-                "please say teh now "
-            };
-            assert_eq!(phone.text(), known, "{case}");
+            assert_eq!(phone.text(), "please say the now ", "{case}");
             match (goes_quiet, reconnects) {
                 (true, true) => phone.reconnects(),
                 (true, false) => phone.fake.wait(false),
                 (false, _) => phone.fake.core().finish_attaches(),
             }
             phone.wait();
-            let arrived = if reconnects { "h now " } else { "teh now " };
-            let arrived = format!("please say {arrived}");
-            assert_eq!(phone.before, arrived, "{case}");
-            assert_eq!(
-                (phone.traits(), phone.text()),
-                (CORRECTS, arrived),
-                "{case}"
-            );
+            assert_eq!(phone.before, "please say the now ", "{case}");
+            assert_eq!(phone.text(), phone.before, "{case}");
+            assert_eq!(phone.news, [], "{case}");
         }
     }
 
@@ -1232,17 +1225,17 @@ mod tests {
                 for _ in 0..600 {
                     phone.frame();
                     let text = phone.text();
-                    let right = "draft kept".ends_with(&text);
+                    let right = "draft lost kept".ends_with(&text);
                     assert!(right, "{case}: {text:?}");
                 }
-                assert_eq!(phone.before, "draft kept", "{case}");
+                assert_eq!(phone.before, "draft lost kept", "{case}");
                 phone.types(" ");
                 let shown = (phone.traits(), phone.text());
-                assert_eq!(shown, (CORRECTS, "draft kept ".into()), "{case}");
+                assert_eq!(shown, (CORRECTS, "draft lost kept ".into()), "{case}");
                 phone.types("teh");
                 phone.corrects("teh", "the");
                 phone.wait();
-                assert_eq!(phone.before, "draft kept the", "{case}");
+                assert_eq!(phone.before, "draft lost kept the", "{case}");
             }
         }
     }

@@ -314,18 +314,19 @@ fn a_letter_pi_never_takes_goes_away() {
 }
 
 #[test]
-fn letters_lost_with_the_connection_go_away_with_it() {
+fn letters_lost_with_the_connection_stay_drawn_until_pi_has_them() {
     for goes_quiet in [false, true] {
         let mut typist = Typist::new(20);
         typist.types("draft");
         typist.phone.wait();
         typist.phone.types(" lost");
         typist.phone.up.clear();
+        let mut typed = "draft lost".to_owned();
         if goes_quiet {
             typist.phone.stops_answering();
             typist.phone.types(" kept");
             typist.phone.wait();
-            assert_eq!(text(drawn(&typist.phone)), "draft lost kept");
+            typed += " kept";
         }
         typist.phone.reconnects();
         (0..2).for_each(|_| typist.phone.frame());
@@ -333,14 +334,13 @@ fn letters_lost_with_the_connection_go_away_with_it() {
         let (before, after) = (&typist.phone.before, &typist.phone.after);
         let repaint = frame(&typist.phone, before, after);
         typist.phone.fake.output(PI, &repaint);
-        (0..3).for_each(|_| typist.phone.frame());
-        assert_eq!(text(drawn(&typist.phone)), "draft", "{goes_quiet}");
-        typist.phone.wait();
-        let arrived = if goes_quiet { "draft kept" } else { "draft" };
-        assert_eq!(typist.phone.before, arrived);
-        assert_eq!(text(drawn(&typist.phone)), arrived);
+        for _ in 0..300 {
+            typist.phone.frame();
+            assert_eq!(text(drawn(&typist.phone)), typed, "{goes_quiet}");
+        }
+        assert_eq!(typist.phone.before, typed);
         typist.phone.types(" more");
-        assert_eq!(text(drawn(&typist.phone)), format!("{arrived} more"));
+        assert_eq!(text(drawn(&typist.phone)), format!("{typed} more"));
     }
 }
 
