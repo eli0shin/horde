@@ -60,7 +60,6 @@ pub fn live_with(link: Live, home: Option<Home>, harness: bool) -> App<State> {
     let tap = harness.then(e2e::Tap::default);
     rune::set_app_id(APP_ID);
     window::no_zoom();
-    window::held_keys_repeat();
     let keeper = window::Keeper::new(home.clone());
     let state = home.as_ref().map(|h| h.state().to_owned());
     let saved = keeper.saved();
