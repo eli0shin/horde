@@ -1838,11 +1838,16 @@ dependencies = [
 name = "herdr-frontend-mobile"
 version = "0.22.1"
 dependencies = [
+ "base64",
  "herdr-client",
  "herdr-frontend",
+ "herdr-proto",
+ "model",
  "rune",
  "serde",
  "serde_json",
+ "terminal",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -4911,6 +4916,7 @@ dependencies = [
 name = "terminal"
 version = "0.22.1"
 dependencies = [
+ "base64",
  "copy-mode",
  "fancy-regex",
  "ghostty-vt-sys",

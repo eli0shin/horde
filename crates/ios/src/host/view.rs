@@ -5,30 +5,32 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use block2::RcBlock;
-use objc2::rc::Retained;
-use objc2::runtime::AnyClass;
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
 };
-use objc2_core_foundation::{CGRect, CGSize};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSDefaultRunLoopMode, NSNotification, NSNotificationCenter, NSObject,
-    NSObjectProtocol, NSRunLoop, NSSet, NSString, NSValue,
+    NSArray, NSComparisonResult, NSDefaultRunLoopMode, NSDictionary, NSNotification,
+    NSNotificationCenter, NSObject, NSObjectProtocol, NSRange, NSRunLoop, NSSet, NSString, NSValue,
 };
 use objc2_game_controller::{
     GCKeyboard, GCKeyboardDidConnectNotification, GCKeyboardDidDisconnectNotification,
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use objc2_ui_kit::{
-    UIApplication, UIBackgroundTaskIdentifier, UIBackgroundTaskInvalid, UICoordinateSpace,
-    UIDevice, UIEvent, UIGestureRecognizerState, UIKeyInput, UIKeyboardAppearance,
-    UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UIPanGestureRecognizer,
-    UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIResponder, UIScrollTypeMask,
-    UISwipeGestureRecognizer, UISwipeGestureRecognizerDirection, UITextAutocapitalizationType,
-    UITextAutocorrectionType, UITextInputTraits, UITextSmartDashesType,
-    UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextSpellCheckingType, UITouch,
-    UITouchType, UITraitEnvironment, UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView,
-    UIViewController,
+    NSWritingDirection, UIApplication, UIBackgroundTaskIdentifier, UIBackgroundTaskInvalid,
+    UICoordinateSpace, UIDevice, UIEvent, UIGestureRecognizerState, UIKeyInput,
+    UIKeyboardAppearance, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
+    UIPanGestureRecognizer, UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIResponder,
+    UIScrollTypeMask, UISwipeGestureRecognizer, UISwipeGestureRecognizerDirection,
+    UITextAutocapitalizationType, UITextAutocorrectionType, UITextInlinePredictionType,
+    UITextInput, UITextInputDelegate, UITextInputStringTokenizer, UITextInputTokenizer,
+    UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange, UITextSelectionRect,
+    UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType,
+    UITextSpellCheckingType, UITextStorageDirection, UITouch, UITouchType, UITraitEnvironment,
+    UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
 };
 use rune::embed::LayerHost;
 use rune::{GesturePhase, TouchPhase, WheelEvent};
@@ -38,14 +40,22 @@ use herdr_frontend::mobile::{Device, Machine, Request};
 
 use herdr_frontend_mobile::boot::{self, Boot};
 use herdr_frontend_mobile::network::Path;
+use herdr_frontend_mobile::prompt::{self, Field};
 use herdr_frontend_mobile::session::{Core, Waiting};
 use herdr_frontend_mobile::settings::{self, Act, Page};
 use herdr_frontend_mobile::{Session, keys, session};
 
+use super::text;
 use super::trace::Trace;
 
 const REPEAT_DELAY: f64 = 0.375;
 const REPEAT_EVERY: f64 = 0.09;
+
+/// All an iPad shows of its keyboard while a hardware one is connected is shorter than this.
+const SHORTCUTS_BAR: f32 = 120.0;
+
+/// How Hordex knows Pi's prompt.
+const PROMPT: &str = "com.eli0shin.horde.prompt";
 
 static KEEPING: AtomicUsize = AtomicUsize::new(0);
 
@@ -87,6 +97,7 @@ impl Host {
             super::settings::refresh_soon();
         }
         self.keyboard();
+        self.prompt();
         self.session.pinned(self.layer.runtime_mut());
         self.trace.frame(&self.layer.runtime().state);
         let busy = asked || frame.animating || self.layer.runtime().has_pending_input();
@@ -175,6 +186,24 @@ impl Host {
         let want = rt.state.wants_soft_keyboard(rt.presented_focus_key());
         if self.view.set_soft_keyboard(want) {
             self.apply_keyboard_inset();
+        }
+    }
+
+    fn prompt(&mut self) {
+        let view = &self.view.ivars();
+        let rt = self.layer.runtime_mut();
+        let hardware = rt.state.mobile().is_some_and(|m| m.hardware_keyboard);
+        let on_screen = !hardware || self.keyboard_height > SHORTCUTS_BAR;
+        let news = prompt::turn(&view.field, rt, view.soft.get() && on_screen);
+        if let Some(caret) = rt.ime_area {
+            view.caret.set(caret.map(|v| v * rt.zoom()));
+        }
+        // In this order: told of the text first, a third-party keyboard gets the traits one change late.
+        if news.traits {
+            self.view.reloadInputViews();
+        }
+        if news.text {
+            self.view.text_changed();
         }
     }
 
@@ -407,7 +436,14 @@ impl Host {
     }
 
     fn text(&mut self, text: &str) {
-        session::type_text(self.layer.runtime_mut(), text);
+        prompt::type_keys(&self.view.ivars().field, self.layer.runtime_mut(), text);
+        self.wake();
+    }
+
+    fn compose(&mut self, text: String) {
+        self.layer
+            .runtime_mut()
+            .ime(rune::Ime::Preedit(text, None, Vec::new()));
         self.wake();
     }
 
@@ -582,6 +618,10 @@ pub struct ViewIvars {
     soft: Cell<bool>,
     none: RefCell<Option<Retained<UIView>>>,
     corners: OnceCell<Retained<UIView>>,
+    field: RefCell<Field>,
+    caret: Cell<[f32; 4]>,
+    delegate: RefCell<Option<Weak<ProtocolObject<dyn UITextInputDelegate>>>>,
+    tokenizer: OnceCell<Retained<UITextInputStringTokenizer>>,
 }
 
 define_class!(
@@ -717,12 +757,33 @@ define_class!(
 
         #[unsafe(method(autocorrectionType))]
         fn autocorrection_type(&self) -> UITextAutocorrectionType {
-            UITextAutocorrectionType::No
+            if self.ivars().field.borrow().traits().corrects {
+                UITextAutocorrectionType::Default
+            } else {
+                UITextAutocorrectionType::No
+            }
+        }
+
+        #[unsafe(method(inlinePredictionType))]
+        fn inline_prediction_type(&self) -> UITextInlinePredictionType {
+            UITextInlinePredictionType::No
+        }
+
+        #[unsafe(method_id(textContentType))]
+        fn text_content_type(&self) -> Option<Retained<NSString>> {
+            let prompt = self.ivars().field.borrow().traits().prompt;
+            prompt.then(|| NSString::from_str(PROMPT))
         }
 
         #[unsafe(method(spellCheckingType))]
         fn spell_checking_type(&self) -> UITextSpellCheckingType {
-            UITextSpellCheckingType::No
+            let traits = self.ivars().field.borrow().traits();
+            // Keeps the suggestion bar, and so the keyboard's height, through a command.
+            if traits.prompt && !traits.corrects {
+                UITextSpellCheckingType::Yes
+            } else {
+                UITextSpellCheckingType::No
+            }
         }
 
         #[unsafe(method(smartQuotesType))]
@@ -755,15 +816,219 @@ define_class!(
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
             let text = text.to_string();
-            super::with_host(move |host| host.text(&text));
+            self.types(|field| field.insert(&text));
         }
 
         #[unsafe(method(deleteBackward))]
         fn delete_backward(&self) {
-            super::with_host(|host| host.text("\u{8}"));
+            self.types(Field::delete);
+        }
+    }
+
+    unsafe impl UITextInput for MetalView {
+        #[unsafe(method_id(textInRange:))]
+        fn text_in_range(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+            let text = self.ivars().field.borrow().text_in(text::offsets(range));
+            Some(NSString::from_str(&text))
+        }
+
+        #[unsafe(method(replaceRange:withText:))]
+        fn replace_range(&self, range: &UITextRange, text: &NSString) {
+            let text = text.to_string();
+            self.types(|field| field.replace(text::offsets(range), &text));
+        }
+
+        #[unsafe(method_id(selectedTextRange))]
+        fn selected_text_range(&self) -> Option<Retained<UITextRange>> {
+            let selection = self.ivars().field.borrow().selection();
+            Some(text::range(self.mtm(), selection))
+        }
+
+        #[unsafe(method(setSelectedTextRange:))]
+        fn set_selected_text_range(&self, range: Option<&UITextRange>) {
+            let range = range.map_or(0..0, text::offsets);
+            self.ivars().field.borrow_mut().select(range);
+        }
+
+        #[unsafe(method_id(markedTextRange))]
+        fn marked_text_range(&self) -> Option<Retained<UITextRange>> {
+            let marked = self.ivars().field.borrow().marked();
+            marked.map(|marked| text::range(self.mtm(), marked))
+        }
+
+        #[unsafe(method_id(markedTextStyle))]
+        fn marked_text_style(&self) -> Option<Retained<NSDictionary<NSString, AnyObject>>> {
+            None
+        }
+
+        #[unsafe(method(setMarkedTextStyle:))]
+        fn set_marked_text_style(&self, _style: Option<&NSDictionary<NSString, AnyObject>>) {}
+
+        #[unsafe(method(setMarkedText:selectedRange:))]
+        fn set_marked_text(&self, text: Option<&NSString>, _selected: NSRange) {
+            let text = text.map(NSString::to_string).unwrap_or_default();
+            self.ivars().field.borrow_mut().mark(&text);
+            super::with_host(move |host| host.compose(text));
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            if self.ivars().field.borrow().marked().is_some() {
+                self.types(Field::unmark);
+            }
+        }
+
+        #[unsafe(method_id(beginningOfDocument))]
+        fn beginning_of_document(&self) -> Retained<UITextPosition> {
+            text::position(self.mtm(), 0)
+        }
+
+        #[unsafe(method_id(endOfDocument))]
+        fn end_of_document(&self) -> Retained<UITextPosition> {
+            text::position(self.mtm(), self.ivars().field.borrow().len())
+        }
+
+        #[unsafe(method_id(textRangeFromPosition:toPosition:))]
+        fn text_range(
+            &self,
+            from: &UITextPosition,
+            to: &UITextPosition,
+        ) -> Option<Retained<UITextRange>> {
+            let (from, to) = (text::offset(from), text::offset(to));
+            Some(text::range(self.mtm(), from.min(to)..from.max(to)))
+        }
+
+        #[unsafe(method_id(positionFromPosition:offset:))]
+        fn position_from(
+            &self,
+            from: &UITextPosition,
+            by: isize,
+        ) -> Option<Retained<UITextPosition>> {
+            self.moved(from, by)
+        }
+
+        #[unsafe(method_id(positionFromPosition:inDirection:offset:))]
+        fn position_towards(
+            &self,
+            from: &UITextPosition,
+            direction: UITextLayoutDirection,
+            by: isize,
+        ) -> Option<Retained<UITextPosition>> {
+            self.moved(from, if backwards(direction) { -by } else { by })
+        }
+
+        #[unsafe(method(comparePosition:toPosition:))]
+        fn compare(&self, a: &UITextPosition, b: &UITextPosition) -> NSComparisonResult {
+            text::offset(a).cmp(&text::offset(b)).into()
+        }
+
+        #[unsafe(method(offsetFromPosition:toPosition:))]
+        fn offset_between(&self, from: &UITextPosition, to: &UITextPosition) -> isize {
+            text::offset(to) as isize - text::offset(from) as isize
+        }
+
+        #[unsafe(method_id(inputDelegate))]
+        fn input_delegate(&self) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
+            self.delegate()
+        }
+
+        #[unsafe(method(setInputDelegate:))]
+        fn set_input_delegate(&self, delegate: Option<&ProtocolObject<dyn UITextInputDelegate>>) {
+            let delegate = delegate.map(|d| Weak::from_retained(&d.retain()));
+            *self.ivars().delegate.borrow_mut() = delegate;
+        }
+
+        #[unsafe(method_id(tokenizer))]
+        fn tokenizer(&self) -> Retained<ProtocolObject<dyn UITextInputTokenizer>> {
+            let tokenizer = self.ivars().tokenizer.get_or_init(|| unsafe {
+                msg_send![UITextInputStringTokenizer::alloc(self.mtm()), initWithTextInput: self]
+            });
+            ProtocolObject::from_retained(tokenizer.clone())
+        }
+
+        #[unsafe(method_id(positionWithinRange:farthestInDirection:))]
+        fn farthest(
+            &self,
+            range: &UITextRange,
+            direction: UITextLayoutDirection,
+        ) -> Option<Retained<UITextPosition>> {
+            let range = text::offsets(range);
+            let at = if backwards(direction) { range.start } else { range.end };
+            Some(text::position(self.mtm(), at))
+        }
+
+        #[unsafe(method_id(characterRangeByExtendingPosition:inDirection:))]
+        fn extending(
+            &self,
+            from: &UITextPosition,
+            direction: UITextLayoutDirection,
+        ) -> Option<Retained<UITextRange>> {
+            let from = text::offset(from);
+            let end = self.ivars().field.borrow().len();
+            let range = if backwards(direction) { 0..from } else { from..end.max(from) };
+            Some(text::range(self.mtm(), range))
+        }
+
+        #[unsafe(method(baseWritingDirectionForPosition:inDirection:))]
+        fn writing_direction(
+            &self,
+            _at: &UITextPosition,
+            _direction: UITextStorageDirection,
+        ) -> NSWritingDirection {
+            NSWritingDirection::LeftToRight
+        }
+
+        #[unsafe(method(setBaseWritingDirection:forRange:))]
+        fn set_writing_direction(&self, _direction: NSWritingDirection, _range: &UITextRange) {}
+
+        #[unsafe(method(firstRectForRange:))]
+        fn first_rect(&self, range: &UITextRange) -> CGRect {
+            let range = text::offsets(range);
+            let mut rect = self.caret(range.start);
+            rect.size.width *= range.len().max(1) as f64;
+            rect
+        }
+
+        #[unsafe(method(caretRectForPosition:))]
+        fn caret_rect(&self, at: &UITextPosition) -> CGRect {
+            let mut rect = self.caret(text::offset(at));
+            rect.size.width = 2.0;
+            rect
+        }
+
+        #[unsafe(method_id(selectionRectsForRange:))]
+        fn selection_rects(&self, _range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+            NSArray::new()
+        }
+
+        #[unsafe(method_id(closestPositionToPoint:))]
+        fn closest(&self, _point: CGPoint) -> Option<Retained<UITextPosition>> {
+            let cursor = self.ivars().field.borrow().selection().end;
+            Some(text::position(self.mtm(), cursor))
+        }
+
+        #[unsafe(method_id(closestPositionToPoint:withinRange:))]
+        fn closest_within(
+            &self,
+            _point: CGPoint,
+            range: &UITextRange,
+        ) -> Option<Retained<UITextPosition>> {
+            Some(text::position(self.mtm(), text::offsets(range).end))
+        }
+
+        #[unsafe(method_id(characterRangeAtPoint:))]
+        fn character_at(&self, _point: CGPoint) -> Option<Retained<UITextRange>> {
+            None
         }
     }
 );
+
+fn backwards(direction: UITextLayoutDirection) -> bool {
+    matches!(
+        direction,
+        UITextLayoutDirection::Left | UITextLayoutDirection::Up
+    )
+}
 
 impl MetalView {
     fn new(mtm: MainThreadMarker) -> Retained<MetalView> {
@@ -776,10 +1041,55 @@ impl MetalView {
             soft: Cell::new(false),
             none: RefCell::new(Some(none)),
             corners: OnceCell::new(),
+            field: RefCell::default(),
+            caret: Cell::default(),
+            delegate: RefCell::default(),
+            tokenizer: OnceCell::new(),
         });
         let view: Retained<MetalView> = unsafe { msg_send![super(this), init] };
         view.setMultipleTouchEnabled(true);
         view
+    }
+
+    fn types(&self, keys: impl FnOnce(&mut Field) -> String) {
+        let (composed, keys) = {
+            let mut field = self.ivars().field.borrow_mut();
+            (field.marked().is_some(), keys(&mut field))
+        };
+        super::with_host(move |host| {
+            if composed {
+                host.compose(String::new());
+            }
+            host.text(&keys);
+        });
+    }
+
+    fn delegate(&self) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
+        self.ivars().delegate.borrow().as_ref()?.load()
+    }
+
+    fn moved(&self, from: &UITextPosition, by: isize) -> Option<Retained<UITextPosition>> {
+        let to = text::offset(from).checked_add_signed(by)?;
+        let inside = to <= self.ivars().field.borrow().len();
+        inside.then(|| text::position(self.mtm(), to))
+    }
+
+    fn text_changed(&self) {
+        let Some(delegate) = self.delegate() else {
+            return;
+        };
+        let this = Some(ProtocolObject::from_ref(self));
+        delegate.selectionWillChange(this);
+        delegate.textWillChange(this);
+        delegate.textDidChange(this);
+        delegate.selectionDidChange(this);
+    }
+
+    /// The cell at an offset on the cursor's row.
+    fn caret(&self, at: usize) -> CGRect {
+        let [x, y, w, h] = self.ivars().caret.get().map(f64::from);
+        let cells = self.ivars().field.borrow().selection().end as f64 - at as f64;
+        CGRect::new(CGPoint::new((x - cells * w).max(0.0), y), CGSize::new(w, h))
     }
 
     fn set_soft_keyboard(&self, on: bool) -> bool {

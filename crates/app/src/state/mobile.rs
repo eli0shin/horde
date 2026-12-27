@@ -416,6 +416,7 @@ impl State {
         let Some(viewer) = self.viewers.get(&address).filter(|v| v.tracks_mouse()) else {
             return;
         };
+        self.prompts.keyed += 1;
         viewer.terminal.clear_selection();
         for event in left_click(x, y) {
             viewer.terminal.mouse(event);
@@ -446,6 +447,7 @@ impl State {
         } else {
             Vec::new()
         };
+        self.prompts.keyed += 1;
         viewer
             .terminal
             .click_link(x, y, move |link| takes.link(link), d.clicks > 1, events);

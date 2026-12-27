@@ -5,6 +5,7 @@ pub mod metrics;
 pub mod size;
 
 mod input;
+mod prompt;
 mod snapshot;
 mod vt;
 
@@ -22,6 +23,7 @@ pub use input::{
     Focus, Key, KeyAction, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent, OptionAsAlt,
     PasteRejected, SelectAction, SelectEvent, encode_focus,
 };
+pub use prompt::Prompt;
 pub use snapshot::{
     ActiveScreen, Cell, CellFlags, Colors, CopyView, Cursor, CursorStyle, Dirty, Found, Grapheme,
     Image, ImageLayer, ImageRect, Match, Modes, Placement, Rgb, Row, RowId, Scrollbar, Snapshot,
@@ -39,6 +41,8 @@ pub const ANSWER_WITHIN: Duration = Duration::from_millis(100);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     Reply(Vec<u8>),
+    /// From [`Terminal::automatic`]: unlike a reply, it goes behind the input before it.
+    Automatic(Vec<u8>),
     Input(Vec<u8>),
     Mouse {
         action: MouseAction,
@@ -74,12 +78,14 @@ enum Request {
     Theme(Theme),
     Reset,
     Key(KeyEvent),
+    KeyWith(KeyEvent, Vec<u8>),
     Mouse(MouseEvent),
     Paste {
         text: String,
         allow_unsafe: bool,
     },
     Input(Vec<u8>),
+    Automatic(Vec<u8>),
     Select(SelectEvent),
     ClearSelection,
     SelectAll,
@@ -162,6 +168,7 @@ impl Terminal {
                 Worker {
                     id,
                     vt: Vt::new(&config),
+                    prompts: prompt::Scanner::default(),
                     inbox,
                     outbox,
                     handoff: shared,
@@ -253,6 +260,11 @@ impl Terminal {
         self.send(Request::Key(event));
     }
 
+    /// `automatic` goes in the same write as the key, so whatever reads the one reads the other.
+    pub fn key_with(&self, event: KeyEvent, automatic: impl Into<Vec<u8>>) {
+        self.send(Request::KeyWith(event, automatic.into()));
+    }
+
     pub fn mouse(&self, event: MouseEvent) {
         self.send(Request::Mouse(event));
     }
@@ -262,6 +274,11 @@ impl Terminal {
             text: text.into(),
             allow_unsafe,
         });
+    }
+
+    /// Bytes nobody typed, behind everything typed before them.
+    pub fn automatic(&self, bytes: impl Into<Vec<u8>>) {
+        self.send(Request::Automatic(bytes.into()));
     }
 
     pub fn input(&self, bytes: impl Into<Vec<u8>>) {
@@ -445,6 +462,7 @@ impl Drop for Terminal {
 struct Worker {
     id: u64,
     vt: Vt,
+    prompts: prompt::Scanner,
     inbox: Receiver<Request>,
     outbox: Sender<Output>,
     handoff: Arc<Mutex<Handoff>>,
@@ -527,6 +545,11 @@ impl Worker {
         let changed = match request {
             Request::Write(bytes, parsed) => {
                 self.vt.write(&bytes);
+                let (outbox, waker) = (&self.outbox, &self.waker);
+                self.prompts.read(&bytes, |prompt| {
+                    let _ = outbox.send(Output::Event(Event::Prompt(prompt)));
+                    waker();
+                });
                 if !bytes.is_empty() {
                     latency::mark(latency::Stage::Parsed, self.id);
                     self.answered();
@@ -569,17 +592,25 @@ impl Worker {
             }
             Request::Reset => {
                 self.vt.reset();
+                self.prompts.clear();
+                self.out(Output::Event(Event::Prompt(None)));
                 true
             }
             Request::Key(event) => {
-                self.flush();
-                let bytes = self.vt.encode_key(&event);
-                let typed = !bytes.is_empty() && event.action != KeyAction::Release;
-                if typed {
-                    self.await_answer();
+                let bytes = self.encode(&event);
+                self.key(&event, bytes)
+            }
+            Request::KeyWith(event, automatic) => {
+                let bytes = self.encode(&event);
+                if bytes.is_empty() {
+                    self.out(Output::Automatic(automatic));
+                    false
+                } else if bytes == b"\x1b" {
+                    // Behind a bare escape, the sequence would read as alt and a key.
+                    self.key(&event, [automatic, bytes].concat())
+                } else {
+                    self.key(&event, [bytes, automatic].concat())
                 }
-                self.input(bytes);
-                typed && self.typed_answers()
             }
             Request::Mouse(event) => {
                 self.mouse(&event);
@@ -604,6 +635,11 @@ impl Worker {
                 self.await_answer();
                 self.input(bytes);
                 self.typed_answers()
+            }
+            Request::Automatic(bytes) => {
+                self.flush();
+                self.out(Output::Automatic(bytes));
+                false
             }
             Request::Select(event) => {
                 self.vt.select(&event, Instant::now());
@@ -717,6 +753,20 @@ impl Worker {
         for event in events {
             self.out(Output::Event(event));
         }
+    }
+
+    fn encode(&mut self, event: &KeyEvent) -> Vec<u8> {
+        self.flush();
+        self.vt.encode_key(event)
+    }
+
+    fn key(&mut self, event: &KeyEvent, bytes: Vec<u8>) -> bool {
+        let typed = !bytes.is_empty() && event.action != KeyAction::Release;
+        if typed {
+            self.await_answer();
+        }
+        self.input(bytes);
+        typed && self.typed_answers()
     }
 
     fn click(&mut self, events: &[MouseEvent]) -> bool {

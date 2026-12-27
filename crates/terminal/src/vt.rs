@@ -16,6 +16,7 @@ mod images;
 mod link;
 mod select;
 
+use crate::prompt::Prompt;
 use crate::snapshot::{
     ActiveScreen, Cell, CellFlags, Colors, Cursor, CursorStyle, Dirty, Grapheme, Modes, Rgb, Row,
     RowId, Scrollbar, Snapshot, Span, Underline, Width,
@@ -120,6 +121,8 @@ pub enum Event {
     Reset,
     PasteRejected(PasteRejected),
     SizeReportsOn,
+    /// `None` once a repaint or a reset leaves what the program said out of date.
+    Prompt(Option<Prompt>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
