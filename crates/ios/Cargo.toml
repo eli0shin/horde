@@ -70,6 +70,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
     "UIScrollView",
     "UIStepper",
     "UISwipeGestureRecognizer",
+    "UISwitch",
     "UITableView",
     "UITableViewCell",
     "UITableViewController",

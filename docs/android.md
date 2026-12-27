@@ -19,6 +19,7 @@ Back, by gesture, button or the arrow at the top, closes one screen at a time an
 had typed.
 
 - **Font Size** has a − and a + for its half points.
+- **Agent Finished** is a switch; a tap anywhere on its row flips it.
 - **Font** starts with JetBrains Mono, the default: SF Mono can't ship on Android. Add from Files…
   opens Android's file picker, and says so when none of the picked files is a font.
 - **Machines**: a tap connects or reconnects, Edit opens the machine's form, and Delete Machine is

@@ -48,6 +48,7 @@ pub struct Settings {
     pub minimum_contrast: f32,
     pub pane_scrollbars: bool,
     pub copy_on_select: bool,
+    pub finished_notifications: bool,
     pub appearance: Appearance,
     pub theme: String,
     pub colors: BTreeMap<String, String>,
@@ -71,6 +72,7 @@ impl Default for Settings {
             minimum_contrast: 1.0,
             pane_scrollbars: false,
             copy_on_select: true,
+            finished_notifications: true,
             appearance: Appearance::Dark,
             theme: "arctic".into(),
             colors: BTreeMap::new(),
@@ -240,6 +242,7 @@ mod tests {
         assert_eq!(s.minimum_contrast, 1.0);
         assert!(!s.pane_scrollbars);
         assert!(s.copy_on_select);
+        assert!(s.finished_notifications);
         assert_eq!(s.appearance, Appearance::Dark);
         assert_eq!(s.theme, "arctic");
         assert_eq!(s.update_check_minutes, 60.0);

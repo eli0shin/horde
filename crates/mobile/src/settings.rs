@@ -21,6 +21,7 @@ pub enum Act {
     OpenMachines,
     PickFont(String),
     AddFontFiles,
+    FinishedNotifications(bool),
     CopyKey,
     CopySetup,
     Connect(String),
@@ -46,6 +47,7 @@ pub enum Accessory {
     Check,
     Info,
     Stepper { value: f64 },
+    Switch { on: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -152,6 +154,17 @@ pub fn sections(page: &Page, s: &Settings) -> Vec<Section> {
                         ..Row::new("Font Size", Kind::Value(format!("{} pt", short(s.size))))
                     },
                 ],
+            },
+            Section {
+                header: Some("Notifications".into()),
+                footer: Some("Agents that need you, questions and errors show either way.".into()),
+                rows: vec![Row {
+                    accessory: Accessory::Switch {
+                        on: s.finished_notifications,
+                    },
+                    select: Some(Act::FinishedNotifications(!s.finished_notifications)),
+                    ..Row::new("Agent Finished", Kind::Plain)
+                }],
             },
             Section {
                 header: None,
@@ -336,6 +349,7 @@ pub fn opens(act: &Act, s: &State) -> Option<Page> {
 pub fn carry_out(act: &Act, s: &mut State) -> Option<String> {
     match act {
         Act::PickFont(family) => s.mobile_font(Some(family.clone())),
+        Act::FinishedNotifications(on) => s.mobile_finished_notifications(*on),
         Act::CopyKey => return Some(s.mobile()?.key.public.clone()),
         Act::CopySetup => return Some(s.mobile()?.key.authorize.clone()),
         Act::Connect(name) => {
@@ -442,6 +456,7 @@ mod tests {
             font: "SF Mono".into(),
             size: 12.5,
             fonts: vec!["Operator Mono".into(), "SF Mono".into()],
+            finished_notifications: true,
             machines: vec![
                 MachineRow {
                     name: "MacBook".into(),
@@ -472,9 +487,16 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_page_has_font_its_size_and_machines() {
+    fn the_settings_page_has_font_its_size_notifications_and_machines() {
         let page = sections(&Page::Settings, &settings());
-        assert_eq!(titles(&page), [vec!["Font", "Font Size"], vec!["Machines"]]);
+        assert_eq!(
+            titles(&page),
+            [
+                vec!["Font", "Font Size"],
+                vec!["Agent Finished"],
+                vec!["Machines"]
+            ]
+        );
         assert_eq!(page[0].rows[0].kind, Kind::Value("SF Mono".into()));
         assert_eq!(page[0].rows[0].select, Some(Act::OpenFont));
         assert_eq!(page[0].rows[1].kind, Kind::Value("12.5 pt".into()));
@@ -482,7 +504,33 @@ mod tests {
             page[0].rows[1].accessory,
             Accessory::Stepper { value: 12.5 }
         );
-        assert_eq!(page[1].rows[0].kind, Kind::Value("MacBook".into()));
+        assert_eq!(page[2].rows[0].kind, Kind::Value("MacBook".into()));
+    }
+
+    #[test]
+    fn the_finished_notifications_switch_turns_them_off_and_on_and_is_kept() {
+        use herdr_frontend::mobile::Device;
+
+        let folder = Folder::new("finished");
+        let start = || {
+            let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+            Session::start(boot).2
+        };
+        let switch = |s: &State| {
+            let page = sections(&Page::Settings, &s.mobile_settings().unwrap());
+            let row = page[1].rows[0].clone();
+            (row.accessory, row.select.unwrap())
+        };
+        let mut state = start();
+        for on in [true, false] {
+            let (accessory, act) = switch(&state);
+            assert_eq!(accessory, Accessory::Switch { on });
+            assert_eq!(act, Act::FinishedNotifications(!on));
+            carry_out(&act, &mut state);
+            assert_eq!(state.config.settings.finished_notifications, !on);
+            assert_eq!(start().config.settings.finished_notifications, !on);
+        }
+        assert_eq!(switch(&state).0, Accessory::Switch { on: true });
     }
 
     #[test]
@@ -586,7 +634,11 @@ mod tests {
             let json = serde_json::to_string(&page).unwrap();
             assert_eq!(serde_json::from_str::<Page>(&json).unwrap(), page, "{json}");
         }
-        for act in [Act::OpenFont, Act::Connect("Eli's \"Mac\"".into())] {
+        for act in [
+            Act::OpenFont,
+            Act::FinishedNotifications(false),
+            Act::Connect("Eli's \"Mac\"".into()),
+        ] {
             let json = serde_json::to_value(&act).unwrap();
             assert!(json.is_object(), "{json}");
             assert_eq!(serde_json::from_value::<Act>(json).unwrap(), act);

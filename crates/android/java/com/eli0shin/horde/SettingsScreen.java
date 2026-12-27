@@ -23,6 +23,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toolbar;
 
@@ -173,6 +174,13 @@ final class SettingsScreen extends Dialog {
             double step = screen.getDouble("size_step");
             line.addView(button("\u2212", "Smaller", size > screen.getDouble("size_min"), () -> size(size - step)));
             line.addView(button("+", "Larger", size < screen.getDouble("size_max"), () -> size(size + step)));
+        }
+        if (accessory.getString("type").equals("switch")) {
+            Switch toggle = new Switch(getContext());
+            toggle.setChecked(accessory.getJSONObject("value").getBoolean("on"));
+            toggle.setClickable(false);
+            toggle.setFocusable(false);
+            line.addView(toggle);
         }
         if (!row.isNull("info")) {
             String info = row.getJSONObject("info").toString();
