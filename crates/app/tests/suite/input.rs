@@ -104,11 +104,16 @@ fn with(f: impl FnOnce(&mut Mods)) -> Mods {
 }
 
 fn cell(rt: &Runtime<State>, col: u16, row: u16) -> (f32, f32) {
+    cell_in(rt, "pn-1", col, row)
+}
+
+fn cell_in(rt: &Runtime<State>, pane: &str, col: u16, row: u16) -> (f32, f32) {
+    let within = format!("pane-{pane}/");
     let grid = rt
         .elements()
         .into_iter()
-        .find(|e| e.key.as_deref() == Some("screen") && e.path.contains("pane-pn-1/"))
-        .expect("t1's grid");
+        .find(|e| e.key.as_deref() == Some("screen") && e.path.contains(&within))
+        .expect("the pane's grid");
     let face = rt.state.face(2.0);
     let (w, h) = face.cell_pt();
     (
@@ -332,6 +337,71 @@ fn the_input_method_composes_at_the_cursor_and_commits_its_text() {
             .any(|e| e.key.as_deref() == Some("preedit")),
         "the composition is gone"
     );
+}
+
+#[test]
+fn the_input_methods_window_opens_at_the_cursor_of_the_pane_in_use() {
+    let (mut rt, fake, _) = runtime();
+    let is_at = |rt: &Runtime<State>, pane: &str, col: u16, row: u16| {
+        let (x, y) = cell_in(rt, pane, col, row);
+        let [left, top, w, h] = rt.ime_area.expect("a place for the window");
+        let inside = (left..left + w).contains(&x) && (top..top + h).contains(&y);
+        assert!(inside, "{:?} isn't at {x}, {y}", rt.ime_area);
+    };
+    shell(&mut rt, &fake, "$ ");
+    is_at(&rt, "pn-1", 2, 0);
+    program(&mut rt, &fake, b"\x1b[4;9H");
+    is_at(&rt, "pn-1", 8, 3);
+    rt.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
+    frames(&mut rt, 1);
+    is_at(&rt, "pn-1", 8, 3);
+
+    fake.output("t2", b"\x1bc\x1b[3;5H");
+    let (x, y) = rt.find("pane-pn-2").expect("pane 2");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 3);
+    is_at(&rt, "pn-2", 4, 2);
+}
+
+#[test]
+fn the_input_method_is_off_from_ctrl_g_until_the_shortcut_finishes() {
+    let (mut rt, fake, _) = runtime();
+    shell(&mut rt, &fake, "$ ");
+    let ctrl = with(|m| m.ctrl = true);
+    let key = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(1.0 / 60.0);
+    };
+    let at = rt.ime_area;
+    assert!(at.is_some());
+    for (last, mods) in [(Key::Text("l".into()), ctrl), (Key::Escape, NONE)] {
+        key(&mut rt, Key::Text("g".into()), ctrl);
+        assert_eq!(rt.ime_area, None, "before {last:?}");
+        assert_eq!(rt.presented_focus_key(), Some("pane-pn-1"));
+        let pane = rt.state.viewers["t1"].pane.as_ref().unwrap();
+        assert!(pane.focused, "its cursor stays as it was");
+        key(&mut rt, last.clone(), mods);
+        assert_eq!(rt.ime_area, at, "after {last:?}");
+    }
+}
+
+#[test]
+fn a_click_on_the_cursor_reaches_the_program_while_the_input_method_composes() {
+    let (mut rt, fake, _) = runtime();
+    shell(&mut rt, &fake, "$ ");
+    program(&mut rt, &fake, b"\x1b[?1000h\x1b[?1006h");
+    let (x, y) = cell(&rt, 2, 0);
+    for composing in ["", "にほ"] {
+        rt.ime(Ime::Preedit(composing.into(), None, Vec::new()));
+        frames(&mut rt, 1);
+        let from = mark(&fake);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frames(&mut rt, 2);
+        let sent = String::from_utf8(typed(&fake, from)).unwrap();
+        assert!(sent.ends_with("\x1b[<0;3;1M\x1b[<0;3;1m"), "{sent:?}");
+    }
 }
 
 #[test]

@@ -376,6 +376,26 @@ fn cmd_click_on_a_live_terminals_address_peeks_it() {
 }
 
 #[test]
+fn the_input_method_is_off_in_the_peek_from_ctrl_g_until_the_shortcut_finishes() {
+    let (mut rt, fake) = runtime();
+    click(&mut rt, "sub-t20");
+    fake.output("t20", b"\x1bcpeeked text");
+    rt.state.settle();
+    frames(&mut rt, 3);
+    let at = rt.ime_area;
+    assert!(at.is_some());
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    key(&mut rt, Key::Text("g".into()), ctrl);
+    assert_eq!(rt.ime_area, None);
+    key(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.model.peeked(), Some("t20"));
+    assert_eq!(rt.ime_area, at);
+}
+
+#[test]
 fn copy_mode_in_the_peek_runs_in_the_peeked_terminal() {
     let (mut rt, fake) = runtime();
     click(&mut rt, "sub-t20");

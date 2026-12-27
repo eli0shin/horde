@@ -3390,6 +3390,12 @@ impl State {
             .then(|| address.to_owned())
     }
 
+    /// Whether an input method may compose in the terminal in use. On the desktop it would take
+    /// the rest of a shortcut.
+    pub fn composes(&self) -> bool {
+        self.mobile().is_some() || !matches!(self.model.mode(), model::Mode::Prefix { .. })
+    }
+
     pub fn on_ime(s: &mut State, ime: &Ime, tx: &mut Tx) -> bool {
         if matches!(s.model.mode(), model::Mode::Popup(PopupState::Jump(_))) {
             return false;

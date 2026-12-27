@@ -148,7 +148,7 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
     let panes = shown.into_iter().map(|(pane, rect, address)| {
         let viewer = address.as_deref().and_then(|a| s.viewers.get(a));
         let body = match viewer.and_then(|v| v.pane.as_ref()) {
-            Some(terminal) => terminal.view_in(rect.h, &face, &s.look, background),
+            Some(terminal) => terminal.view_in(rect.h, s.composes(), &face, &s.look, background),
             None => el().key(pane_key(&pane)).w_full().h_full().fill(background),
         };
         let bars = address.as_deref().map(|a| {
