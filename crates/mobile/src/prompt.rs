@@ -1,19 +1,14 @@
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::ops::Range;
 
 use herdr_frontend::State;
+use herdr_frontend::state::typing::{Edit, Known, units};
 use herdr_frontend::state::{Answer, Seen};
 use rune::Runtime;
 use terminal::Prompt;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::session;
-
-/// Pi sends 256 UTF-16 units of each side of the cursor, less half of a character cut in two.
-const CUT: usize = 255;
-/// The least of a line's end that says it's the same line.
-const ENOUGH: usize = 32;
 
 const BACKSPACE: char = '\u{8}';
 
@@ -51,102 +46,6 @@ struct Open {
     heard: Prompt,
     /// `None` while Pi's text isn't what was expected.
     known: Option<Known>,
-}
-
-struct Known {
-    confirmed: Line,
-    unconfirmed: VecDeque<Edit>,
-    line: Line,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Edit {
-    Type(char),
-    Backspace,
-    Return,
-}
-
-#[derive(Clone, Debug, Default)]
-struct Line {
-    before: String,
-    after: String,
-    /// The line may go on to the left of `before`.
-    cut: bool,
-}
-
-impl Line {
-    fn of(prompt: &Prompt) -> Line {
-        Line {
-            before: prompt.before.clone(),
-            after: prompt.after.clone(),
-            cut: units(&prompt.before) >= CUT,
-        }
-    }
-
-    fn edit(&mut self, edit: Edit) {
-        match edit {
-            Edit::Type(c) => self.before.push(c),
-            Edit::Backspace => {
-                let last = self.before.grapheme_indices(true).next_back();
-                self.before.truncate(last.map_or(0, |(at, _)| at));
-            }
-            Edit::Return => *self = Line::default(),
-        }
-    }
-
-    fn is(&self, prompt: &Prompt) -> bool {
-        let (ours, theirs) = (self.before.as_str(), prompt.before.as_str());
-        let same = ours == theirs
-            || units(theirs) >= CUT && ours.ends_with(theirs)
-            || self.cut && units(ours) >= ENOUGH && theirs.ends_with(ours);
-        same && self.after == prompt.after
-    }
-
-    /// Pi says so too, a moment later.
-    fn raw(&self) -> bool {
-        let line = self.before.trim_start();
-        let command =
-            line.starts_with('!') || line.starts_with('/') && !line.contains(char::is_whitespace);
-        let word = line.rsplit(char::is_whitespace).next().unwrap_or(line);
-        let file = word.trim_start_matches(['(', '[', '{', '<', '`']);
-        command && !self.cut || file.starts_with('@')
-    }
-}
-
-impl Known {
-    fn new(prompt: &Prompt) -> Known {
-        let line = Line::of(prompt);
-        Known {
-            confirmed: line.clone(),
-            unconfirmed: VecDeque::new(),
-            line,
-        }
-    }
-
-    fn edit(&mut self, edit: Edit) {
-        self.line.edit(edit);
-        self.unconfirmed.push_back(edit);
-    }
-
-    fn confirm(&mut self, prompt: &Prompt) -> bool {
-        let mut line = self.confirmed.clone();
-        let mut edits = self.unconfirmed.iter();
-        let mut done = 0;
-        while !line.is(prompt) {
-            let Some(&edit) = edits.next() else {
-                return false;
-            };
-            line.edit(edit);
-            done += 1;
-        }
-        self.unconfirmed.drain(..done);
-        self.confirmed = line;
-        true
-    }
-}
-
-fn units(text: &str) -> usize {
-    text.encode_utf16().count()
 }
 
 /// The byte where UTF-16 offset `at` falls, unless it's past the end or inside a character.
@@ -309,7 +208,7 @@ impl Field {
                 .and_then(|o| o.known)
                 .filter(|known| !stopped || known.unconfirmed.is_empty());
             if let Some(expected) = &mut known {
-                if strayed || changed && !expected.confirm(seen.prompt) {
+                if strayed || changed && expected.confirm(seen.prompt).is_none() {
                     known = None;
                     ask = seen.answer != Answer::Awaited;
                 }
@@ -369,6 +268,7 @@ pub fn turn(field: &RefCell<Field>, rt: &mut Runtime<State>, keyboard: bool) -> 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::sync::Arc;
 
     use base64::Engine;
@@ -380,6 +280,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    mod drawn;
 
     const PI: &str = "t1";
     const SHELL: &str = "t2";
@@ -414,6 +316,8 @@ mod tests {
         questions: usize,
         shell: Vec<u8>,
         news: Vec<News>,
+        /// Whether Pi draws its prompt too, after it says what's in it.
+        draws: bool,
     }
 
     fn running(address: &str, pid: i32) -> herdr_proto::Terminal {
@@ -468,6 +372,7 @@ mod tests {
                 questions: 0,
                 shell: Vec::new(),
                 news: Vec::new(),
+                draws: false,
             };
             phone.focus(PI);
             phone.wait();
@@ -525,9 +430,14 @@ mod tests {
                 && let Some(at) = bytes.windows(7).position(|w| w == b"\x1b]7173;")
             {
                 let (key, question) = bytes.split_at(at);
+                let end = question.windows(2).position(|w| w == b"\x1b\\").unwrap() + 2;
+                let (question, escape) = question.split_at(end);
                 self.pi_hears(Out::Input(key.to_vec()));
                 if !self.suspended {
                     self.pi_hears(Out::Automatic(question.to_vec()));
+                }
+                if !escape.is_empty() {
+                    self.pi_hears(Out::Input(escape.to_vec()));
                 }
                 return;
             }
@@ -611,8 +521,12 @@ mod tests {
                 ),
                 false => format!("\x1b]7173;pid={PID}:focus=0:ack={}\x1b\\", self.ack),
             };
-            self.down
-                .push_back((self.now + self.lag, message.into_bytes()));
+            let due = self.now + self.lag;
+            self.down.push_back((due, message.into_bytes()));
+            if self.draws {
+                let frame = drawn::frame(self, &self.before, &self.after);
+                self.down.push_back((due + 1, frame));
+            }
         }
 
         fn pi_has(&mut self, before: &str, after: &str) {

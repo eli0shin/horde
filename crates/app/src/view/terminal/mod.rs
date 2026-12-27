@@ -22,6 +22,8 @@ use self::rows::RowCache;
 pub struct TerminalPane {
     pub key: String,
     pub snapshot: Snapshot,
+    /// `snapshot` with letters its program doesn't show yet.
+    guessed: Option<Snapshot>,
     pub focused: bool,
     pub padding: Padding,
     pub preedit: Option<String>,
@@ -39,6 +41,7 @@ impl TerminalPane {
         TerminalPane {
             key: key.into(),
             snapshot,
+            guessed: None,
             focused: false,
             padding: Padding::default(),
             preedit: None,
@@ -54,6 +57,31 @@ impl TerminalPane {
 
     pub fn show(&mut self, snapshot: Snapshot) {
         self.snapshot = snapshot;
+    }
+
+    /// Draws `row` in place of its own, with the cursor in its column.
+    pub fn guess(&mut self, row: Option<(u16, Row, u16)>) -> bool {
+        let Some((y, row, col)) = row else {
+            return self.guessed.take().is_some();
+        };
+        let at = usize::from(y);
+        let old = self.guessed.as_ref();
+        let kept = old.and_then(|old| old.screen.get(at)).cloned();
+        let kept = kept.filter(|kept| **kept == row);
+        let changed = kept.is_none();
+        if !changed && old.is_some_and(|old| old.generation == self.snapshot.generation) {
+            return false;
+        }
+        let mut guessed = self.snapshot.clone();
+        guessed.screen[at] = kept.unwrap_or_else(|| Arc::new(row));
+        guessed.cursor.position = Some((col, y));
+        self.guessed = Some(guessed);
+        changed
+    }
+
+    /// What's drawn, which may be ahead of `snapshot`.
+    pub fn drawn(&self) -> &Snapshot {
+        self.guessed.as_ref().unwrap_or(&self.snapshot)
     }
 
     pub fn rows_built(&self) -> usize {
@@ -119,7 +147,7 @@ impl TerminalPane {
         under: Color,
         whole: bool,
     ) -> El {
-        let snapshot = &self.snapshot;
+        let snapshot = self.drawn();
         let cursor_focused = focused || snapshot.copy.is_some();
         let (cell_w, cell_h) = face.cell_pt();
         let (grid_w, grid_h) = (
@@ -213,7 +241,7 @@ impl TerminalPane {
         if !focused {
             return None;
         }
-        let snapshot = &self.snapshot;
+        let snapshot = self.drawn();
         let (col, row) = snapshot.cursor.position?;
         let (cell_w, cell_h) = face.cell_pt();
         let (x, y) = (f32::from(col) * cell_w, f32::from(row) * cell_h);

@@ -164,16 +164,20 @@ pub struct Row {
 
 impl Row {
     pub fn text(&self) -> String {
-        let mut text = String::with_capacity(self.cells.len());
-        for cell in &self.cells {
-            match cell.width {
-                Width::SpacerTail | Width::SpacerHead => {}
-                Width::Narrow | Width::Wide if cell.text.is_empty() => text.push(' '),
-                Width::Narrow | Width::Wide => text.push_str(cell.text.as_str()),
-            }
-        }
-        text
+        text_of(&self.cells)
     }
+}
+
+pub fn text_of(cells: &[Cell]) -> String {
+    let mut text = String::with_capacity(cells.len());
+    for cell in cells {
+        match cell.width {
+            Width::SpacerTail | Width::SpacerHead => {}
+            Width::Narrow | Width::Wide if cell.text.is_empty() => text.push(' '),
+            Width::Narrow | Width::Wide => text.push_str(cell.text.as_str()),
+        }
+    }
+    text
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -231,6 +235,10 @@ impl CellFlags {
 
     pub const fn contains(self, other: CellFlags) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    pub const fn without(self, other: CellFlags) -> CellFlags {
+        CellFlags(self.0 & !other.0)
     }
 
     pub const fn is_empty(self) -> bool {

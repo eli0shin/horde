@@ -1794,6 +1794,7 @@ dependencies = [
  "serde_json",
  "skrifa",
  "terminal",
+ "unicode-segmentation",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
