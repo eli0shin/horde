@@ -33,6 +33,7 @@ DISCARD = f"DELETE {EDITS}/ID"
 DRAFT_APP = "Only releases with status draft may be created on draft app."
 # What Play does with a call it doesn't answer properly.
 IGNORED, DONE, DROPPED = "ignored", "done", "done, and the connection drops"
+CUT_OFF = "done, and the connection drops in the middle of the error"
 
 
 class Play(HTTPServer):
@@ -100,6 +101,8 @@ class Handler(BaseHTTPRequestHandler):
             answer = self.sign_in(body) if call == "POST /token" else self.edit(call, edit and int(edit[0]), body)
         if outage == DROPPED:
             self.close_connection = True
+        elif outage == CUT_OFF:
+            self.reply(503, {"error": {"message": "The service is"}}, missing=20)
         elif outage:
             self.reply(503, {"error": {"message": "The service is currently unavailable."}})
         else:
@@ -116,10 +119,10 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = do_POST = do_PUT = do_DELETE = answer
 
-    def reply(self, status, value):
+    def reply(self, status, value, missing=0):
         body = b"" if value is None else json.dumps(value).encode()
         self.send_response(status)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(body) + missing))
         self.end_headers()
         self.wfile.write(body)
 
@@ -156,7 +159,7 @@ class PlayUpload(unittest.TestCase):
 
     def test_an_outage_at_any_step_releases_the_bundle_once(self):
         for call in (INSERT, UPLOAD, TRACK, COMMIT):
-            for outage in ([IGNORED], [DONE], [DROPPED], [IGNORED, IGNORED, DONE]):
+            for outage in ([IGNORED], [DONE], [DROPPED], [CUT_OFF], [IGNORED, IGNORED, DONE]):
                 with self.subTest(call=call, outage=outage):
                     server = self.serve(outages={call: outage})
                     self.assertEqual(play.upload("a-token", b"a bundle"), (42, "completed"))
@@ -224,7 +227,8 @@ class PlayUpload(unittest.TestCase):
         decoded = json.loads(base64.urlsafe_b64decode(claims + "=="))
         self.assertEqual((decoded["iss"], decoded["scope"]), ("ci@horde.test", play.SCOPE))
         self.assertEqual(
-            base64.urlsafe_b64decode(signature + "=="), play.sign(account["private_key"], f"{header}.{claims}".encode())
+            base64.urlsafe_b64decode(signature + "=="),
+            play.sign(account["private_key"], f"{header}.{claims}".encode()),
         )
 
     def test_anything_but_a_service_account_key_is_refused_without_showing_it(self):

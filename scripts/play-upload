@@ -55,9 +55,13 @@ def send(method, url, *, token=None, body=None, content_type="application/json",
         with urllib.request.urlopen(call, timeout=timeout) as response:
             answer = response.read()
     except urllib.error.HTTPError as e:
+        failure = Unavailable if e.code >= 500 or e.code in (409, 429) else PlayError
         with e:
-            failure = Unavailable if e.code >= 500 or e.code in (409, 429) else PlayError
-            raise failure(f"HTTP {e.code}: {error_message(e.read())}") from None
+            try:
+                message = error_message(e.read())
+            except (OSError, http.client.HTTPException):
+                message = e.reason
+        raise failure(f"HTTP {e.code}: {message}") from None
     except (OSError, http.client.HTTPException) as e:
         raise Unavailable(f"no answer from {urllib.parse.urlsplit(url).netloc}: {e}") from None
     return json.loads(answer) if answer.strip() else {}
@@ -151,7 +155,9 @@ class Edit:
             try:
                 released = Edit(self.token).released(code)
             except PlayError:
-                raise PlayError(f"{e}\nThe release may be out: look in Play Console before running this again.") from None
+                raise PlayError(
+                    f"{e}\nThe release may be out: look in Play Console before running this again."
+                ) from None
             if not released:
                 raise
 
