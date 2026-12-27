@@ -100,12 +100,8 @@ fn play(rt: &mut Runtime<State>, steps: &[Step]) {
 }
 
 #[test]
-fn on_a_slow_connection_only_the_size_it_ends_at_is_sent() {
-    for (what, steps) in [
-        ("turning", &TURNING[..]),
-        ("unfolding", &UNFOLDING),
-        ("the keyboard", &KEYBOARD_UP),
-    ] {
+fn turning_and_unfolding_on_a_slow_connection_send_only_the_size_they_end_at() {
+    for (what, steps) in [("turning", &TURNING[..]), ("unfolding", &UNFOLDING)] {
         let (mut rt, fake) = phone(CELLULAR);
         let from = fake.sent_to("t1").len();
         play(&mut rt, steps);
@@ -116,6 +112,41 @@ fn on_a_slow_connection_only_the_size_it_ends_at_is_sent() {
         frames(&mut rt, 60);
         assert_eq!(sent_sizes(&fake, "t1", from), [end], "{what}: and no more");
     }
+}
+
+#[test]
+fn the_keyboards_size_is_sent_at_once_and_of_more_after_it_only_the_last() {
+    let (mut rt, fake) = phone(CELLULAR);
+    let from = fake.sent_to("t1").len();
+    sized(&mut rt, PHONE, 216.0);
+    frames(&mut rt, 2);
+    let first = grid(&rt, "t1");
+    assert_eq!(sent_sizes(&fake, "t1", from), [first]);
+    play(&mut rt, &KEYBOARD_UP);
+    assert_eq!(sent_sizes(&fake, "t1", from), [first], "still changing");
+    frames(&mut rt, HOLD_FRAMES);
+    let up = grid(&rt, "t1");
+    assert_eq!(sent_sizes(&fake, "t1", from), [first, up]);
+    frames(&mut rt, 60);
+    sized(&mut rt, PHONE, 0.0);
+    frames(&mut rt, 2);
+    let down = grid(&rt, "t1");
+    assert_eq!(sent_sizes(&fake, "t1", from), [first, up, down]);
+}
+
+#[test]
+fn a_size_soon_after_coming_back_holds() {
+    let (mut rt, fake) = phone(CELLULAR);
+    rt.state.pause();
+    rt.state.resume();
+    frames(&mut rt, 2);
+    let back = grid(&rt, "t1");
+    let from = fake.sent_to("t1").len();
+    play(&mut rt, &KEYBOARD_UP);
+    assert_eq!(sent_sizes(&fake, "t1", from), [], "still changing");
+    frames(&mut rt, HOLD_FRAMES);
+    assert_ne!(grid(&rt, "t1"), back);
+    assert_eq!(sent_sizes(&fake, "t1", from), [grid(&rt, "t1")]);
 }
 
 #[test]
@@ -134,10 +165,10 @@ fn on_a_fast_connection_a_size_is_sent_at_once() {
 }
 
 #[test]
-fn a_keyboard_put_away_before_its_size_was_sent_sends_nothing() {
+fn turning_back_before_the_size_was_sent_sends_nothing() {
     let (mut rt, fake) = phone(CELLULAR);
     let from = fake.sent_to("t1").len();
-    play(&mut rt, &[(PHONE, 336.0), (PHONE, 0.0)]);
+    play(&mut rt, &[((PHONE.1, PHONE.0), 0.0), (PHONE, 0.0)]);
     frames(&mut rt, 60);
     assert_eq!(sent_sizes(&fake, "t1", from), []);
 }
@@ -146,7 +177,7 @@ fn a_keyboard_put_away_before_its_size_was_sent_sends_nothing() {
 fn letters_typed_while_a_size_holds_go_out_at_once() {
     let (mut rt, fake) = phone(CELLULAR);
     let from = fake.sent_to("t1").len();
-    sized(&mut rt, PHONE, 336.0);
+    sized(&mut rt, (PHONE.1, PHONE.0), 0.0);
     frames(&mut rt, 2);
     rt.key(KeyEvent {
         key: Key::Text("x".into()),

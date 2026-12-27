@@ -58,7 +58,7 @@ pub const HISTORY: u64 = 2000;
 
 pub const RESIZE_EVERY: f64 = 0.025;
 
-/// How long a new size holds before a slow connection carries it: each one is a whole redraw.
+/// How long the last of several sizes holds before a slow connection carries it.
 pub const HOLDS_FOR: f64 = 0.1;
 
 /// The shortest round trip on which a size waits to hold.
@@ -116,8 +116,10 @@ pub struct Viewer {
     told_grid: Option<GridSize>,
     sized: bool,
     resized_at: f64,
-    /// The grid its pane has on screen, and since when. The first is as if it always had it.
+    /// The grid its pane has on screen, and since when.
     fits: Option<(GridSize, f64)>,
+    /// More sizes are likely on their way.
+    settling: bool,
     reasserts: Vec<f64>,
     moved: bool,
     focus_sent: bool,
@@ -172,16 +174,18 @@ impl Viewer {
         }
     }
 
-    fn fits(&mut self, grid: GridSize, now: f64) {
-        self.fits = match self.fits {
-            Some((held, since)) if held == grid => Some((held, since)),
-            Some(_) => Some((grid, now)),
-            None => Some((grid, f64::NEG_INFINITY)),
-        };
+    fn fits(&mut self, grid: GridSize, turning: bool, now: f64) {
+        match self.fits {
+            Some((held, _)) if held == grid => return,
+            Some(_) => self.settling |= turning || now < self.resized_at + HOLDS_FOR,
+            None => {}
+        }
+        self.fits = Some((grid, now));
     }
 
-    fn holds_from(&self) -> f64 {
-        self.fits.map_or(f64::NEG_INFINITY, |(_, since)| since) + HOLDS_FOR
+    fn settles_at(&self) -> Option<f64> {
+        let (_, since) = self.fits.filter(|_| self.settling)?;
+        Some(since + HOLDS_FOR)
     }
 
     fn show(&mut self, snapshot: terminal::Snapshot) {
@@ -474,6 +478,8 @@ pub struct State {
     column: Option<Area>,
     peek_area: Option<Area>,
     window_points: (f32, f32),
+    fitted_window: (f32, f32),
+    turned_at: f64,
     window_active: bool,
     in_use: Option<String>,
     prompts: prompt::Prompts,
@@ -663,6 +669,8 @@ impl State {
             column: None,
             peek_area: None,
             window_points: crate::SIZE,
+            fitted_window: crate::SIZE,
+            turned_at: f64::NEG_INFINITY,
             window_active: true,
             in_use: None,
             prompts: prompt::Prompts::default(),
@@ -2413,7 +2421,10 @@ impl State {
                 viewer.attach = Attach::Attaching;
                 viewer.taken.clear();
                 let params = match claim {
-                    Some(grid) => viewer.claim_params(grid, cell, &display),
+                    Some(grid) => {
+                        viewer.resized_at = self.now;
+                        viewer.claim_params(grid, cell, &display)
+                    }
                     None => {
                         viewer.resize_to(viewer.core, cell);
                         viewer.attach_params(&display)
@@ -2489,6 +2500,7 @@ impl State {
             sized: false,
             resized_at: f64::NEG_INFINITY,
             fits: None,
+            settling: false,
             reasserts: Vec::new(),
             moved: false,
             focus_sent: false,
@@ -2600,10 +2612,18 @@ impl State {
                 Some((a, grid))
             })
             .collect();
+        if self.fitted_window != self.window_points {
+            self.fitted_window = self.window_points;
+            self.turned_at = now;
+        }
+        let turning = now < self.turned_at + HOLDS_FOR;
         for (address, viewer) in &mut self.viewers {
             match shown.iter().find(|(a, _)| a == address) {
-                Some((_, grid)) => viewer.fits(*grid, now),
-                None => viewer.fits = None,
+                Some((_, grid)) => viewer.fits(*grid, turning, now),
+                None => {
+                    viewer.fits = None;
+                    viewer.settling = false;
+                }
             }
         }
         shown.retain(|(a, _)| {
@@ -2632,12 +2652,10 @@ impl State {
             }
             if viewer.told_grid != Some(grid) {
                 let redraws = (viewer.vt.0, viewer.vt.1) != (grid.columns, grid.rows);
-                let due = if slow && redraws {
-                    viewer.holds_from()
-                } else if viewer.told_grid.is_some() {
-                    viewer.resized_at + RESIZE_EVERY
-                } else {
-                    f64::NEG_INFINITY
+                let due = match viewer.settles_at() {
+                    Some(at) if slow && redraws => at,
+                    _ if viewer.told_grid.is_some() => viewer.resized_at + RESIZE_EVERY,
+                    _ => f64::NEG_INFINITY,
                 };
                 if now < due {
                     self.ui.wake = Some(self.ui.wake.map_or(due, |w| w.min(due)));
@@ -2658,7 +2676,10 @@ impl State {
                     viewer.told_grid = Some(grid);
                     viewer.moved = false;
                     viewer.resized_at = now;
+                    viewer.settling = false;
                 }
+            } else {
+                viewer.settling = false;
             }
         }
         for claim in claims {
