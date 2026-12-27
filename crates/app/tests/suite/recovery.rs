@@ -442,6 +442,7 @@ fn a_connection_that_goes_dead_is_replaced_in_seconds_with_the_letters_typed_mea
     until(&mut rt, "the silence to be noticed", |rt| rt.state.waiting);
     assert!(died.elapsed() < Duration::from_secs(6));
     type_text(&mut rt, "kept\r");
+    until(&mut rt, "it to be replaced", |rt| rt.state.reconnecting());
     until(&mut rt, "the letters to arrive", |rt| {
         screen(rt, &address).contains("kept")
     });
@@ -450,6 +451,7 @@ fn a_connection_that_goes_dead_is_replaced_in_seconds_with_the_letters_typed_mea
         "took {:?}",
         died.elapsed()
     );
+    assert!(!rt.state.reconnecting());
     assert_eq!(screen(&rt, &address).matches("kept").count(), 1);
     assert_eq!(toasts(&rt), [""; 0]);
     assert_eq!(proxy.wire.dials.load(Ordering::SeqCst), 2);
@@ -466,14 +468,16 @@ fn a_connection_that_comes_back_first_is_kept_with_every_letter() {
     type_text(&mut rt, "be");
     until(&mut rt, "the silence to be noticed", |rt| rt.state.waiting);
     type_text(&mut rt, "fore\r");
-    until(&mut rt, "a second connection", |_| {
-        proxy.wire.dials.load(Ordering::SeqCst) >= 2
+    until(&mut rt, "a second connection", |rt| {
+        proxy.wire.dials.load(Ordering::SeqCst) >= 2 && rt.state.reconnecting()
     });
     proxy.wire.stalled.store(false, Ordering::SeqCst);
     until(&mut rt, "every letter", |rt| {
         screen(rt, &address).contains("before")
     });
-    until(&mut rt, "typing to go straight out", |rt| !rt.state.waiting);
+    until(&mut rt, "typing to go straight out", |rt| {
+        !rt.state.waiting && !rt.state.reconnecting()
+    });
     assert_eq!(screen(&rt, &address).matches("before").count(), 1);
     assert_eq!(toasts(&rt), [""; 0]);
 }

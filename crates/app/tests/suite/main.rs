@@ -38,6 +38,7 @@ mod peek;
 mod popups;
 mod question_links;
 mod questions;
+mod reconnecting;
 mod recovery;
 mod remote_machine;
 mod resize_redraw;

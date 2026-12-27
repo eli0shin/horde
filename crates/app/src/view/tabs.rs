@@ -8,6 +8,7 @@ use crate::mobile::{TabGesture, TabTouch};
 use crate::state::tab_key;
 use crate::view::icons::{CLOSE, MONITOR, SERVER};
 use crate::view::shell::{program_icon, top_bar};
+use crate::view::sidebar::hex;
 use crate::view::spinner;
 use crate::view::wheel::{self, Axis};
 
@@ -23,6 +24,8 @@ const MARK: f32 = 12.0;
 const DOT: f32 = 6.0;
 const EDGE: f32 = 10.0;
 const MACHINE_PAD: f32 = 6.0;
+/// iOS's orange, as the dot in Settings.
+const ORANGE: &str = "#FF9F0A";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PillOf(String);
@@ -262,16 +265,32 @@ fn machine(s: &State, space: &Space) -> El {
         Some(machine) => (&SERVER, machine.to_owned()),
         None => (&MONITOR, s.model.local_name().to_owned()),
     };
-    row()
+    let word = |key: &str, word: String| {
+        text(word)
+            .key(key.to_owned())
+            .font(s.ui_font(MACHINE_TEXT, 400.0))
+            .color(c.muted)
+    };
+    let name = word("tab-machine-name", name);
+    let machine = row()
         .key("tab-machine")
         .px(MACHINE_PAD)
         .gap(6.0)
-        .items_center()
-        .child(icon(glyph, 13.0).color(c.muted))
+        .items_center();
+    let glyph = icon(glyph, 13.0).color(c.muted);
+    if !s.reconnecting() {
+        return machine.child(glyph).child(name);
+    }
+    machine
+        .shrink()
         .child(
-            text(name)
-                .key("tab-machine-name")
-                .font(s.ui_font(MACHINE_TEXT, 400.0))
-                .color(c.muted),
+            el().key("tab-reconnecting-dot")
+                .size(DOT, DOT)
+                .radius(DOT / 2.0)
+                .fill(hex(ORANGE)),
         )
+        .child(word("tab-reconnecting", "reconnecting".to_owned()))
+        .child(glyph)
+        // So a long one leaves the tabs some room.
+        .child(name.max_w(s.model.geometry().area.w / 4.0).truncate())
 }
