@@ -31,7 +31,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn of(prompt: &Prompt) -> Line {
+    pub(super) fn of(prompt: &Prompt) -> Line {
         Line {
             before: prompt.before.clone(),
             after: prompt.after.clone(),
@@ -60,9 +60,18 @@ impl Line {
 
     /// Pi says so too, a moment later.
     pub(super) fn raw(&self) -> bool {
+        self.raw_word() || self.shell()
+    }
+
+    /// Whether Pi runs all of it as a shell command.
+    pub(super) fn shell(&self) -> bool {
+        self.before.trim_start().starts_with('!') && !self.cut
+    }
+
+    /// Whether it ends in a command or a file, which a space ends.
+    pub(super) fn raw_word(&self) -> bool {
         let line = self.before.trim_start();
-        let command =
-            line.starts_with('!') || line.starts_with('/') && !line.contains(char::is_whitespace);
+        let command = line.starts_with('/') && !line.contains(char::is_whitespace);
         let word = line.rsplit(char::is_whitespace).next().unwrap_or(line);
         let file = word.trim_start_matches(['(', '[', '{', '<', '`']);
         command && !self.cut || file.starts_with('@')
@@ -126,6 +135,10 @@ impl Own {
     pub fn line(&self) -> Option<&Line> {
         let hidden = self.broken && self.typed.before.is_empty();
         (!hidden).then_some(&self.typed)
+    }
+
+    pub fn has_a_space(&self) -> bool {
+        self.typed.before.contains(char::is_whitespace)
     }
 
     /// Whether `prompt` has all of it.

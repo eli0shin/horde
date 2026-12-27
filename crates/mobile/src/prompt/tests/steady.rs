@@ -251,6 +251,73 @@ fn a_late_report_doesnt_say_what_the_word_typed_now_is() {
 }
 
 #[test]
+fn a_space_ends_a_command_or_a_file_whatever_was_pressed_before_it() {
+    for lag in [1, 12, 30, 60] {
+        for pause in [0, 2 * lag + 5] {
+            let case = format!("lag {lag}, pause {pause}");
+            let mut phone = Phone::new(lag);
+            phone.pi_has("so ", "");
+            press(&mut phone, Key::Left);
+            press(&mut phone, Key::Left);
+            phone.writes("@a");
+            (0..pause).for_each(|_| phone.frame());
+            phone.writes(" teh build adn it ");
+            phone.wait();
+            assert_eq!(phone.before, "so @a the build and it ", "{case}");
+
+            for start in ["see @src", "/mod"] {
+                let mut phone = Phone::new(lag);
+                phone.writes(start);
+                (0..pause).for_each(|_| phone.frame());
+                phone.ctrl('e');
+                phone.writes("teh teh ");
+                phone.does(Field::delete);
+                phone.writes("adn it ");
+                phone.wait();
+                let whole = format!("{start}teh theadn it ");
+                assert_eq!(phone.before, whole, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_space_taken_back_leaves_the_file_a_file() {
+    let mut phone = Phone::new(260);
+    phone.writes("see @src");
+    phone.ctrl('e');
+    phone.types(" \u{8}");
+    phone.writes("teh ");
+    assert_eq!(phone.text(), "teh ");
+}
+
+#[test]
+fn a_shell_command_stays_one_through_its_spaces_and_other_keys() {
+    for lag in [1, 30, 60] {
+        let mut phone = Phone::new(lag);
+        phone.raw = true;
+        phone.writes("!gti ");
+        phone.ctrl('e');
+        phone.writes("teh teh ");
+        phone.wait();
+        assert_eq!(phone.before, "!gti teh teh ", "lag {lag}");
+
+        for line in ["!cat ", "its second line "] {
+            let mut phone = Phone::new(lag);
+            phone.raw = true;
+            phone.pi_has(line, "");
+            press(&mut phone, Key::Left);
+            press(&mut phone, Key::Left);
+            phone.writes("@a");
+            (0..2 * lag + 5).for_each(|_| phone.frame());
+            phone.writes(" teh teh ");
+            phone.wait();
+            assert_eq!(phone.before, format!("{line}@a teh teh "), "lag {lag}");
+        }
+    }
+}
+
+#[test]
 fn return_ends_a_command_only_pi_knew_of() {
     let mut phone = Phone::new(20);
     phone.raw = true;
