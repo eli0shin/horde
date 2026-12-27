@@ -11,9 +11,10 @@ inputs:
     required: true
   save-cache:
     description: >
-      Whether this job saves the Cargo cache, when it passes. A PR restores its own, else main's. A
-      cache is saved once per Cargo.lock, so a run that stops before everything compiled must not save
-      one; a job that can fail after its last compile sets CACHE_ON_FAILURE=true there.
+      Whether this job saves the Cargo cache, when it passes. A PR restores its own, else main's, and
+      saves one only when its third-party dependencies aren't main's. A cache is saved once per
+      Cargo.lock, so a run that stops before everything compiled must not save one; a job that can
+      fail after its last compile sets CACHE_ON_FAILURE=true there.
     default: "true"
 
 runs:
@@ -29,23 +30,14 @@ runs:
           [[ $toolchain == "$pinned" ]] || rustup toolchain uninstall "$toolchain"
         done
         rustup show
-    # rust-cache's key takes in each crate's manifest, so without this every feature or dependency
-    # a crate turns on saves gigabytes again, for the one crate that has to be built again.
-    - name: manifests that say nothing of features
+    - name: dependencies of its own
+      id: own
+      if: github.event_name == 'pull_request' && inputs.save-cache == 'true'
       shell: bash
       run: |
-        for manifest in crates/*/Cargo.toml; do
-          mkdir -p "$RUNNER_TEMP/manifests/$(dirname "$manifest")"
-          mv "$manifest" "$RUNNER_TEMP/manifests/$manifest"
-          printf '[package]\nname = "%s"\nedition = "2024"\n' "$(basename "$(dirname "$manifest")")" > "$manifest"
-        done
+        git fetch --quiet --no-tags --depth=2 origin "$GITHUB_SHA"
+        echo "dependencies=$(scripts/own-dependencies "$GITHUB_SHA")" | tee -a "$GITHUB_OUTPUT"
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ inputs.cache }}
-        save-if: ${{ inputs.save-cache == 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
-    - name: the manifests again
-      shell: bash
-      run: |
-        cp -Rp "$RUNNER_TEMP/manifests/crates/." crates/
-        rm -r "$RUNNER_TEMP/manifests"
-        git diff --exit-code -- crates
+        save-if: ${{ inputs.save-cache == 'true' && (github.ref == 'refs/heads/main' || steps.own.outputs.dependencies == 'true') }}

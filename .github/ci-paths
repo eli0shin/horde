@@ -4,6 +4,7 @@ app = linux linux-e2e macos macos-e2e ios darwin android
 .github/actions/**                                  all
 .github/ci-paths                                    all
 scripts/ci-affected                                 all
+scripts/own-dependencies                            all
 
 .github/workflows/changeset-check.yml               none
 .github/workflows/package-android.yml               none
