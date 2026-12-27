@@ -453,6 +453,30 @@ fn a_withdrawn_questions_links_still_open() {
     let at = (at.0 + 18.0, at.1 + 4.0);
     click(&mut rt, at);
     assert_eq!(rt.take_url_requests(), ["https://b.dev/n"]);
+
+    let waits = |rt: &Runtime<State>| {
+        assert!(showing(rt));
+        assert_eq!(shown(rt).as_deref(), Some("q1"));
+        assert!(rt.find("withdrawn").is_some(), "with the reason");
+        assert_eq!(rt.state.answer.text, "half", "and the unsent draft");
+    };
+    notes_open(&mut rt, &fake, HERE);
+    file_in_front(&rt, HERE);
+    fake.update(fixtures::agent(
+        "t10",
+        "claude",
+        herdr_proto::StatusState::Idle,
+        "news meanwhile",
+    ));
+    frames(&mut rt, 3);
+    act(&mut rt, model::Action::PaneClose);
+    waits(&rt);
+
+    let at = context(&rt, "t13");
+    cmd_click(&mut rt, at);
+    assert_eq!(rt.state.model.peeked(), Some("t13"));
+    act(&mut rt, model::Action::ClosePeek);
+    waits(&rt);
 }
 
 #[test]

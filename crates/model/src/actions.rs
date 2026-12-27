@@ -965,7 +965,7 @@ impl Model {
         self.mode.popup().and_then(PopupState::popup) == Some(Popup::Questions)
     }
 
-    pub(crate) fn open_questions(&mut self, target: Target, fx: &mut Effects) {
+    fn open_questions(&mut self, target: Target, fx: &mut Effects) {
         if self.questions_showing() {
             self.questions.select(&target);
             if let Mode::Popup(PopupState::List(list)) = &mut self.mode {
@@ -994,8 +994,18 @@ impl Model {
             file: pane.to_owned(),
             on_file: true,
         });
-        self.questions.close();
         self.close_mode(fx);
+    }
+
+    pub(crate) fn reopen_question(&mut self, key: questions::Key, fx: &mut Effects) {
+        if self.questions.held().is_some_and(|h| h.asking.key == key) {
+            self.question_behind = None;
+            self.open_popup(PopupState::List(ListPopup::new(Popup::Questions)), fx);
+            let lookups = self.questions.lookups();
+            self.look_up_questions(lookups, fx);
+        } else if self.questions.open().iter().any(|a| a.key == key) {
+            self.open_questions(Target::Question(key), fx);
+        }
     }
 
     pub fn question_waits_behind_a_file(&self) -> bool {
@@ -1019,9 +1029,7 @@ impl Model {
             return;
         }
         self.question_behind = None;
-        if self.questions.open().iter().any(|a| a.key == key) {
-            self.open_questions(Target::Question(key), fx);
-        }
+        self.reopen_question(key, fx);
     }
 
     pub(crate) fn look_up_questions(&mut self, lookups: Vec<questions::Lookup>, fx: &mut Effects) {

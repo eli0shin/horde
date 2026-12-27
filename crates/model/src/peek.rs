@@ -9,7 +9,6 @@ use crate::agents::parent_of;
 use crate::effect::{Effect, Effects, Level, Request, Toast};
 use crate::mode::Mode;
 use crate::model::{Model, Pending};
-use crate::questions::Target;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keep {
@@ -119,9 +118,8 @@ impl Model {
         let Some(key) = self.peeked_from.take().filter(|_| peeked) else {
             return;
         };
-        let open = self.questions.open().iter().any(|a| a.key == key);
-        if open && self.mode == Mode::Normal {
-            self.open_questions(Target::Question(key), fx);
+        if self.mode == Mode::Normal {
+            self.reopen_question(key, fx);
         }
     }
 
