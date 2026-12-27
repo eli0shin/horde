@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use herdr_client::{
     AttachStream, Connection, Error, MachineUpdate, MachineWatcher, POLL_EVERY, Pending,
-    StreamControl, StreamItem, Supervisor, SupervisorOptions, Transport, Update,
+    StreamControl, Supervisor, SupervisorOptions, Transport, Update,
 };
 use herdr_proto::methods::{
     DocGetResult, DocSetResult, ExecResult, MachineAdd, MachineConnect, MachineRename, MachineRm,
@@ -22,10 +22,9 @@ use model::machines::MachineCall;
 use model::moves::Ask;
 use model::{Event, Request, TerminalUpdate, Token};
 
+use super::flow::{Pull, Source};
 use super::logout::{self, EarlierLogin};
 use super::{Attachment, Link, News, Out, PutFailed, Upload, unavailable};
-
-const TURN_BYTES: usize = 1 << 20;
 
 pub struct Live {
     options: SupervisorOptions,
@@ -284,6 +283,7 @@ impl Link for Live {
                         });
                         news.push(News::Attached { address, result });
                     }
+                    StreamNews::CaughtUp { address, .. } => news.push(News::CaughtUp(address)),
                     StreamNews::Ended {
                         address, reason, ..
                     } => {
@@ -444,6 +444,24 @@ impl Link for Live {
         }
     }
 
+    fn hide(&mut self, address: &str) {
+        if let Some(streams) = &self.streams {
+            streams.command(Command::Hide(address.to_owned()));
+        }
+    }
+
+    fn show(&mut self, params: TerminalAttach) {
+        if let (Some(connection), Some(streams)) = (self.connection(), &self.streams) {
+            streams.command(Command::Show {
+                connection,
+                params: TerminalAttach {
+                    observe: true,
+                    ..params
+                },
+            });
+        }
+    }
+
     fn put(&mut self, id: u64, address: &str, uploads: Vec<Upload>) {
         let Some(connection) = self.connection() else {
             let failed = uploads
@@ -512,6 +530,11 @@ enum Command {
         fresh: bool,
     },
     Detach(String),
+    Hide(String),
+    Show {
+        connection: Connection,
+        params: TerminalAttach,
+    },
     Stop,
 }
 
@@ -520,6 +543,10 @@ enum StreamNews {
         address: String,
         generation: u64,
         result: Result<(Box<Terminal>, StreamControl), String>,
+    },
+    CaughtUp {
+        address: String,
+        generation: u64,
     },
     Ended {
         address: String,
@@ -531,9 +558,9 @@ enum StreamNews {
 impl StreamNews {
     fn generation(&self) -> u64 {
         match self {
-            StreamNews::Attached { generation, .. } | StreamNews::Ended { generation, .. } => {
-                *generation
-            }
+            StreamNews::Attached { generation, .. }
+            | StreamNews::CaughtUp { generation, .. }
+            | StreamNews::Ended { generation, .. } => *generation,
         }
     }
 }
@@ -593,9 +620,35 @@ struct Attaching {
     fresh: bool,
 }
 
+enum View {
+    Closed,
+    Asked(Pending<AttachStream>),
+    Open(Box<Source>),
+}
+
 struct Reading {
-    stream: AttachStream,
+    first: Source,
+    view: View,
     writer: terminal::Writer,
+}
+
+impl Reading {
+    fn hide(&mut self) {
+        match &self.view {
+            View::Open(view) => view.hold(),
+            _ => {
+                self.view = View::Closed;
+                self.first.hold();
+            }
+        }
+    }
+
+    fn release(&self) -> bool {
+        match &self.view {
+            View::Open(view) => view.release(),
+            _ => self.first.release(),
+        }
+    }
 }
 
 fn read_streams(
@@ -641,6 +694,27 @@ fn read_streams(
                     reading.remove(&address);
                     attaching.retain(|a| a.address != address);
                 }
+                Command::Hide(address) => {
+                    if let Some(r) = reading.get_mut(&address) {
+                        r.hide();
+                    }
+                }
+                Command::Show { connection, params } => {
+                    let Some(r) = reading.get_mut(&params.terminal) else {
+                        continue;
+                    };
+                    if r.release() {
+                        post(StreamNews::CaughtUp {
+                            address: params.terminal,
+                            generation: r.first.control().generation(),
+                        });
+                    } else {
+                        let signal = signal.clone();
+                        let wake = Arc::new(move || signal.notify());
+                        r.writer.outdated();
+                        r.view = View::Asked(connection.attach_with(params, wake));
+                    }
+                }
                 Command::Stop => return,
             }
         }
@@ -651,18 +725,21 @@ fn read_streams(
             let (address, generation) = (&a.address, a.generation);
             match result {
                 Ok(stream) => {
+                    let terminal = Box::new(stream.terminal().clone());
                     if a.fresh {
-                        a.writer.reset();
+                        a.writer.outdated();
                     }
+                    let first = Source::new(stream, a.fresh);
                     post(StreamNews::Attached {
                         address: address.clone(),
                         generation,
-                        result: Ok((Box::new(stream.terminal().clone()), stream.control())),
+                        result: Ok((terminal, first.control())),
                     });
                     reading.insert(
                         address.clone(),
                         Reading {
-                            stream,
+                            first,
+                            view: View::Closed,
                             writer: a.writer.clone(),
                         },
                     );
@@ -677,37 +754,46 @@ fn read_streams(
             false
         });
         reading.retain(|address, r| {
-            let mut moved = 0;
-            while moved < TURN_BYTES {
-                match r.stream.try_recv() {
-                    Some(StreamItem::Data(bytes)) => {
-                        moved += bytes.len();
-                        let n = bytes.len();
-                        let control = r.stream.control();
-                        r.writer
-                            .write_then(bytes, Box::new(move || control.credit(n)));
-                    }
-                    Some(StreamItem::Resize { .. }) => {}
-                    Some(StreamItem::Closed(reason)) => {
-                        post(StreamNews::Ended {
+            let generation = r.first.control().generation();
+            if let View::Asked(pending) = &mut r.view
+                && let Poll::Ready(result) = Pin::new(pending).poll(&mut cx)
+            {
+                r.view = match result {
+                    Ok(stream) => {
+                        post(StreamNews::CaughtUp {
                             address: address.clone(),
-                            generation: r.stream.generation(),
-                            reason: Some(reason),
+                            generation,
                         });
-                        return false;
+                        View::Open(Box::new(Source::new(stream, true)))
                     }
-                    Some(StreamItem::Lost) => {
+                    Err(_) => {
                         post(StreamNews::Ended {
                             address: address.clone(),
-                            generation: r.stream.generation(),
+                            generation,
                             reason: None,
                         });
                         return false;
                     }
-                    None => return true,
+                };
+            }
+            let pulls = match &mut r.view {
+                View::Open(view) => [r.first.pull(None), view.pull(Some(&r.writer))],
+                _ => [r.first.pull(Some(&r.writer)), Pull::Idle],
+            };
+            for pull in pulls {
+                match pull {
+                    Pull::Idle => {}
+                    Pull::More => more = true,
+                    Pull::Ended(reason) => {
+                        post(StreamNews::Ended {
+                            address: address.clone(),
+                            generation,
+                            reason,
+                        });
+                        return false;
+                    }
                 }
             }
-            more = true;
             true
         });
     }

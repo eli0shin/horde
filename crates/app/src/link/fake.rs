@@ -24,6 +24,7 @@ pub struct FakeCore {
     pub attaches: Vec<TerminalAttach>,
     pub sent: Vec<(String, Out)>,
     pub detached: Vec<String>,
+    pub hidden: BTreeMap<String, Vec<u8>>,
     pub calls: Vec<Request>,
     pub puts: Vec<(String, Vec<Upload>)>,
     pub put_fails: BTreeMap<String, String>,
@@ -176,8 +177,10 @@ impl Fake {
     }
 
     pub fn output(&self, address: &str, bytes: &[u8]) {
-        let core = self.0.borrow();
-        if let Some(writer) = core.writers.get(address) {
+        let mut core = self.0.borrow_mut();
+        if let Some(missed) = core.hidden.get_mut(address) {
+            missed.extend_from_slice(bytes);
+        } else if let Some(writer) = core.writers.get(address) {
             writer.write(bytes.to_vec());
         }
     }
@@ -239,6 +242,7 @@ impl Fake {
         let ended: Vec<String> = core.writers.keys().cloned().collect();
         core.writers.clear();
         core.held_attaches.clear();
+        core.hidden.clear();
         core.news.push_back(News::Lost("dropped".into()));
         for address in ended {
             core.news.push_back(News::Ended {
@@ -615,6 +619,7 @@ impl Link for Fake {
         let mut core = self.core();
         let address = params.terminal.clone();
         core.attaches.push(params);
+        core.hidden.remove(&address);
         if let Some(why) = core.refuse_attaches.clone() {
             core.news.push_back(News::Attached {
                 address,
@@ -683,6 +688,21 @@ impl Link for Fake {
         if core.writers.remove(address).is_some() {
             core.detached.push(address.to_owned());
         }
+        core.hidden.remove(address);
+    }
+
+    fn hide(&mut self, address: &str) {
+        self.core().hidden.insert(address.to_owned(), Vec::new());
+    }
+
+    fn show(&mut self, params: TerminalAttach) {
+        let mut core = self.core();
+        if let Some(missed) = core.hidden.remove(&params.terminal)
+            && let Some(writer) = core.writers.get(&params.terminal)
+        {
+            writer.write(missed);
+        }
+        core.news.push_back(News::CaughtUp(params.terminal));
     }
 
     fn put(&mut self, id: u64, address: &str, uploads: Vec<Upload>) {

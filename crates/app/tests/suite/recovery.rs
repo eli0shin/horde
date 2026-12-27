@@ -234,20 +234,21 @@ fn a_button_let_go_while_the_connection_isnt_answering_is_let_go_in_the_program(
 }
 
 #[derive(Default)]
-struct Wire {
+pub struct Wire {
     dials: AtomicUsize,
     dead: AtomicUsize,
-    stalled: AtomicBool,
+    pub stalled: AtomicBool,
+    pub bytes_per_second: AtomicUsize,
 }
 
-struct Proxy {
+pub struct Proxy {
     path: std::path::PathBuf,
-    wire: Arc<Wire>,
+    pub wire: Arc<Wire>,
     children: Arc<Mutex<Vec<std::process::Child>>>,
 }
 
 impl Proxy {
-    fn new(core: &IsolatedCore) -> Proxy {
+    pub fn new(core: &IsolatedCore) -> Proxy {
         let Transport::Hc(hc) = core.transport() else {
             unreachable!("the isolated core goes through hc")
         };
@@ -285,17 +286,21 @@ impl Proxy {
         }
     }
 
-    fn transport(&self) -> Transport {
+    pub fn transport(&self) -> Transport {
         Transport::Socket(self.path.clone())
+    }
+
+    pub fn cut(&self) {
+        for child in self.children.lock().unwrap().iter_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        for child in self.children.lock().unwrap().iter_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.cut();
     }
 }
 
@@ -319,6 +324,10 @@ fn carry(
                 && to.write_all(&buf[..n]).and_then(|()| to.flush()).is_err()
             {
                 break;
+            }
+            let rate = wire.bytes_per_second.load(Ordering::SeqCst);
+            if rate > 0 {
+                std::thread::sleep(Duration::from_secs_f64(n as f64 / rate as f64));
             }
         }
         ended();
