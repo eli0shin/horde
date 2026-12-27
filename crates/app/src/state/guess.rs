@@ -146,13 +146,13 @@ impl Guesses {
             .zip(self.typed_at.iter().copied());
         let held: Vec<(Edit, f64)> = edits.skip(sent).collect();
         let at = held.first().map_or(0.0, |&(_, at)| at);
-        let (stopped, last) = (self.stopped, self.last);
+        let held_keys = (self.stopped, self.stray_held, self.last);
         self.start(prompt);
         self.behind.clear();
         for (edit, at) in word.iter().map(|&edit| (edit, at)).chain(held) {
             self.edit(edit, at);
         }
-        (self.stopped, self.last) = (stopped, last);
+        (self.stopped, self.stray_held, self.last) = held_keys;
         word
     }
 
@@ -371,6 +371,7 @@ impl Guesses {
     fn start(&mut self, prompt: &Prompt) {
         self.stopped = false;
         self.strayed = false;
+        self.stray_held = false;
         self.cut = None;
         self.heard_raw = prompt.raw;
         self.typed_at.clear();

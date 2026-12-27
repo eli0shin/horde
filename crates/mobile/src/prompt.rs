@@ -730,6 +730,16 @@ mod tests {
             self.pause();
         }
 
+        fn taps(&mut self) {
+            let pane = self.rt.state.model.focused_pane().unwrap();
+            let key = herdr_frontend::state::pane_key(&pane);
+            let (x, y) = self.rt.find(&key).unwrap();
+            self.rt.state.mobile_finger(true);
+            self.rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+            self.rt.touch(1, rune::TouchPhase::Ended, x, y, 0.05);
+            self.frame();
+        }
+
         fn escape(&mut self) {
             self.rt.key(rune::KeyEvent {
                 key: Key::Escape,
@@ -1327,15 +1337,7 @@ mod tests {
         phone.pi_has("fix bug", "");
         assert_eq!(phone.text(), "fix bug");
         phone.clicked = Some(("fix ".into(), "bug".into()));
-        let pane = phone.rt.state.model.focused_pane().unwrap();
-        let (x, y) = phone
-            .rt
-            .find(&herdr_frontend::state::pane_key(&pane))
-            .unwrap();
-        phone.rt.state.mobile_finger(true);
-        phone.rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
-        phone.rt.touch(1, rune::TouchPhase::Ended, x, y, 0.05);
-        phone.frame();
+        phone.taps();
         assert_eq!(phone.text(), "");
         phone.types("teh");
         assert_eq!(phone.text(), "teh");

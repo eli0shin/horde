@@ -389,6 +389,36 @@ fn text_a_held_shortcut_cleared_stays_cleared_when_the_connection_drops_again() 
 }
 
 #[test]
+fn a_tap_while_the_connection_was_quiet_leaves_a_later_drop_repaired() {
+    for arrived in [0, 1, 3] {
+        let mut phone = Phone::new(LAG);
+        phone.fake.output(PI, b"\x1b[?1000h\x1b[?1006h");
+        phone.pi_has("say ", "");
+        for (taps, typed) in [(true, ""), (false, "a ")] {
+            phone.stops_answering();
+            if taps {
+                phone.taps();
+                assert_eq!(phone.text(), "", "the tap may have moved Pi's cursor");
+            }
+            phone.types(typed);
+            phone.fake.wait(false);
+            phone.wait();
+        }
+        phone.types("b ");
+        phone.wait();
+        assert_eq!(phone.text(), "say a b ");
+        phone.lag = NEVER;
+        phone.types("teh");
+        phone.drops_after(arrived);
+        phone.corrects("teh", "the");
+        phone.types(" ");
+        phone.wait();
+        assert_eq!(phone.before, "say a b the ", "{arrived} keys");
+        assert_eq!(phone.text(), phone.before, "{arrived} keys");
+    }
+}
+
+#[test]
 fn a_pi_whose_prompt_isnt_there_any_more_gets_only_whats_typed() {
     for crashed in [false, true] {
         let mut phone = Phone::new(LAG);
