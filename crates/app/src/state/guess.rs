@@ -171,7 +171,9 @@ impl Guesses {
 
     /// A new line in the same prompt was the last thing typed.
     pub(super) fn new_line(&mut self, keyed: u64) {
+        let own = self.own.new_line();
         self.stray(keyed);
+        self.own = own;
         self.in_raw_word = false;
     }
 
@@ -234,7 +236,7 @@ impl Guesses {
             && !judged
             && prompt.raw
             && !self.own.is_late(prompt)
-            && self.own.is_in(prompt)
+            && (self.own.follows_a_return() || self.own.is_in(prompt))
         {
             // One that's late can't say that a command has ended.
             let was = self.heard_raw;

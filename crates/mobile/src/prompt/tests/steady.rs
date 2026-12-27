@@ -339,15 +339,17 @@ const NEW_LINES: [NewLine; 2] = [
 #[test]
 fn a_new_line_in_a_shell_command_leaves_it_one() {
     for (how, new_line) in NEW_LINES {
-        for lag in [1, 40, 260] {
+        for (lag, keys) in [(1, ""), (40, ""), (260, ""), (260, "e")] {
+            let case = format!("{how}, lag {lag}, ctrl {keys:?}");
             let mut phone = Phone::new(lag);
             phone.raw = true;
+            keys.chars().for_each(|key| phone.ctrl(key));
             phone.writes("!cat <<x ");
             new_line(&mut phone);
             phone.writes("teh ");
-            assert_eq!(phone.traits(), RAW, "{how}, lag {lag}");
+            assert_eq!(phone.traits(), RAW, "{case}");
             phone.wait();
-            assert_eq!(phone.before, "teh ", "{how}, lag {lag}");
+            assert_eq!(phone.before, "teh ", "{case}");
         }
     }
 }
@@ -382,6 +384,39 @@ fn a_directory_picked_with_return_is_still_a_file() {
         phone.writes("teh ");
         phone.wait();
         assert_eq!(phone.before, "see @src/teh ", "lag {lag}");
+    }
+}
+
+#[test]
+fn typing_straight_on_in_a_directory_picked_with_return_corrects_nothing() {
+    for lag in [12, 15] {
+        let mut phone = Phone::new(lag);
+        phone.writes("see @sr");
+        press(&mut phone, Key::Down);
+        press(&mut phone, Key::Down);
+        phone.picks = Some("see @src/".into());
+        phone.types("\n");
+        phone.writes("wiht ");
+        phone.wait();
+        assert_eq!(phone.before, "see @src/wiht ", "lag {lag}");
+    }
+}
+
+#[test]
+fn a_late_report_on_the_line_above_says_nothing_of_a_new_one() {
+    for (how, new_line) in NEW_LINES {
+        for pause in (60..=220).step_by(20) {
+            let mut phone = Phone::new(40);
+            phone.pi_has("say ", "");
+            phone.ctrl('c');
+            phone.ctrl('e');
+            phone.writes("/mod");
+            new_line(&mut phone);
+            (0..pause).for_each(|_| phone.frame());
+            phone.writes("teh build adn ");
+            phone.wait();
+            assert_eq!(phone.before, "the build and ", "{how}, pause {pause}");
+        }
     }
 }
 

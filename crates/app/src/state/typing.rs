@@ -114,8 +114,9 @@ pub(super) struct Own {
     typed: Line,
     /// It follows part of a word that may not be there.
     broken: bool,
-    /// What was typed before the Return it follows.
-    sent: Option<String>,
+    /// What was typed before the Return or the new line it follows.
+    above: Option<String>,
+    returned: bool,
 }
 
 impl Own {
@@ -130,8 +131,8 @@ impl Own {
         match edit {
             Edit::Return => {
                 *self = Own {
-                    sent: Some(std::mem::take(&mut self.typed.before)),
-                    ..Own::default()
+                    returned: true,
+                    ..self.new_line()
                 }
             }
             Edit::Type(c) if !c.is_whitespace() && self.line().is_none() => {}
@@ -144,16 +145,23 @@ impl Own {
         (!hidden).then_some(&self.typed)
     }
 
-    pub fn follows_a_return(&self) -> bool {
-        self.sent.is_some()
+    pub fn new_line(&self) -> Own {
+        Own {
+            above: Some(self.typed.before.clone()),
+            ..Own::default()
+        }
     }
 
-    /// Whether `prompt` may be from before the Return.
+    pub fn follows_a_return(&self) -> bool {
+        self.returned
+    }
+
+    /// Whether `prompt` may be from before the Return or the new line.
     pub fn is_late(&self, prompt: &Prompt) -> bool {
-        self.sent.as_ref().is_some_and(|sent| {
-            let mut starts = sent
+        self.above.as_ref().is_some_and(|above| {
+            let mut starts = above
                 .char_indices()
-                .map(|(at, c)| &sent[..at + c.len_utf8()]);
+                .map(|(at, c)| &above[..at + c.len_utf8()]);
             starts.any(|start| prompt.before.ends_with(start))
         })
     }
