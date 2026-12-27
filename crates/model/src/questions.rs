@@ -117,6 +117,8 @@ pub(crate) struct Moving {
     pub(crate) selected: Option<Key>,
     drafts: BTreeMap<Key, String>,
     contexts: BTreeMap<Key, Context>,
+    /// How many answers were on their way to questions that may still be open.
+    pub(crate) unsent: usize,
 }
 
 impl Questions {
@@ -135,9 +137,12 @@ impl Questions {
         };
         let drafts = self.drafts.iter();
         let contexts = self.contexts.iter();
+        let sending = self.sending.iter();
+        let unsent = sending.filter(|k| key(k).is_none_or(|k| there.is_open(&k)));
         let known = contexts.filter(|(_, c)| matches!(c, Context::Text(_)));
         Some(Moving {
             selected,
+            unsent: unsent.count(),
             drafts: drafts
                 .filter_map(|(k, d)| Some((open(k)?, d.clone())))
                 .collect(),

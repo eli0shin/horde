@@ -1,5 +1,6 @@
 use crate::action::Popup;
-use crate::effect::Effects;
+use crate::actions::answer_unsent;
+use crate::effect::{Effect, Effects};
 use crate::mode::{Mode, PopupState};
 use crate::model::Model;
 use crate::questions::{self, Key};
@@ -62,6 +63,9 @@ impl Model {
     pub(crate) fn go_on(&mut self, carried: Carried, fx: &mut Effects) {
         self.mode = carried.mode;
         self.peek = carried.peek;
+        for _ in 0..carried.questions.unsent {
+            fx.push(Effect::Toast(answer_unsent("herdr-core isn't connected")));
+        }
         self.questions.go_on(carried.questions);
         if self.questions_showing() {
             let lookups = self.questions.lookups();

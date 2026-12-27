@@ -16,6 +16,10 @@ use crate::popups;
 use crate::questions::{self, Target};
 use crate::world::SpaceExt;
 
+pub(crate) fn answer_unsent(why: impl Into<String>) -> Toast {
+    Toast::new(Level::Error, "Your answer wasn't sent", why)
+}
+
 impl Model {
     pub(crate) fn run(&mut self, action: Action, fx: &mut Effects) {
         match action {
@@ -1030,11 +1034,7 @@ impl Model {
             }
             questions::Lookup::Answer(key) => {
                 if let Some(why) = self.questions.answered(&key, result) {
-                    fx.push(Effect::Toast(Toast::new(
-                        Level::Error,
-                        "Your answer wasn't sent",
-                        why,
-                    )));
+                    fx.push(Effect::Toast(answer_unsent(why)));
                 }
             }
         }

@@ -322,6 +322,40 @@ fn a_half_typed_answer_goes_on_and_none_of_it_reaches_a_terminal() {
 }
 
 #[test]
+fn an_answer_sent_while_its_frozen_is_said_to_be_unsent_unless_it_got_there() {
+    for (name, got_there) in [("unsent", false), ("answered", true)] {
+        let mut rig = Rig::new(name);
+        asks(&mut rig);
+        let open = model::Action::Open(model::Popup::Questions);
+        rig.rt.update(|s, tx| s.act(open, tx));
+        rig.frames();
+        rig.typed("yes");
+        rig.omarchy.wait(true);
+        rig.omarchy.core().quiet = true;
+        rig.rt.state.waiting = true;
+        rig.typed("\n");
+        assert_eq!(*rig.rt.state.model.mode(), model::Mode::Normal);
+        assert!(rig.rt.state.model.questions().listed().is_empty());
+        if got_there {
+            let asker = rig.devbox.core().terminals["arch/t4"].clone();
+            rig.devbox.update(fixtures::asking(&asker, &[]));
+        }
+        rig.at(0.0);
+        assert!(rig.at(5.0).switched);
+        let s = &rig.rt.state;
+        let said = s.toasts.shown.iter().map(|t| t.toast.title.as_str());
+        let unsent = said.filter(|t| *t == "Your answer wasn't sent").count();
+        assert_eq!(unsent, usize::from(!got_there), "{name}");
+        assert_eq!(s.model.questions().listed().len(), unsent, "{name}");
+        let calls = &rig.devbox.core().calls;
+        let answers = calls.iter().filter(
+            |c| matches!(c, model::Request::Exec(e) if e.argv.iter().any(|a| a == "answer")),
+        );
+        assert_eq!(answers.count(), 0, "it's never sent again by itself");
+    }
+}
+
+#[test]
 fn a_draft_left_in_a_closed_question_is_there_after_it() {
     let mut rig = Rig::new("draft");
     asks(&mut rig);
