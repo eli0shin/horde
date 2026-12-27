@@ -1,5 +1,13 @@
 # herdr-frontend
 
+## 0.26.2
+
+### Patch Changes
+
+- [#319](https://github.com/eli0shin/horde/pull/319) [`9617b14`](https://github.com/eli0shin/horde/commit/9617b1474bc5c03741650d23858e8e22a900249a) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, words typed in Pi's prompt are corrected however far behind Pi is. Horde goes by what was typed on the phone instead of waiting for Pi to confirm it. Before, words stayed as typed after switching to a session, while Pi was printing or answering slowly, after a shortcut, an arrow or a tap, and while the connection was being replaced.
+
+- [#321](https://github.com/eli0shin/horde/pull/321) [`afe5d8c`](https://github.com/eli0shin/horde/commit/afe5d8ca892ab37d99b240bad5d030d6b2fe862c) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPad, iPadOS's undo, redo and paste bar is gone from Horde. It no longer covers the key bar and blocks its keys while the keyboard is closed, and the terminal gets its room while the keyboard is open.
+
 ## 0.26.1
 
 ### Patch Changes
