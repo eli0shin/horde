@@ -547,6 +547,21 @@ fn a_command_click_on_a_terminals_name_peeks_at_it_and_closing_that_returns_to_t
     answering(&mut rt);
 }
 
+#[test]
+fn the_question_comes_back_when_the_terminal_he_peeked_at_from_it_ends() {
+    let (mut rt, fake) = desktop(HERE, "Is t13 done?");
+    let at = question(&rt, "t13");
+    cmd_click(&mut rt, at);
+    assert_eq!(rt.state.model.peeked(), Some("t13"));
+    let mut ended = fake.core().terminals["t13"].clone();
+    ended.state = herdr_proto::TerminalState::Finished;
+    ended.reason = Some(herdr_proto::Reason::Exited);
+    fake.update(ended);
+    frames(&mut rt, 5);
+    assert_eq!(rt.state.model.peeked(), None);
+    draft_waits(&mut rt, "q1");
+}
+
 fn asked_to_open(rt: &mut Runtime<State>) -> Vec<String> {
     let mut urls = rt.take_url_requests();
     for request in rt.state.take_mobile_requests() {

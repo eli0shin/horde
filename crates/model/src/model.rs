@@ -2027,14 +2027,14 @@ impl Model {
         self.landed(before, fx);
         self.focus_requests(before);
         self.return_to_question(fx);
-        if self.peek.as_ref().is_some_and(|a| !self.world.is_live(a)) {
-            self.peek = None;
-        }
         if let Mode::Copy(copy) = &self.mode
             && (!self.world.is_live(&copy.address)
                 || self.keyboard_terminal() != Some(copy.address.as_str()))
         {
             self.close_mode(fx);
+        }
+        if self.peek.as_ref().is_some_and(|a| !self.world.is_live(a)) {
+            self.close_peek(fx);
         }
         self.pin();
         self.record_close_to();
