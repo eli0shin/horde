@@ -2,20 +2,25 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use herdr_frontend::State;
+use herdr_frontend::mobile::Press;
 use herdr_frontend::state::Seen;
 use herdr_frontend::state::typing::{Edit, Line, units};
-use rune::Runtime;
+use rune::{Ime, Key, Runtime, TextEdit};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::session;
 
 const BACKSPACE: char = '\u{8}';
 
-/// The text box the on-screen keyboard is shown: as much of Pi's prompt as is certain.
-/// Offsets are in UTF-16 units.
+/// The text box the on-screen keyboard is shown: all of the answer to a question, or as much of
+/// Pi's prompt as is certain. Offsets are in UTF-16 units.
 #[derive(Default)]
 pub struct Field {
+    place: Option<Place>,
     line: Option<Line>,
+    /// What's selected in the answer, between the line's two sides.
+    over: String,
+    /// What the keyboard selected in Pi's prompt, which Pi isn't told.
     selected: Option<Range<usize>>,
     marked: String,
     traits: Traits,
@@ -24,10 +29,71 @@ pub struct Field {
     unsent: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Prompt,
+    Answer,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Traits {
+    /// Whether it's a box that takes corrections, even if not in the word being typed.
     pub prompt: bool,
     pub corrects: bool,
+}
+
+/// What the keyboard did, to pass to [`enter`] once.
+#[must_use]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Typed {
+    Keys(String),
+    /// Bytes of the answer.
+    Select(Range<usize>),
+    /// Bytes of the answer, and where the cursor is afterwards.
+    Replace {
+        range: Range<usize>,
+        text: String,
+        cursor: usize,
+    },
+}
+
+/// The text box that has the keyboard.
+struct Shown {
+    place: Place,
+    corrects: bool,
+    line: Option<Line>,
+    over: String,
+}
+
+impl Shown {
+    fn prompt(seen: &Seen) -> Shown {
+        Shown {
+            place: Place::Prompt,
+            corrects: !seen.raw,
+            line: seen.line.cloned(),
+            over: String::new(),
+        }
+    }
+
+    fn answer(answer: &TextEdit) -> Shown {
+        let (start, end) = answer.range();
+        let line = Line {
+            before: answer.text[..start].to_owned(),
+            after: answer.text[end..].to_owned(),
+            cut: false,
+        };
+        let typing = line.before.rsplit('\n').next().unwrap_or_default();
+        let typing = Line {
+            before: typing.to_owned(),
+            ..Line::default()
+        };
+        Shown {
+            place: Place::Answer,
+            corrects: !typing.raw(),
+            line: Some(line),
+            over: answer.selected().to_owned(),
+        }
+    }
 }
 
 /// What the keyboard has to be told, in this order.
@@ -55,8 +121,13 @@ impl Field {
     }
 
     pub fn text(&self) -> String {
-        let (before, after) = self.sides();
-        [before, &self.marked, after].concat()
+        let (before, over, after) = self.parts();
+        let middle = if self.marked.is_empty() {
+            over
+        } else {
+            &self.marked
+        };
+        [before, middle, after].concat()
     }
 
     pub fn text_in(&self, range: Range<usize>) -> String {
@@ -75,21 +146,34 @@ impl Field {
 
     pub fn selection(&self) -> Range<usize> {
         self.selected.clone().unwrap_or_else(|| {
-            let cursor = units(self.sides().0) + units(&self.marked);
-            cursor..cursor
+            let (before, over, _) = self.parts();
+            let start = units(before) + units(&self.marked);
+            let over = if self.marked.is_empty() { over } else { "" };
+            start..start + units(over)
         })
     }
 
     pub fn marked(&self) -> Option<Range<usize>> {
-        let start = units(self.sides().0);
+        let start = units(self.parts().0);
         (!self.marked.is_empty()).then(|| start..start + units(&self.marked))
     }
 
-    /// Third-party keyboards select what they're about to delete.
-    pub fn select(&mut self, range: Range<usize>) {
-        let cursor = units(self.sides().0);
+    /// Third-party keyboards select what they're about to delete. Pi can't be told of a selection
+    /// or a cursor, so there it counts for the next key only.
+    pub fn select(&mut self, range: Range<usize>) -> Option<Typed> {
+        if self.place == Some(Place::Answer) {
+            if range == self.selection() {
+                return None;
+            }
+            let (text, range) = self.in_answer(range)?;
+            self.hold(&text, range.clone());
+            self.unsent += 1;
+            return Some(Typed::Select(range));
+        }
+        let cursor = units(self.parts().0);
         let inside = !range.is_empty() && range.end <= cursor && self.marked.is_empty();
         self.selected = inside.then_some(range);
+        None
     }
 
     pub fn mark(&mut self, text: &str) {
@@ -97,9 +181,8 @@ impl Field {
         text.clone_into(&mut self.marked);
     }
 
-    /// The keys to type for text the keyboard inserts. Each answer goes to [`type_keys`] once.
-    #[must_use]
-    pub fn insert(&mut self, text: &str) -> String {
+    /// What to type for text the keyboard inserts.
+    pub fn insert(&mut self, text: &str) -> Typed {
         self.marked.clear();
         if let Some(range) = self.selected.take() {
             return self.replace(range, text);
@@ -107,14 +190,12 @@ impl Field {
         self.typed(text.to_owned())
     }
 
-    #[must_use]
-    pub fn unmark(&mut self) -> String {
+    pub fn unmark(&mut self) -> Typed {
         let text = std::mem::take(&mut self.marked);
         self.typed(text)
     }
 
-    #[must_use]
-    pub fn delete(&mut self) -> String {
+    pub fn delete(&mut self) -> Typed {
         self.marked.clear();
         match self.selected.take() {
             Some(range) => self.replace(range, ""),
@@ -122,11 +203,14 @@ impl Field {
         }
     }
 
-    /// Nothing is typed for a range that isn't all before the cursor: backspaces can't reach it.
-    #[must_use]
-    pub fn replace(&mut self, range: Range<usize>, text: &str) -> String {
+    /// In Pi's prompt nothing is typed for a range that isn't all before the cursor: backspaces
+    /// can't reach it.
+    pub fn replace(&mut self, range: Range<usize>, text: &str) -> Typed {
         self.selected = None;
-        let before = self.sides().0;
+        if self.place == Some(Place::Answer) {
+            return self.replace_in_answer(range, text);
+        }
+        let before = self.parts().0;
         let (start, end) = match (byte(before, range.start), byte(before, range.end)) {
             (Some(start), Some(end)) if start <= end => (start, end),
             _ => return self.typed(String::new()),
@@ -146,10 +230,51 @@ impl Field {
         self.typed(keys)
     }
 
+    /// Return would send the answer, so what's after `range` is never typed again.
+    fn replace_in_answer(&mut self, range: Range<usize>, text: &str) -> Typed {
+        let Some((mut whole, range)) = self.in_answer(range) else {
+            return self.typed(String::new());
+        };
+        let (before, over, _) = self.parts();
+        let cursor = before.len() + over.len();
+        let cursor = if cursor >= range.end {
+            cursor - range.len() + text.len()
+        } else if cursor <= range.start {
+            cursor
+        } else {
+            range.start + text.len()
+        };
+        whole.replace_range(range.clone(), text);
+        self.hold(&whole, cursor..cursor);
+        self.unsent += 1;
+        Typed::Replace {
+            range,
+            text: text.to_owned(),
+            cursor,
+        }
+    }
+
+    /// The answer and the bytes of `range` in it, unless it's being composed in or isn't known.
+    fn in_answer(&self, range: Range<usize>) -> Option<(String, Range<usize>)> {
+        self.line.as_ref().filter(|_| self.marked.is_empty())?;
+        let text = self.text();
+        let range = byte(&text, range.start)?..byte(&text, range.end)?;
+        (range.start <= range.end).then_some((text, range))
+    }
+
+    fn hold(&mut self, text: &str, selection: Range<usize>) {
+        self.line = Some(Line {
+            before: text[..selection.start].to_owned(),
+            after: text[selection.end..].to_owned(),
+            cut: false,
+        });
+        self.over = text[selection].to_owned();
+    }
+
     /// Whether the word being typed is what `line` ends with. The keyboard is told of the rest once
     /// that word ends: told sooner, it forgets where the letters were tapped.
     fn has_its_word(&self, line: &Line) -> bool {
-        let before = self.sides().0;
+        let before = self.parts().0;
         let typing = !before.is_empty() && !before.ends_with(char::is_whitespace);
         let rest = line.before.strip_suffix(before).filter(|_| typing);
         rest.is_some_and(|rest| {
@@ -159,19 +284,24 @@ impl Field {
         })
     }
 
-    fn sides(&self) -> (&str, &str) {
-        sides(self.line.as_ref())
+    fn parts(&self) -> (&str, &str, &str) {
+        parts(self.line.as_ref(), &self.over)
     }
 
-    fn typed(&mut self, keys: String) -> String {
+    fn typed(&mut self, keys: String) -> Typed {
         self.unsent += 1;
+        let answer = self.place == Some(Place::Answer);
         for c in keys.chars() {
             let Some(line) = &mut self.line else {
                 break;
             };
+            let over = std::mem::take(&mut self.over);
             match c {
-                '\n' | '\r' => line.edit(Edit::Return),
-                BACKSPACE | '\u{7f}' if !line.before.is_empty() => line.edit(Edit::Backspace),
+                '\n' | '\r' if !answer => line.edit(Edit::Return),
+                BACKSPACE | '\u{7f}' if !over.is_empty() => {}
+                BACKSPACE | '\u{7f}' if answer || !line.before.is_empty() => {
+                    line.edit(Edit::Backspace);
+                }
                 c if c.is_control() => {
                     self.line = None;
                     self.dropped = true;
@@ -179,19 +309,25 @@ impl Field {
                 c => line.edit(Edit::Type(c)),
             }
         }
-        keys
+        Typed::Keys(keys)
     }
 
-    fn hear(&mut self, seen: Option<Seen<'_>>) -> News {
-        let traits = seen.as_ref().map_or(Traits::default(), |seen| Traits {
+    fn hear(&mut self, shown: Option<Shown>) -> News {
+        let traits = shown.as_ref().map_or(Traits::default(), |shown| Traits {
             prompt: true,
-            corrects: !seen.raw,
+            corrects: shown.corrects,
         });
-        let line = seen.and_then(|seen| seen.line);
-        let same = sides(line) == self.sides() || line.is_some_and(|line| self.has_its_word(line));
-        let text = std::mem::take(&mut self.dropped) || !same;
+        let place = shown.as_ref().map(|shown| shown.place);
+        let moved = self.place.is_some() && place.is_some() && self.place != place;
+        let (line, over) = shown.map_or((None, String::new()), |shown| (shown.line, shown.over));
+        let goes_on = |line: &Line| place == Some(Place::Prompt) && self.has_its_word(line);
+        let same =
+            parts(line.as_ref(), &over) == self.parts() || line.as_ref().is_some_and(goes_on);
+        let text = std::mem::take(&mut self.dropped) || moved || !same;
+        self.place = place;
         if text || line.is_some() != self.line.is_some() {
-            self.line = line.cloned();
+            self.line = line;
+            self.over = over;
         }
         if text {
             self.selected = None;
@@ -203,26 +339,55 @@ impl Field {
     }
 }
 
-fn sides(line: Option<&Line>) -> (&str, &str) {
-    line.map_or(("", ""), |line| (&line.before, &line.after))
+fn parts<'a>(line: Option<&'a Line>, over: &'a str) -> (&'a str, &'a str, &'a str) {
+    line.map_or(("", "", ""), |line| (&line.before, over, &line.after))
 }
 
-/// Types what a [`Field`] answered with.
-pub fn type_keys(field: &RefCell<Field>, rt: &mut Runtime<State>, keys: &str) {
-    session::type_text(rt, keys);
+/// Does in the app what a [`Field`] answered with.
+pub fn enter(field: &RefCell<Field>, rt: &mut Runtime<State>, typed: Typed) {
+    match typed {
+        Typed::Keys(keys) => session::type_text(rt, &keys),
+        Typed::Select(range) => rt.ime(Ime::Select(range)),
+        Typed::Replace {
+            range,
+            text,
+            cursor,
+        } => {
+            let end = range.start + text.len();
+            let deletes = text.is_empty() && !range.is_empty();
+            rt.ime(Ime::Select(range));
+            if deletes {
+                session::send(rt, Press::of(Key::Backspace, Default::default()));
+            } else {
+                rt.ime(Ime::Commit(text));
+            }
+            if cursor != end {
+                rt.ime(Ime::Select(cursor..cursor));
+            }
+        }
+    }
     let mut field = field.borrow_mut();
     field.unsent = field.unsent.saturating_sub(1);
 }
 
-/// Catches `field` up with Pi, once every key typed has gone to the terminal.
+/// Catches `field` up with the text box in use, once every key typed has gone to it.
 pub fn turn(field: &RefCell<Field>, rt: &mut Runtime<State>, keyboard: bool) -> News {
     let mut field = field.borrow_mut();
     if field.unsent > 0 || rt.has_pending_input() || !rt.state.window_active() {
         return News::default();
     }
     let focused = rt.presented_focus_key();
-    let seen = rt.state.prompt(focused).filter(|_| keyboard);
-    field.hear(seen)
+    let answer = rt.state.mobile_answer(focused).map(Shown::answer);
+    let shown = answer.or_else(|| rt.state.prompt(focused).as_ref().map(Shown::prompt));
+    field.hear(shown.filter(|_| keyboard))
+}
+
+/// The cell of the cursor in the text box in use, in the points of the zoomed view.
+pub fn caret(rt: &Runtime<State>) -> Option<[f32; 4]> {
+    let [x, y, w, h] = rt.ime_area?;
+    let answering = rt.state.mobile_answer(rt.presented_focus_key()).is_some();
+    let cell = || rt.state.face(rt.env.scale).cell_pt().0;
+    Some([x, y, if answering { cell() } else { w }, h])
 }
 
 #[cfg(test)]
@@ -240,6 +405,7 @@ mod tests {
 
     use super::*;
 
+    mod answer;
     mod drawn;
     mod steady;
 
@@ -534,9 +700,9 @@ mod tests {
             self.wait();
         }
 
-        fn does(&mut self, act: impl FnOnce(&mut Field) -> String) {
-            let keys = act(&mut self.field.borrow_mut());
-            type_keys(&self.field, &mut self.rt, &keys);
+        fn does(&mut self, act: impl FnOnce(&mut Field) -> Typed) {
+            let typed = act(&mut self.field.borrow_mut());
+            enter(&self.field, &mut self.rt, typed);
             self.frame();
         }
 

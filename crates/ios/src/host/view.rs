@@ -40,7 +40,7 @@ use herdr_frontend::mobile::{Device, Machine, Request};
 
 use herdr_frontend_mobile::boot::{self, Boot};
 use herdr_frontend_mobile::network::Path;
-use herdr_frontend_mobile::prompt::{self, Field};
+use herdr_frontend_mobile::prompt::{self, Field, Typed};
 use herdr_frontend_mobile::session::{Core, Waiting};
 use herdr_frontend_mobile::settings::{self, Act, Page};
 use herdr_frontend_mobile::{Session, keys, session};
@@ -54,7 +54,7 @@ const REPEAT_EVERY: f64 = 0.09;
 /// All an iPad shows of its keyboard while a hardware one is connected is shorter than this.
 const SHORTCUTS_BAR: f32 = 120.0;
 
-/// How Hordex knows Pi's prompt.
+/// How Hordex knows Pi's prompt, and the box for an answer, which it treats the same.
 const PROMPT: &str = "com.eli0shin.horde.prompt";
 
 static KEEPING: AtomicUsize = AtomicUsize::new(0);
@@ -195,9 +195,8 @@ impl Host {
         let hardware = rt.state.mobile().is_some_and(|m| m.hardware_keyboard);
         let on_screen = !hardware || self.keyboard_height > SHORTCUTS_BAR;
         let news = prompt::turn(&view.field, rt, view.soft.get() && on_screen);
-        if let Some(caret) = rt.ime_area {
-            view.caret.set(caret.map(|v| v * rt.zoom()));
-        }
+        let caret = prompt::caret(rt).unwrap_or_default();
+        view.caret.set(caret.map(|v| v * rt.zoom()));
         // In this order: told of the text first, a third-party keyboard gets the traits one change late.
         if news.traits {
             self.view.reloadInputViews();
@@ -435,8 +434,8 @@ impl Host {
         });
     }
 
-    fn text(&mut self, text: &str) {
-        prompt::type_keys(&self.view.ivars().field, self.layer.runtime_mut(), text);
+    fn typed(&mut self, typed: Typed) {
+        prompt::enter(&self.view.ivars().field, self.layer.runtime_mut(), typed);
         self.wake();
     }
 
@@ -852,8 +851,14 @@ define_class!(
 
         #[unsafe(method(setSelectedTextRange:))]
         fn set_selected_text_range(&self, range: Option<&UITextRange>) {
-            let range = range.map_or(0..0, text::offsets);
-            self.ivars().field.borrow_mut().select(range);
+            let typed = {
+                let mut field = self.ivars().field.borrow_mut();
+                let cursor = field.selection().end;
+                field.select(range.map_or(cursor..cursor, text::offsets))
+            };
+            if let Some(typed) = typed {
+                super::with_host(move |host| host.typed(typed));
+            }
         }
 
         #[unsafe(method_id(markedTextRange))]
@@ -1058,16 +1063,16 @@ impl MetalView {
         view
     }
 
-    fn types(&self, keys: impl FnOnce(&mut Field) -> String) {
-        let (composed, keys) = {
+    fn types(&self, act: impl FnOnce(&mut Field) -> Typed) {
+        let (composed, typed) = {
             let mut field = self.ivars().field.borrow_mut();
-            (field.marked().is_some(), keys(&mut field))
+            (field.marked().is_some(), act(&mut field))
         };
         super::with_host(move |host| {
             if composed {
                 host.compose(String::new());
             }
-            host.text(&keys);
+            host.typed(typed);
         });
     }
 

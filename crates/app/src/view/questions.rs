@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use model::agents::duration;
 use model::copy_mode::Buffer;
-use model::questions::{Asking, Context, Key, Leaving};
+use model::questions::{Asking, Context, Key};
 use model::{Action, PopupAction};
 use rune::text::TextHighlight;
 use rune::{
@@ -378,10 +378,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
             .key("questions-empty")
             .padding(18.0);
     };
-    let withdrawn = match questions.held().map(|h| &h.leaving) {
-        Some(Leaving::Withdrawn(reason)) => Some(reason.clone()),
-        _ => None,
-    };
+    let withdrawn = questions.withdrawn().map(str::to_owned);
     let mobile = s.mobile().is_some();
     let marks = marks(s);
     let spots: Rc<Vec<Spot>> = Rc::new(

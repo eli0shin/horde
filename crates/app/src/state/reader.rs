@@ -379,10 +379,7 @@ impl State {
             Context::Text(text) => Some(text),
             Context::Loading | Context::Missing(_) => None,
         };
-        let withdrawn = matches!(
-            questions.held().map(|h| &h.leaving),
-            Some(model::questions::Leaving::Withdrawn(_))
-        );
+        let withdrawn = questions.withdrawn().is_some();
         let question = withdrawn.then_some(asking.question.as_str());
         let page = Page::new(context.as_deref(), question);
         Some((asking.key.clone(), page))

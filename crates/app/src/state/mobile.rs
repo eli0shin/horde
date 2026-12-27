@@ -287,6 +287,16 @@ impl State {
             && self.model.questions().shown().is_some()
     }
 
+    /// The answer to a question, while what's typed goes into it.
+    pub fn mobile_answer(&self, focused: Option<&str>) -> Option<&rune::TextEdit> {
+        let copying = |popup: &model::mode::PopupState| popup.copying().is_some();
+        let types = self.mobile_answering()
+            && focused == Some(crate::view::overlay::FIELD)
+            && self.model.questions().withdrawn().is_none()
+            && !self.model.mode().popup().is_some_and(copying);
+        types.then_some(&self.answer)
+    }
+
     pub(crate) fn mobile_refocus_answer(&mut self) {
         if self.mobile_answering() {
             self.mobile_tapped();

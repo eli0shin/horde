@@ -135,6 +135,14 @@ impl Questions {
         self.held.as_ref()
     }
 
+    /// Why the question on screen was withdrawn, if it was.
+    pub fn withdrawn(&self) -> Option<&str> {
+        match &self.held.as_ref()?.leaving {
+            Leaving::Withdrawn(reason) => Some(reason),
+            Leaving::Checking => None,
+        }
+    }
+
     pub fn context(&self, key: &Key) -> Context {
         self.contexts.get(key).cloned().unwrap_or(Context::Loading)
     }
