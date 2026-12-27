@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.22.1
+
+### Patch Changes
+
+- [#304](https://github.com/eli0shin/horde/pull/304) [`f2d38d3`](https://github.com/eli0shin/horde/commit/f2d38d3486fddf1706e71776f63f9d9403a374f3) Thanks [@eli0shin](https://github.com/eli0shin)! - Horde recovers in seconds when a connection or a terminal stops answering. It connects again beside the old connection and keeps whichever answers first. A terminal that doesn't answer is tried again for as long as it exists. What you type meanwhile is kept and sent in order once there's an answer.
+
 ## 0.22.0
 
 ### Minor Changes
