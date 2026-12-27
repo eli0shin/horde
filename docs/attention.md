@@ -40,6 +40,9 @@ agent:
   agent".
 - Body: "<space> / <tab>".
 - Click: focuses the agent.
+- `finished_notifications` in `settings.json` (`docs/settings.md`), a switch in Settings on iPhone,
+  iPad and Android, turns the "<name> finished" toasts off. Everything else about a finished agent
+  stays: its marks, and its settled tab coming back.
 
 ## Questions
 

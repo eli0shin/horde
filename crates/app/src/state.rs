@@ -1360,6 +1360,10 @@ impl State {
     }
 
     fn alert(&mut self, raise: &herdr_shared::Raise) {
+        if raise.alert == herdr_shared::Alert::Done && !self.config.settings.finished_notifications
+        {
+            return;
+        }
         let programs = &self.config.programs;
         let toast = self
             .model

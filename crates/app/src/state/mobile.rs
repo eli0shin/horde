@@ -80,6 +80,7 @@ impl State {
             font: self.config.settings.font.clone(),
             size: self.config.settings.font_size,
             fonts,
+            finished_notifications: self.config.settings.finished_notifications,
             machines: mobile
                 .machines
                 .list
@@ -157,6 +158,10 @@ impl State {
             ("font_style_italic", none.clone()),
             ("font_style_bold_italic", none),
         ]);
+    }
+
+    pub fn mobile_finished_notifications(&mut self, on: bool) {
+        self.write_settings(&[("finished_notifications", serde_json::json!(on))]);
     }
 
     fn write_settings(&mut self, keys: &[(&str, serde_json::Value)]) {

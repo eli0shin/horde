@@ -248,7 +248,8 @@ fn settings_and_theme_files_reload_live() {
 
     std::fs::write(
         home.join("settings.json"),
-        r#"{"font_size": 20, "zoom": 1.0, "terminal_line_height": 1.2, "minimum_contrast": 4.5}"#,
+        r#"{"font_size": 20, "zoom": 1.0, "terminal_line_height": 1.2, "minimum_contrast": 4.5,
+            "finished_notifications": false}"#,
     )
     .unwrap();
     until(&mut rt, "the new settings", |rt| {
@@ -257,6 +258,7 @@ fn settings_and_theme_files_reload_live() {
     assert_eq!(rt.zoom(), 1.0);
     assert_eq!(rt.state.font.points, 20.0);
     assert_eq!(rt.state.look.minimum_contrast, 4.5);
+    assert!(!rt.state.config.settings.finished_notifications);
     let face = rt.state.face(2.0);
     let plain = herdr_frontend::view::terminal::font::Font::jetbrains_mono(20.0)
         .at(2.0)

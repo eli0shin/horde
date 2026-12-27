@@ -1,5 +1,5 @@
 use herdr_frontend::config::settings::Settings;
-use herdr_frontend::fixtures::agents_core;
+use herdr_frontend::fixtures::{self, agents_core};
 use herdr_frontend::link::Fake;
 use herdr_frontend::{SIZE, State, app};
 use herdr_proto::StatusState;
@@ -151,4 +151,38 @@ fn notes_about_agents_on_hidden_machines_close_at_once() {
         .share(model::agents::HIDDEN_MACHINES_KEY, json!([""]));
     report(&mut rt, &fake, "t12", StatusState::Blocked, 0);
     assert_eq!(shown(&rt), [], "this computer is hidden");
+}
+
+#[test]
+fn finished_toasts_turn_off_and_on_while_the_window_runs_and_the_rest_still_show() {
+    let (mut rt, fake) = runtime();
+    let set = |rt: &mut Runtime<State>, on: bool| {
+        rt.state.with_settings(Settings {
+            finished_notifications: on,
+            ..Settings::fixture()
+        });
+    };
+    let titles = |rt: &Runtime<State>| -> Vec<String> {
+        shown(rt).into_iter().map(|(title, ..)| title).collect()
+    };
+    let displayed = |rt: &Runtime<State>| rt.state.model.attention().displayed("t10");
+
+    set(&mut rt, false);
+    report(&mut rt, &fake, "t10", StatusState::Idle, 1);
+    assert!(shown(&rt).is_empty(), "{:?}", shown(&rt));
+    assert_eq!(displayed(&rt), Some(herdr_shared::Displayed::Done));
+
+    report(&mut rt, &fake, "t12", StatusState::Blocked, 0);
+    assert_eq!(titles(&rt), ["Pi needs you"]);
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(&t12, &[("q1", "Merge #21 now?")]));
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(titles(&rt), ["Pi needs you", "orchestrate asks you"]);
+
+    set(&mut rt, true);
+    assert_eq!(titles(&rt).len(), 2, "nothing late");
+    report(&mut rt, &fake, "t10", StatusState::Working, 1);
+    report(&mut rt, &fake, "t10", StatusState::Idle, 2);
+    assert_eq!(titles(&rt)[2..], ["Claude Code finished"]);
 }

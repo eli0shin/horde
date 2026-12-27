@@ -72,8 +72,8 @@ else Neovim; the window follows the saved file. It edits no values itself (`docs
 ## `settings.json`
 
 The keys are Herdr app's (`~/.config/herdr-app/settings.json`), so a line copied from one works in
-the other, except the four `font_style*` keys, which are Ghostty's, and `update_check_minutes`,
-which is Horde's own. Every key is optional; a missing one takes the default, which is Eli's current value.
+the other, except the four `font_style*` keys, which are Ghostty's, and `finished_notifications` and
+`update_check_minutes`, which are Horde's own. Every key is optional; a missing one takes the default, which is Eli's current value.
 
 | Key | Default | What it does |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ which is Horde's own. Every key is optional; a missing one takes the default, wh
 | `minimum_contrast` | `1` | 1 to 21. Text below this contrast ratio with its background is drawn white or black, whichever contrasts more (Ghostty's `minimum-contrast`). Box drawing, block elements, legacy computing and Powerline keep their colors. 1 leaves program colors alone. |
 | `pane_scrollbars` | `false` | A scroll thumb at a pane's right edge, as Herdr app draws it: none on the alternate screen or with no scrollback. Dragging the thumb, or pressing beside it, scrolls there. |
 | `copy_on_select` | `true` | Letting go of a mouse selection copies it. |
+| `finished_notifications` | `true` | The "<name> finished" toast when an agent finishes while the person isn't looking (`docs/attention.md`). `false` turns it off; toasts for agents that need the person, questions and errors still show, and the sidebar still marks finished agents. Horde's own key. |
 | `appearance` | `"dark"` | `"dark"`, `"light"` or `"system"`: picks Rune's token set for shadows. |
 | `theme` | `"arctic"` | `arctic`, or the name of a file in `themes/`. |
 | `colors` | `{}` | Theme colors by name over the theme's own (`{"accent": "#ff8800"}`), `#rrggbb` or `#rrggbbaa`. Terminal colors too (`background`, `terminal_foreground`, `cursor`, `selection`, `ansi0`…`ansi15`). |

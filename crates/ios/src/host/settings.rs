@@ -7,7 +7,7 @@ use objc2_foundation::{NSIndexPath, NSInteger, NSObjectProtocol, NSString};
 use objc2_ui_kit::{
     NSIndexPathUIKitAdditions, UIAlertAction, UIAlertActionStyle, UIAlertController,
     UIAlertControllerStyle, UIColor, UIControlEvents, UIImage, UIModalPresentationStyle,
-    UINavigationController, UIResponder, UIScrollViewDelegate, UIStepper, UITableView,
+    UINavigationController, UIResponder, UIScrollViewDelegate, UIStepper, UISwitch, UITableView,
     UITableViewCell, UITableViewCellAccessoryType, UITableViewCellEditingStyle,
     UITableViewCellStyle, UITableViewController, UITableViewDataSource, UITableViewDelegate,
     UITableViewStyle, UITextField, UITextFieldViewMode, UIUserInterfaceStyle, UIViewController,
@@ -74,6 +74,11 @@ define_class!(
             let size = stepper.value() as f32;
             super::with_host(move |host| host.font_size(size));
             refresh();
+        }
+
+        #[unsafe(method(switched:))]
+        fn switched(&self, switch: &UISwitch) {
+            self.perform(Act::FinishedNotifications(switch.isOn()));
         }
 
         #[unsafe(method(viewWillAppear:))]
@@ -305,6 +310,19 @@ impl Page_ {
                     )
                 };
                 cell.setAccessoryView(Some(&stepper));
+                cell.setSelectionStyle(objc2_ui_kit::UITableViewCellSelectionStyle::None);
+            }
+            Accessory::Switch { on } => {
+                let switch = UISwitch::new(mtm);
+                switch.setOn(*on);
+                unsafe {
+                    switch.addTarget_action_forControlEvents(
+                        Some(self.as_ref()),
+                        sel!(switched:),
+                        UIControlEvents::ValueChanged,
+                    )
+                };
+                cell.setAccessoryView(Some(&switch));
                 cell.setSelectionStyle(objc2_ui_kit::UITableViewCellSelectionStyle::None);
             }
         }

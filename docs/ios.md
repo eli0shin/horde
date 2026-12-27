@@ -32,7 +32,8 @@ page's push), as Eli asked for standard iOS navigation there; everything Rune dr
 changes in one frame. The palette's and cmd-,'s Settings and Machines open them too, in place of
 the desktop's popups:
 - **Settings**: Font (the family in use, a page of its own), Font Size (a stepper, half points
-  from 8 to 32; a pinch on a terminal too), and Machines.
+  from 8 to 32; a pinch on a terminal too), Agent Finished (a switch for the "<name> finished"
+  toasts, `docs/attention.md`), and Machines.
 - **Font**: the families to pick from, SF Mono's and those of the files picked in Files, the one
   in use checked, and Add from Files….
 - **Machines**: the saved machines, each with its status dot, address and connection's status;
