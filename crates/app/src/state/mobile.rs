@@ -434,7 +434,7 @@ impl State {
         let Some(viewer) = self.viewers.get(&address).filter(|v| v.tracks_mouse()) else {
             return;
         };
-        viewer.keyed();
+        viewer.typing.keyed();
         viewer.terminal.clear_selection();
         for event in left_click(x, y) {
             viewer.terminal.mouse(event);
@@ -465,7 +465,7 @@ impl State {
         } else {
             Vec::new()
         };
-        viewer.keyed();
+        viewer.typing.keyed();
         viewer
             .terminal
             .click_link(x, y, move |link| takes.link(link), d.clicks > 1, events);
@@ -979,7 +979,7 @@ impl State {
                 viewer.address.clone_from(here);
                 viewer.lost();
                 // Only the core it left can say whether what went out just before got there.
-                if viewer.guesses.is_cut() || viewer.in_doubt {
+                if viewer.typing.is_cut() || viewer.in_doubt {
                     viewer.forget_input();
                 }
                 self.viewers.insert(here.clone(), viewer);

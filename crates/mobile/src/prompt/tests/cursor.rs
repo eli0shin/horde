@@ -1,28 +1,34 @@
+use super::app::App;
 use super::*;
 
 /// Where `pane` draws the cell at `col` and `row`.
-fn cell(phone: &Phone, pane: &str, col: u16, row: u16) -> [f32; 4] {
+fn cell(phone: &App, pane: &str, col: u16, row: u16) -> [f32; 4] {
     let within = format!("pane-{pane}/");
-    let elements = phone.rt.elements();
+    let elements = phone.horde.rt.elements();
     let screen = elements
         .iter()
         .find(|e| e.key.as_deref() == Some("screen") && e.path.contains(&within))
         .unwrap_or_else(|| panic!("no terminal in {pane}"));
-    let (w, h) = phone.rt.state.face(phone.rt.env.scale).cell_pt();
+    let (w, h) = phone
+        .horde
+        .rt
+        .state
+        .face(phone.horde.rt.env.scale)
+        .cell_pt();
     let [x, y, ..] = screen.rect;
     [x + f32::from(col) * w, y + f32::from(row) * h, w, h]
 }
 
 #[track_caller]
-fn is_told(phone: &Phone, pane: &str, col: u16, row: u16) {
-    let told = caret(&phone.rt).expect("the keyboard is told where the cursor is");
+fn is_told(phone: &App, pane: &str, col: u16, row: u16) {
+    let told = caret(&phone.horde.rt).expect("the keyboard is told where the cursor is");
     let cell = cell(phone, pane, col, row);
     let near = told.iter().zip(cell).all(|(a, b)| (a - b).abs() < 0.51);
     assert!(near, "told {told:?}, drawn at {cell:?}");
 }
 
-fn drawing(lag: usize) -> Phone {
-    let mut phone = Phone::new(lag);
+fn drawing(lag: usize) -> App {
+    let mut phone = App::new(lag);
     phone.draws = true;
     phone.pi_has("hi", "");
     phone
@@ -41,7 +47,8 @@ fn the_keyboard_is_told_where_the_cursor_is_as_it_moves() {
 
 #[test]
 fn the_cursor_is_where_a_letter_pi_hasnt_drawn_yet_leaves_it() {
-    let mut phone = drawing(60);
+    let mut phone = drawing(2);
+    phone.lag = 60;
     phone.types("s");
     is_told(&phone, "pn-1", 3, 3);
 }
@@ -50,7 +57,7 @@ fn the_cursor_is_where_a_letter_pi_hasnt_drawn_yet_leaves_it() {
 fn the_keyboard_is_told_where_the_cursor_is_at_every_zoom() {
     let mut phone = drawing(2);
     for steps in [3, -5] {
-        phone.rt.state.zoom_by(steps);
+        phone.horde.rt.state.zoom_by(steps);
         phone.wait();
         phone.pi_has("hi", "");
         is_told(&phone, "pn-1", 2, 3);
@@ -60,7 +67,7 @@ fn the_keyboard_is_told_where_the_cursor_is_at_every_zoom() {
 #[test]
 fn switching_sessions_tells_the_keyboard_the_cursor_of_the_one_in_use() {
     let mut phone = drawing(2);
-    phone.fake.output(SHELL, b"\x1b[5;8H");
+    phone.horde.fake.output(SHELL, b"\x1b[5;8H");
     phone.wait();
     is_told(&phone, "pn-1", 2, 3);
     phone.focus(SHELL);
@@ -69,7 +76,7 @@ fn switching_sessions_tells_the_keyboard_the_cursor_of_the_one_in_use() {
     phone.focus(OTHER);
     phone.wait();
     is_told(&phone, "pn-3", 0, 0);
-    phone.fake.output(OTHER, b"\x1b[7;12H");
+    phone.horde.fake.output(OTHER, b"\x1b[7;12H");
     phone.wait();
     is_told(&phone, "pn-3", 11, 6);
     phone.focus(PI);
@@ -81,7 +88,7 @@ fn switching_sessions_tells_the_keyboard_the_cursor_of_the_one_in_use() {
 fn the_keyboard_still_knows_where_the_cursor_is_after_ctrl_g() {
     let mut phone = drawing(2);
     phone.ctrl('g');
-    let mode = phone.rt.state.model.mode();
+    let mode = phone.horde.rt.state.model.mode();
     assert!(matches!(mode, model::Mode::Prefix { .. }), "{mode:?}");
     is_told(&phone, "pn-1", 2, 3);
 }

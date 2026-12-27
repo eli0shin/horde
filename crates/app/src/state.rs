@@ -53,7 +53,7 @@ pub mod reader;
 mod send;
 pub mod typing;
 
-pub use prompt::{Answer, Seen};
+pub use prompt::{Answer, Around, Mends, PromptBox, Prompts, Seen};
 
 pub const TERMINAL_POINTS: f32 = 14.0;
 
@@ -136,19 +136,9 @@ pub struct Viewer {
     wheel: f32,
     scrolls: VecDeque<(u64, f32)>,
     hovering_link: bool,
-    held: Vec<Vec<u8>>,
     program: Option<u32>,
     pressed: Vec<MouseButton>,
-    prompt: Option<terminal::Prompt>,
-    /// The program whose prompt last had focus.
-    prompting: Option<i32>,
-    asking: prompt::Asking,
-    mending: Option<prompt::Mending>,
-    /// How many keys, pastes and clicks have gone to the program.
-    keyed: Cell<u64>,
-    guesses: guess::Guesses,
-    /// How many of the edits typed the terminal has encoded.
-    drained: u64,
+    typing: PromptBox,
     /// The last of what went out may never have arrived.
     in_doubt: bool,
     /// He has typed or clicked in it.
@@ -280,8 +270,7 @@ impl Viewer {
     }
 
     fn want(&mut self) {
-        self.guesses.cut();
-        self.mending = None;
+        self.typing.cut();
         self.attach = Attach::Want { fresh: true };
         self.refusals = 0;
         self.retry_at = 0.0;
@@ -296,10 +285,8 @@ impl Viewer {
     }
 
     fn forget_input(&mut self) {
-        self.held.clear();
         self.pressed.clear();
-        self.mending = None;
-        self.guesses.forget();
+        self.typing.forget();
     }
 
     fn runs(&mut self, program: Option<u32>) {
@@ -326,13 +313,9 @@ impl Viewer {
         matches!(self.attach, Attach::Want { .. } | Attach::Attaching)
     }
 
-    fn keyed(&self) {
-        self.keyed.set(self.keyed.get() + 1);
-    }
-
     /// Behind the key or text just typed, so what's sent of it is known.
     fn mark(&self) {
-        self.terminal.mark(self.guesses.typed_so_far());
+        self.terminal.mark(self.typing.typed_so_far());
     }
 
     fn takes_input(&self) -> bool {
@@ -537,7 +520,7 @@ pub struct State {
     in_use: Option<String>,
     /// The terminal the keyboard is on, attached or not.
     typing_in: Option<String>,
-    prompts: prompt::Prompts,
+    prompts: Prompts,
     synchronous: bool,
     home: Option<Home>,
     control: Option<Control>,
@@ -735,7 +718,7 @@ impl State {
             returning: false,
             in_use: None,
             typing_in: None,
-            prompts: prompt::Prompts::default(),
+            prompts: Prompts::default(),
             synchronous: false,
             home,
             control: None,
@@ -1683,7 +1666,7 @@ impl State {
                     && !dragging(&held)
                     && let Some(viewer) = self.viewers.get(&held.address)
                 {
-                    viewer.keyed();
+                    viewer.typing.keyed();
                     viewer.terminal.click_on(held.target, held.events);
                 }
             }
@@ -1807,7 +1790,7 @@ impl State {
         };
         match command {
             TerminalCommand::Action(TerminalAction::Send(text)) => {
-                viewer.keyed();
+                viewer.typing.keyed();
                 viewer.terminal.input(text.into_bytes())
             }
             TerminalCommand::Action(TerminalAction::Paste) => self.ui.paste.push(address.into()),
@@ -2367,11 +2350,9 @@ impl State {
                     Ok(attachment) => {
                         viewer.attach = Attach::Attached;
                         viewer.cut_off = false;
-                        viewer.in_doubt &= !viewer.held.is_empty();
+                        viewer.in_doubt &= viewer.typing.holds_any();
                         viewer.runs(attachment.terminal.pid);
-                        let asked = viewer.asking.attached(&viewer.held);
-                        viewer.guesses.attached(asked);
-                        viewer.mending = viewer.guesses.is_cut().then(Default::default);
+                        viewer.typing.attached();
                         viewer.automatic_input = attachment.caps.automatic_input;
                         viewer.refusals = 0;
                     }
@@ -2518,7 +2499,7 @@ impl State {
                     None => None,
                     Some(shown) => match shown.get(&viewer.address) {
                         Some(grid) => *grid,
-                        None if viewer.held.is_empty() => continue,
+                        None if !viewer.typing.holds_any() => continue,
                         None => None,
                     },
                 };
@@ -2556,7 +2537,7 @@ impl State {
         let display = self.display();
         for (address, viewer) in &mut self.viewers {
             // Pi's answer is output too.
-            let hidden = !shown.contains(address) && viewer.mending.is_none();
+            let hidden = !shown.contains(address) && !viewer.typing.is_mending();
             if viewer.attach != Attach::Attached || viewer.hidden == hidden {
                 continue;
             }
@@ -2622,18 +2603,11 @@ impl State {
             wheel: 0.0,
             scrolls: VecDeque::new(),
             hovering_link: false,
-            held: Vec::new(),
             program: self.model.world().terminal(address).and_then(|t| t.pid),
             pressed: Vec::new(),
-            prompt: None,
-            prompting: None,
-            asking: prompt::Asking::default(),
-            mending: None,
-            drained: 0,
+            typing: PromptBox::default(),
             in_doubt: false,
             used: Cell::new(false),
-            keyed: Cell::new(0),
-            guesses: guess::Guesses::default(),
         }
     }
 
@@ -2697,9 +2671,7 @@ impl State {
         if self.typing_in != typing_in {
             // Another device may have typed into it meanwhile.
             if let Some(viewer) = typing_in.as_ref().and_then(|a| self.viewers.get_mut(a)) {
-                let before = viewer.keyed.get();
-                viewer.keyed();
-                viewer.guesses.revisited(before, viewer.keyed.get());
+                viewer.typing.revisited();
             }
             self.typing_in.clone_from(&typing_in);
         }
@@ -2829,7 +2801,7 @@ impl State {
         {
             self.link.send(&address, Out::Focus(true));
             viewer.focus_sent = true;
-            viewer.asking.owe();
+            viewer.typing.owe();
             self.own(&address);
         }
         false
@@ -2878,16 +2850,7 @@ impl State {
         let mut prompts = Vec::new();
         let mut marks = Vec::new();
         let waiting = self.waiting;
-        let ready: Vec<String> = self
-            .viewers
-            .iter()
-            .filter(|(_, v)| v.attach == Attach::Attached && !waiting)
-            .filter(|(_, v)| v.mending.is_none() && !v.held.is_empty())
-            .map(|(a, _)| a.clone())
-            .collect();
-        for address in ready {
-            self.send_held(&address);
-        }
+        self.release_held();
         let rounds = if self.synchronous { 4 } else { 1 };
         for _ in 0..rounds {
             if self.synchronous {
@@ -2904,7 +2867,7 @@ impl State {
             let mut holds = Vec::new();
             for viewer in self.viewers.values() {
                 let attached = viewer.attach == Attach::Attached;
-                let mending = attached && !waiting && viewer.mending.is_some();
+                let mending = attached && !waiting && viewer.typing.is_mending();
                 let goes = attached && !waiting && !mending;
                 while let Ok(output) = viewer.terminal.output().try_recv() {
                     if matches!(output, Output::Input(_) | Output::Mouse { .. }) {
@@ -2953,7 +2916,7 @@ impl State {
             }
             for (address, bytes, mouse) in holds {
                 if let Some(viewer) = self.viewers.get_mut(&address) {
-                    viewer.held.push(bytes);
+                    viewer.typing.hold(bytes);
                     if let Some((action, button)) = mouse {
                         viewer.moused(action, button);
                     }
@@ -3033,10 +2996,7 @@ impl State {
         }
         for (address, at, goes) in marks {
             if let Some(viewer) = self.viewers.get_mut(&address) {
-                viewer.drained = at;
-                if goes {
-                    viewer.guesses.sent(at);
-                }
+                viewer.typing.encoded(at, goes);
             }
         }
         for (address, prompt) in prompts {
@@ -3065,18 +3025,6 @@ impl State {
             changed = true;
         }
         changed
-    }
-
-    fn send_held(&mut self, address: &str) {
-        let Some(viewer) = self.viewers.get_mut(address) else {
-            return;
-        };
-        viewer.guesses.released(viewer.drained);
-        let mut held = std::mem::take(&mut viewer.held);
-        self.release_questions(address, &mut held);
-        for bytes in held {
-            self.send_data(address, bytes);
-        }
     }
 
     fn send_reply(&mut self, address: &str, bytes: Vec<u8>) {
@@ -3413,13 +3361,7 @@ impl State {
             }
             latency::begin("key", viewer.terminal.id(), tx.input_time());
         }
-        self.keyed_into(&address, guess::edits(ev));
-        if guess::is_new_line(ev)
-            && let Some(viewer) = self.viewers.get_mut(&address)
-        {
-            viewer.guesses.new_line(viewer.keyed.get());
-        }
-        let question = self.question_with(&address, ev);
+        let question = self.typed_key(&address, ev);
         if let Some(viewer) = self.viewers.get(&address) {
             match question {
                 Some(question) => viewer.terminal.key_with(key, question),
@@ -3494,7 +3436,7 @@ impl State {
                 if in_use || active && viewer.unattached() {
                     latency::begin("text", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.input(text.as_bytes());
-                    s.keyed_into(&address, guess::text_edits(text));
+                    s.typed_text(&address, text);
                     let viewer = &s.viewers[&address];
                     if s.mobile.is_some() {
                         viewer.mark();
@@ -3874,7 +3816,7 @@ impl State {
             }
             Phase::Down => {
                 let gesture = if in_use && viewer.tracks_mouse() && !mods.shift {
-                    viewer.keyed();
+                    viewer.typing.keyed();
                     latency::begin("click", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.clear_selection();
                     viewer
@@ -3905,7 +3847,7 @@ impl State {
                     && viewer.cell_at(shown.0, shown.1) != Some(*cell)
                 {
                     viewer.terminal.clear_selection();
-                    viewer.keyed();
+                    viewer.typing.keyed();
                     viewer.terminal.mouse(*press);
                     self.press = Some(Press {
                         address: address.clone(),
@@ -3927,7 +3869,7 @@ impl State {
                     address: a,
                     gesture: Gesture::Report(held),
                 }) if a == address => {
-                    viewer.keyed();
+                    viewer.typing.keyed();
                     viewer
                         .terminal
                         .mouse(report(MouseAction::Release, Some(held), false));
@@ -3942,7 +3884,7 @@ impl State {
                         urls: !self.model.runs_here(&address),
                         paths: self.takes_paths(&address),
                     };
-                    viewer.keyed();
+                    viewer.typing.keyed();
                     viewer.terminal.click_link(
                         press.x,
                         press.y,
@@ -4145,7 +4087,7 @@ impl State {
                 });
             }
         } else if alternate {
-            viewer.keyed();
+            viewer.typing.keyed();
             let arrow = if up {
                 ghostty_vt_sys::GHOSTTY_KEY_ARROW_UP
             } else {
@@ -4262,7 +4204,7 @@ impl State {
     fn paste_image(&mut self, address: &str, image: Option<&rune::ClipboardImage>) {
         if self.on_this_device(address) {
             if let Some(viewer) = self.viewers.get(address) {
-                viewer.keyed();
+                viewer.typing.keyed();
                 viewer.terminal.key(ctrl_v());
             }
         } else if let Some(image) = image {
@@ -4281,7 +4223,7 @@ impl State {
 
     fn paste_text(&mut self, address: &str, text: &str) {
         if let Some(viewer) = self.viewers.get(address) {
-            viewer.keyed();
+            viewer.typing.keyed();
             viewer.terminal.paste(text, true);
         }
     }

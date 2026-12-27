@@ -47,8 +47,7 @@ fn prompt(before: &str, after: &str, cols: usize) -> (Vec<String>, (usize, usize
 }
 
 /// What Pi draws, with its prompt's border on row 3.
-pub fn frame(phone: &Phone, before: &str, after: &str) -> Vec<u8> {
-    let cols = usize::from(shown(phone).cols);
+pub fn frame(cols: usize, before: &str, after: &str) -> Vec<u8> {
     let line = format!("{before}{after} ");
     let (_, (row, col)) = prompt(before, after, cols);
     let border = "─".repeat(cols);
@@ -75,13 +74,12 @@ pub fn frame(phone: &Phone, before: &str, after: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn shown(phone: &Phone) -> &Snapshot {
-    let pane = phone.rt.state.viewers[PI].pane.as_ref().unwrap();
-    &pane.snapshot
+fn shown<H: Horde>(phone: &Rig<H>) -> &Snapshot {
+    phone.horde.shown()
 }
 
-fn drawn(phone: &Phone) -> &Snapshot {
-    phone.rt.state.viewers[PI].pane.as_ref().unwrap().drawn()
+pub fn drawn<H: Horde>(phone: &Rig<H>) -> &Snapshot {
+    phone.horde.drawn()
 }
 
 /// The prompt as `snapshot` has it.
@@ -116,7 +114,7 @@ impl Typist {
         let mut phone = Phone::new(lag);
         phone.draws = true;
         phone.pi_has("", "");
-        let cols = usize::from(shown(&phone).cols);
+        let cols = phone.horde.cols();
         let mut typist = Typist {
             phone,
             cols,
@@ -195,11 +193,11 @@ fn with_typos(text: &str) -> String {
     typed
 }
 
-fn is_ahead(phone: &Phone) -> bool {
+pub fn is_ahead<H: Horde>(phone: &Rig<H>) -> bool {
     drawn(phone) != shown(phone)
 }
 
-fn text(snapshot: &Snapshot) -> String {
+pub fn text(snapshot: &Snapshot) -> String {
     read(snapshot).0.join(" ")
 }
 
@@ -307,7 +305,7 @@ fn a_letter_pi_never_takes_goes_away() {
     typist.phone.does(|field| field.insert("x"));
     typist.phone.up.clear();
     assert_eq!(text(drawn(&typist.phone)), "yesx");
-    (0..200).for_each(|_| typist.phone.frame());
+    typist.phone.frames(200);
     assert_eq!(text(drawn(&typist.phone)), "yes");
     typist.phone.types("!");
     assert_eq!(text(drawn(&typist.phone)), "yes!");
@@ -329,11 +327,11 @@ fn letters_lost_with_the_connection_stay_drawn_until_pi_has_them() {
             typed += " kept";
         }
         typist.phone.reconnects();
-        (0..2).for_each(|_| typist.phone.frame());
-        typist.phone.fake.output(PI, b"\x1b[!p");
+        typist.phone.frames(2);
+        typist.phone.horde.says(PI, Said::Repaint);
         let (before, after) = (&typist.phone.before, &typist.phone.after);
-        let repaint = frame(&typist.phone, before, after);
-        typist.phone.fake.output(PI, &repaint);
+        let repaint = frame(typist.cols, before, after);
+        typist.phone.horde.says(PI, Said::Screen(repaint));
         for _ in 0..300 {
             typist.phone.frame();
             assert_eq!(text(drawn(&typist.phone)), typed, "{goes_quiet}");
@@ -351,9 +349,9 @@ fn letters_held_for_a_connection_that_comes_back_stay_drawn() {
     typist.phone.stops_answering();
     typist.types(" and then more");
     assert_eq!(text(drawn(&typist.phone)), "draft and then more");
-    (0..300).for_each(|_| typist.phone.frame());
+    typist.phone.frames(300);
     assert_eq!(text(drawn(&typist.phone)), "draft and then more");
-    typist.phone.fake.wait(false);
+    typist.phone.answers_again();
     typist.settles();
 }
 
@@ -383,11 +381,7 @@ fn commands_files_and_what_follows_a_return_wait_for_pi() {
 fn after_an_arrow_letters_are_drawn_again_within_a_round_trip() {
     let mut typist = Typist::new(20);
     typist.pi_has("fix ", "bug");
-    typist.phone.rt.key(rune::KeyEvent {
-        key: Key::Left,
-        mods: Default::default(),
-    });
-    typist.phone.frame();
+    press(&mut typist.phone, Key::Left);
     typist.phone.slow = 6;
     typist.phone.types("the b");
     assert!(!is_ahead(&typist.phone));
@@ -397,12 +391,6 @@ fn after_an_arrow_letters_are_drawn_again_within_a_round_trip() {
 
 #[test]
 fn letters_already_drawn_stay_when_another_key_follows() {
-    let press = |phone: &mut Phone, key: Key| {
-        phone.rt.key(rune::KeyEvent {
-            key,
-            mods: Default::default(),
-        });
-    };
     type Other<'a> = (&'a str, &'a dyn Fn(&mut Phone));
     let others: [Other; 4] = [
         ("an arrow", &|phone| press(phone, Key::Left)),
@@ -443,50 +431,6 @@ fn a_backspace_too_many_brings_nothing_back() {
     }
     typist.phone.types("yo");
     assert_eq!(text(drawn(&typist.phone)), "yo");
-}
-
-#[test]
-fn a_hardware_keyboards_letters_are_drawn_too() {
-    let mut phone = Phone::with(20, false);
-    phone.draws = true;
-    phone.pi_has("", "");
-    phone.slow = 4;
-    for c in "typed".chars() {
-        phone.rt.key(rune::KeyEvent {
-            key: Key::Text(c.into()),
-            mods: Default::default(),
-        });
-        phone.frame();
-        phone.pause();
-    }
-    assert!(is_ahead(&phone));
-    assert_eq!(text(drawn(&phone)), "typed");
-    phone.wait();
-    assert_eq!(text(shown(&phone)), "typed");
-}
-
-#[test]
-fn a_shell_draws_its_own_letters_whatever_it_looks_like() {
-    let mut phone = Phone::new(20);
-    phone.draws = true;
-    phone.pi_has("ls", "");
-    let screen = frame(&phone, "ls", "");
-    phone.focus(SHELL);
-    phone.wait();
-    phone.fake.output(SHELL, &screen);
-    phone.types(" -la");
-    let pane = |address: &str| phone.rt.state.viewers[address].pane.as_ref().unwrap();
-    assert_eq!(pane(SHELL).drawn(), &pane(SHELL).snapshot);
-
-    phone.focus(PI);
-    phone.wait();
-    phone.types(" x");
-    assert!(is_ahead(&phone));
-    phone.fake.update(running(PI, 7));
-    phone.frame();
-    assert!(!is_ahead(&phone), "Pi crashed");
-    phone.types("ls");
-    assert!(!is_ahead(&phone));
 }
 
 #[test]

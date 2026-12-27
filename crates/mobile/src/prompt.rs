@@ -312,6 +312,18 @@ impl Field {
         Typed::Keys(keys)
     }
 
+    /// What the keyboard did has been passed on.
+    fn entered(&mut self) {
+        self.unsent = self.unsent.saturating_sub(1);
+    }
+
+    fn turn(&mut self, settled: bool, shown: impl FnOnce() -> Option<Shown>) -> News {
+        if self.unsent > 0 || !settled {
+            return News::default();
+        }
+        self.hear(shown())
+    }
+
     fn hear(&mut self, shown: Option<Shown>) -> News {
         let traits = shown.as_ref().map_or(Traits::default(), |shown| Traits {
             prompt: true,
@@ -366,20 +378,18 @@ pub fn enter(field: &RefCell<Field>, rt: &mut Runtime<State>, typed: Typed) {
             }
         }
     }
-    let mut field = field.borrow_mut();
-    field.unsent = field.unsent.saturating_sub(1);
+    field.borrow_mut().entered();
 }
 
 /// Catches `field` up with the text box in use, once every key typed has gone to it.
 pub fn turn(field: &RefCell<Field>, rt: &mut Runtime<State>, keyboard: bool) -> News {
-    let mut field = field.borrow_mut();
-    if field.unsent > 0 || rt.has_pending_input() || !rt.state.window_active() {
-        return News::default();
-    }
-    let focused = rt.presented_focus_key();
-    let answer = rt.state.mobile_answer(focused).map(Shown::answer);
-    let shown = answer.or_else(|| rt.state.prompt(focused).as_ref().map(Shown::prompt));
-    field.hear(shown.filter(|_| keyboard))
+    let settled = !rt.has_pending_input() && rt.state.window_active();
+    field.borrow_mut().turn(settled, || {
+        let focused = rt.presented_focus_key();
+        let answer = rt.state.mobile_answer(focused).map(Shown::answer);
+        let shown = answer.or_else(|| rt.state.prompt(focused).as_ref().map(Shown::prompt));
+        shown.filter(|_| keyboard)
+    })
 }
 
 /// The cell of the cursor in the text box in use, in the points of the zoomed view.
@@ -392,24 +402,24 @@ pub fn caret(rt: &Runtime<State>) -> Option<[f32; 4]> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::sync::Arc;
-
-    use base64::Engine;
-    use herdr_frontend::link::{Fake, Out};
-    use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Modifier};
-    use herdr_frontend::{app, fixtures};
-    use herdr_proto::types::Foreground;
-    use rune::{Env, Key};
-    use serde_json::json;
+    use herdr_frontend::fixtures;
+    use herdr_frontend::link::Out;
+    use rune::Key;
 
     use super::*;
+    use logic::Logic;
+    use rig::{Horde, Rig, Said, press};
 
     mod answer;
+    mod app;
     mod cursor;
     mod drawn;
     mod dropped;
+    mod logic;
+    mod rig;
     mod steady;
+
+    type Phone = Rig<Logic>;
 
     const PI: &str = "t1";
     const SHELL: &str = "t2";
@@ -418,389 +428,6 @@ mod tests {
     const PID: i32 = 42;
     const OTHER_PID: i32 = 43;
     const SHIFT_RETURN: [&[u8]; 2] = [b"\x1b[27;2;13~", b"\x1b[13;2u"];
-
-    /// A Pi whose connection takes `lag` frames each way.
-    struct Phone {
-        rt: Runtime<State>,
-        fake: Fake,
-        field: RefCell<Field>,
-        lag: usize,
-        now: usize,
-        seen: usize,
-        up: VecDeque<(usize, Out)>,
-        down: VecDeque<(usize, Vec<u8>)>,
-        before: String,
-        after: String,
-        focus: bool,
-        raw: bool,
-        fullscreen: bool,
-        /// Where the next click puts the cursor.
-        clicked: Option<(String, String)>,
-        /// Whether ctrl-z or /quit left the terminal to the shell, and what the shell got.
-        suspended: bool,
-        left: String,
-        /// Whether a menu is open, which escape closes.
-        menu: bool,
-        quitting: bool,
-        /// What the next Return makes of the prompt by picking from a file menu.
-        picks: Option<String>,
-        /// Frames between one key and the next.
-        slow: usize,
-        ack: u32,
-        /// What Return has sent, one after another.
-        messages: Vec<String>,
-        questions: usize,
-        shell: Vec<u8>,
-        news: Vec<News>,
-        /// Whether Pi draws its prompt too, after it says what's in it.
-        draws: bool,
-        /// Whether the on-screen keyboard is up.
-        on_screen: bool,
-        /// How often the core sends the screen in place of what the phone is behind on.
-        repaints_every: Option<usize>,
-    }
-
-    fn running(address: &str, pid: i32) -> herdr_proto::Terminal {
-        herdr_proto::Terminal {
-            foreground: Some(Foreground {
-                pid,
-                ..Default::default()
-            }),
-            ..fixtures::terminal(address, 80, 24)
-        }
-    }
-
-    impl Phone {
-        fn new(lag: usize) -> Phone {
-            Phone::with(lag, true)
-        }
-
-        fn with(lag: usize, on_screen: bool) -> Phone {
-            let panes = vec![fixtures::pane("pn-1", PI), fixtures::pane("pn-2", SHELL)];
-            let tab = fixtures::tab("tb", "tab", fixtures::split("tb", "row", panes));
-            let other = fixtures::tab("tb-2", "other", fixtures::pane("pn-3", OTHER));
-            let doc = json!({"spaces": [
-                {"id": "sp", "name": "space", "folder": "/tmp", "tabs": [tab, other]},
-            ]});
-            let running = [(PI, PID), (SHELL, 7), (OTHER, OTHER_PID)];
-            let fake = Fake::new(doc, running.map(|(a, pid)| self::running(a, pid)).into());
-            let mut rt = app().headless_runtime((1133.0, 744.0), Env::new(true, 2.0));
-            rt.state.set_mobile(Mobile::new(
-                Device::Pad,
-                Machines::default(),
-                AppKey::default(),
-            ));
-            State::setup(&mut rt.state, Arc::new(|| {}));
-            rt.state.window_sized(1133.0, 744.0);
-            rt.state.connect(Box::new(fake.clone()));
-            rt.state.settle();
-            let mut phone = Phone {
-                rt,
-                fake,
-                field: RefCell::default(),
-                lag,
-                now: 0,
-                seen: 0,
-                up: VecDeque::new(),
-                down: VecDeque::new(),
-                before: String::new(),
-                after: String::new(),
-                focus: true,
-                raw: false,
-                fullscreen: true,
-                clicked: None,
-                suspended: false,
-                left: String::new(),
-                menu: false,
-                quitting: false,
-                picks: None,
-                slow: 0,
-                ack: 0,
-                messages: Vec::new(),
-                questions: 0,
-                shell: Vec::new(),
-                news: Vec::new(),
-                draws: false,
-                on_screen,
-                repaints_every: None,
-            };
-            phone.focus(PI);
-            phone.wait();
-            phone.news.clear();
-            phone
-        }
-
-        fn focus(&mut self, address: &str) {
-            let pane = self.rt.state.model.world().pane_of(address).unwrap();
-            let action = model::Action::FocusPane(pane.to_owned());
-            self.rt.state.step(0.0, action);
-            self.rt.invalidate();
-        }
-
-        fn frame(&mut self) {
-            self.now += 1;
-            self.rt.frame(1.0 / 60.0);
-            let news = turn(&self.field, &mut self.rt, self.on_screen);
-            if news != News::default() {
-                self.news.push(news);
-            }
-            if self.rt.state.settle() {
-                self.rt.invalidate();
-            }
-            let sent = self.fake.core().sent[self.seen..].to_vec();
-            self.seen += sent.len();
-            for (address, out) in sent {
-                match out {
-                    out if address == PI => self.up.push_back((self.now + self.lag, out)),
-                    Out::Automatic(_) | Out::Focus(true) if address == OTHER => {
-                        let said = format!("\x1b]7173;pid={OTHER_PID}:focus=1:raw=0\x1b\\");
-                        self.fake.output(OTHER, said.as_bytes());
-                    }
-                    Out::Input(bytes) => self.shell.extend(bytes),
-                    Out::Automatic(bytes) => panic!("asked a shell: {bytes:?}"),
-                    _ => {}
-                }
-            }
-            if self
-                .repaints_every
-                .is_some_and(|n| self.now.is_multiple_of(n))
-            {
-                self.repaints();
-            }
-            while let Some((_, out)) = self.up.pop_front_if(|(due, _)| *due <= self.now) {
-                self.pi_hears(out);
-            }
-            while let Some((_, bytes)) = self.down.pop_front_if(|(due, _)| *due <= self.now) {
-                self.fake.output(PI, &bytes);
-            }
-        }
-
-        fn wait(&mut self) {
-            for _ in 0..8 * self.lag + 80 {
-                self.frame();
-            }
-        }
-
-        fn pi_hears(&mut self, out: Out) {
-            if self.suspended {
-                if let Out::Input(bytes) | Out::Automatic(bytes) = out {
-                    self.left.push_str(&String::from_utf8(bytes).unwrap());
-                }
-                return;
-            }
-            if let Out::Input(bytes) = &out
-                && let Some(at) = bytes.windows(7).position(|w| w == b"\x1b]7173;")
-            {
-                let (key, question) = bytes.split_at(at);
-                let end = question.windows(2).position(|w| w == b"\x1b\\").unwrap() + 2;
-                let (question, escape) = question.split_at(end);
-                self.pi_hears(Out::Input(key.to_vec()));
-                if !self.suspended {
-                    self.pi_hears(Out::Automatic(question.to_vec()));
-                }
-                if !escape.is_empty() {
-                    self.pi_hears(Out::Input(escape.to_vec()));
-                }
-                return;
-            }
-            match out {
-                Out::Input(bytes) if bytes.starts_with(b"\x1b[<") => {
-                    if let Some((before, after)) = self.clicked.take() {
-                        (self.before, self.after) = (before, after);
-                    }
-                }
-                Out::Input(bytes) if self.menu => {
-                    if !matches!(bytes.as_slice(), b"\x1b" | b"\x1b[27u") {
-                        return;
-                    }
-                    self.menu = false;
-                    self.focus = true;
-                }
-                Out::Input(bytes) if SHIFT_RETURN.contains(&bytes.as_slice()) => {
-                    self.before.clear();
-                }
-                Out::Input(bytes) if bytes.starts_with(b"\x1b") => return,
-                Out::Input(bytes) if bytes == b"\x03" => {
-                    if self.quitting {
-                        self.suspended = true;
-                        self.focus = false;
-                    }
-                    self.quitting = true;
-                    self.before.clear();
-                }
-                Out::Input(bytes) if bytes == b"\x1a" => {
-                    self.suspended = true;
-                    self.focus = false;
-                }
-                Out::Input(bytes) => {
-                    for c in String::from_utf8(bytes).unwrap().chars() {
-                        match c {
-                            '\u{7f}' => {
-                                let last = self.before.grapheme_indices(true).next_back();
-                                self.before.truncate(last.map_or(0, |(at, _)| at));
-                            }
-                            '\r' if self.picks.is_some() => {
-                                self.before = self.picks.take().unwrap();
-                            }
-                            '\r' if self.before == "/settings" => {
-                                self.menu = true;
-                                self.focus = false;
-                                self.before = "draft".into();
-                            }
-                            '\r' if self.before == "/quit" => {
-                                self.suspended = true;
-                                self.focus = false;
-                            }
-                            '\r' => {
-                                self.messages.push([&*self.before, &*self.after].concat());
-                                self.before.clear();
-                                self.after.clear();
-                            }
-                            c if c.is_control() => {}
-                            c => self.before.push(c),
-                        }
-                    }
-                }
-                Out::Automatic(bytes) => {
-                    let question = String::from_utf8(bytes).unwrap();
-                    let n = question.strip_prefix("\x1b]7173;?").unwrap();
-                    self.ack = n.strip_suffix("\x1b\\").unwrap().parse().unwrap();
-                    self.questions += 1;
-                }
-                Out::Focus(true) if self.fullscreen => {}
-                _ => return,
-            }
-            self.pi_says();
-        }
-
-        fn pi_says(&mut self) {
-            let b64 = |text: &[u16]| {
-                let text = String::from_utf16_lossy(text).replace('\u{fffd}', "");
-                base64::engine::general_purpose::STANDARD.encode(text)
-            };
-            let word = self.before.rsplit(' ').next().unwrap_or_default();
-            let raw =
-                self.raw || word.starts_with('@') || word == self.before && word.starts_with('/');
-            let before: Vec<u16> = self.before.encode_utf16().collect();
-            let after: Vec<u16> = self.after.encode_utf16().collect();
-            let message = match self.focus {
-                true => format!(
-                    "\x1b]7173;pid={PID}:focus=1:ack={}:raw={}:before={}:after={}\x1b\\",
-                    self.ack,
-                    u8::from(raw),
-                    b64(&before[before.len().saturating_sub(256)..]),
-                    b64(&after[..after.len().min(256)]),
-                ),
-                false => format!("\x1b]7173;pid={PID}:focus=0:ack={}\x1b\\", self.ack),
-            };
-            let due = self.now + self.lag;
-            self.down.push_back((due, message.into_bytes()));
-            if self.draws {
-                let frame = drawn::frame(self, &self.before, &self.after);
-                self.down.push_back((due + 1, frame));
-            }
-        }
-
-        fn pi_has(&mut self, before: &str, after: &str) {
-            self.before = before.into();
-            self.after = after.into();
-            self.pi_says();
-            self.wait();
-        }
-
-        fn does(&mut self, act: impl FnOnce(&mut Field) -> Typed) {
-            let typed = act(&mut self.field.borrow_mut());
-            enter(&self.field, &mut self.rt, typed);
-            self.frame();
-        }
-
-        fn types(&mut self, text: &str) {
-            for c in text.chars() {
-                self.does(|field| field.insert(&c.to_string()));
-                self.pause();
-            }
-        }
-
-        fn ctrl(&mut self, key: char) {
-            self.rt.key(rune::KeyEvent {
-                key: Key::Text(key.into()),
-                mods: rune::Mods {
-                    ctrl: true,
-                    ..Default::default()
-                },
-            });
-            self.frame();
-            self.pause();
-        }
-
-        fn taps(&mut self) {
-            let pane = self.rt.state.model.focused_pane().unwrap();
-            let key = herdr_frontend::state::pane_key(&pane);
-            let (x, y) = self.rt.find(&key).unwrap();
-            self.rt.state.mobile_finger(true);
-            self.rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
-            self.rt.touch(1, rune::TouchPhase::Ended, x, y, 0.05);
-            self.frame();
-        }
-
-        fn escape(&mut self) {
-            self.rt.key(rune::KeyEvent {
-                key: Key::Escape,
-                mods: Default::default(),
-            });
-            self.frame();
-        }
-
-        /// The connection stops for this long, then is quick again.
-        fn stall(&mut self, frames: usize) {
-            let lag = std::mem::replace(&mut self.lag, frames);
-            self.ctrl('a');
-            self.lag = lag;
-        }
-
-        fn frames_until(&mut self, text: &str) -> usize {
-            (0..600)
-                .take_while(|_| {
-                    self.frame();
-                    self.text() != text
-                })
-                .count()
-        }
-
-        /// What's typed is held from here on.
-        fn stops_answering(&mut self) {
-            self.fake.wait(true);
-            self.frame();
-        }
-
-        /// The connection is replaced, and what was on its way is lost.
-        fn reconnects(&mut self) {
-            self.up.clear();
-            self.down.clear();
-            self.fake.drop_connection();
-        }
-
-        fn pause(&mut self) {
-            (0..self.slow).for_each(|_| self.frame());
-        }
-
-        /// As a keyboard corrects: the word before the cursor in the text it's shown.
-        fn corrects(&mut self, wrong: &str, right: &str) {
-            let cursor = self.field.borrow().selection().start;
-            let word = cursor - units(wrong)..cursor;
-            assert_eq!(self.field.borrow().text_in(word.clone()), wrong);
-            self.does(|field| field.replace(word, right));
-        }
-
-        fn traits(&self) -> (bool, bool) {
-            let Traits { prompt, corrects } = self.field.borrow().traits();
-            (prompt, corrects)
-        }
-
-        fn text(&self) -> String {
-            self.field.borrow().text()
-        }
-    }
 
     const CORRECTS: (bool, bool) = (true, true);
     const RAW: (bool, bool) = (true, false);
@@ -839,22 +466,6 @@ mod tests {
     }
 
     #[test]
-    fn a_shell_corrects_nothing_and_types_as_ever() {
-        let mut phone = Phone::new(2);
-        assert_eq!(phone.traits(), CORRECTS);
-        phone.types("hi");
-        phone.focus(SHELL);
-        phone.wait();
-        assert_eq!((phone.traits(), phone.text()), (OFF, String::new()));
-        phone.types("teh\u{8}\n");
-        phone.does(Field::delete);
-        assert_eq!(phone.shell, b"teh\x7f\r\x7f");
-        phone.focus(PI);
-        phone.wait();
-        assert_eq!((phone.traits(), phone.text()), (CORRECTS, "hi".into()));
-    }
-
-    #[test]
     fn a_menu_in_pi_corrects_nothing() {
         let mut phone = Phone::new(2);
         phone.pi_has("hi", "");
@@ -864,20 +475,6 @@ mod tests {
         phone.focus = true;
         phone.pi_has("hi", "");
         assert_eq!((phone.traits(), phone.text()), (CORRECTS, "hi".into()));
-    }
-
-    #[test]
-    fn the_shell_pi_leaves_when_it_crashes_corrects_nothing_and_is_asked_nothing() {
-        let mut phone = Phone::new(2);
-        phone.pi_has("hi", "");
-        let questions = phone.questions;
-        phone.fake.update(running(PI, 7));
-        phone.wait();
-        assert_eq!((phone.traits(), phone.text()), (OFF, String::new()));
-        phone.types("ls\n");
-        phone.fake.output(PI, b"\x1b[!p");
-        phone.wait();
-        assert_eq!(phone.questions, questions);
     }
 
     #[test]
@@ -915,29 +512,11 @@ mod tests {
         let mut phone = Phone::new(20);
         phone.types("say teh");
         phone.wait();
-        phone.rt.key(rune::KeyEvent {
-            key: Key::Left,
-            mods: Default::default(),
-        });
-        phone.frame();
+        press(&mut phone, Key::Left);
         assert_eq!(phone.text(), "", "the arrow moved Pi's cursor");
         phone.does(|field| field.replace(4..7, "the"));
         phone.wait();
         assert_eq!(phone.before, "say teh");
-    }
-
-    #[test]
-    fn a_letter_horde_takes_for_itself_isnt_in_pis_text() {
-        let mut phone = Phone::new(20);
-        phone.types("say ");
-        phone.wait();
-        phone.rt.state.mobile_tap_modifier(Modifier::Prefix, 0.0);
-        phone.types("z");
-        assert_eq!(phone.text(), "say ");
-        phone.types("teh");
-        phone.corrects("teh", "the");
-        phone.wait();
-        assert_eq!((&*phone.before, &*phone.text()), ("say the", "say the"));
     }
 
     #[test]
@@ -965,7 +544,7 @@ mod tests {
             phone.fullscreen = fullscreen;
             phone.types("draft");
             phone.wait();
-            phone.fake.drop_connection();
+            phone.horde.drops();
             for _ in 0..40 {
                 phone.frame();
                 assert_eq!((phone.traits(), phone.text()), (CORRECTS, "draft".into()));
@@ -981,7 +560,7 @@ mod tests {
         phone.types("draft");
         phone.wait();
         phone.before.push_str(" more");
-        phone.fake.output(PI, b"\x1b[!p");
+        phone.horde.says(PI, Said::Repaint);
         phone.news.clear();
         phone.types("s");
         assert_eq!((phone.traits(), phone.text()), (CORRECTS, "drafts".into()));
@@ -1005,7 +584,7 @@ mod tests {
         phone.wait();
         phone.focus(PI);
         phone.wait();
-        phone.fake.output(PI, b"\x1b[!p");
+        phone.horde.says(PI, Said::Repaint);
         phone.wait();
         phone.focus(SHELL);
         phone.wait();
@@ -1074,10 +653,10 @@ mod tests {
             if keyed_in_the_stall {
                 phone.ctrl('e');
             }
-            (0..900).for_each(|_| phone.frame());
+            phone.frames(900);
             phone.types("/settings\n");
             for _ in 0..5 {
-                (0..60).for_each(|_| phone.frame());
+                phone.frames(60);
                 phone.types("\n");
             }
             assert!(phone.menu);
@@ -1095,7 +674,7 @@ mod tests {
         phone.stall(900);
         for _ in 0..20 {
             phone.ctrl('e');
-            (0..60).for_each(|_| phone.frame());
+            phone.frames(60);
         }
         let frames = phone.frames_until("draft");
         assert!(frames < 270, "{frames} frames");
@@ -1108,7 +687,7 @@ mod tests {
         phone.stall(300);
         phone.ctrl('z');
         phone.types("ls\n");
-        (0..600).for_each(|_| phone.frame());
+        phone.frames(600);
         assert_eq!(phone.left, "ls\r");
     }
 
@@ -1119,7 +698,7 @@ mod tests {
         phone.ctrl('a');
         phone.wait();
         phone.ctrl('a');
-        (0..120).for_each(|_| phone.frame());
+        phone.frames(120);
         phone.ctrl('z');
         phone.types("ls\n");
         phone.wait();
@@ -1134,27 +713,15 @@ mod tests {
             (0..30).for_each(|_| phone.ctrl('a'));
             assert_eq!(phone.text(), "");
             let asked = |phone: &Phone| {
-                let sent = phone.fake.sent_to(PI);
-                sent.iter()
-                    .filter(|out| matches!(out, Out::Automatic(_)))
-                    .count()
+                let asks = |out: &&Out| matches!(out, Out::Automatic(_));
+                phone.sent.iter().filter(asks).count()
             };
             let before = asked(&phone);
-            let mut woken = None;
-            for _ in 0..600 {
-                if asked(&phone) != before {
-                    break;
-                }
-                woken = phone.rt.wake_deadline();
+            let asks = (0..600).any(|_| {
                 phone.frame();
-            }
-            assert_ne!(asked(&phone), before, "lag {lag}: never asks");
-            let now = phone.now as f64 / 60.0;
-            let woken = woken.expect("a wake to ask at");
-            assert!(
-                (woken - now).abs() < 0.05,
-                "wakes at {woken}, asks at {now}"
-            );
+                asked(&phone) != before
+            });
+            assert!(asks, "lag {lag}: never asks");
             phone.wait();
             assert_eq!(phone.text(), "draft", "lag {lag}");
         }
@@ -1173,7 +740,7 @@ mod tests {
             assert_eq!(phone.before, "fix teh", "lag {lag}");
             phone.corrects("adn", "and");
             assert_eq!(phone.text(), "fix the bug and", "lag {lag}");
-            phone.fake.wait(false);
+            phone.answers_again();
             phone.types(" teh");
             phone.corrects("teh", "the");
             phone.wait();
@@ -1197,9 +764,9 @@ mod tests {
             if goes_quiet {
                 phone.stops_answering();
             } else {
-                phone.fake.core().hold_attaches = true;
+                phone.horde.holds_attaches(true);
                 phone.reconnects();
-                (0..3).for_each(|_| phone.frame());
+                phone.frames(3);
             }
             phone.types("h");
             phone.corrects("teh", "the");
@@ -1209,8 +776,8 @@ mod tests {
             assert_eq!(phone.text(), "please say the now ", "{case}");
             match (goes_quiet, reconnects) {
                 (true, true) => phone.reconnects(),
-                (true, false) => phone.fake.wait(false),
-                (false, _) => phone.fake.core().finish_attaches(),
+                (true, false) => phone.answers_again(),
+                (false, _) => phone.horde.holds_attaches(false),
             }
             phone.wait();
             assert_eq!(phone.before, "please say the now ", "{case}");
@@ -1234,7 +801,7 @@ mod tests {
                 phone.wait();
                 phone.reconnects();
                 let case = format!("fullscreen {fullscreen}, ctrl {ctrl:?}");
-                (0..3).for_each(|_| phone.frame());
+                phone.frames(3);
                 for _ in 0..600 {
                     phone.frame();
                     let text = phone.text();
@@ -1269,7 +836,7 @@ mod tests {
                     if reconnects {
                         phone.reconnects();
                     } else {
-                        phone.fake.wait(false);
+                        phone.answers_again();
                     }
                     phone.types("pwd\n");
                     phone.wait();
@@ -1289,12 +856,12 @@ mod tests {
             phone.ctrl('a');
             phone.types("ls\n");
             phone.suspended = true;
-            phone.fake.update(running(PI, 7));
+            phone.horde.runs(7);
             phone.wait();
             if reconnects {
                 phone.reconnects();
             } else {
-                phone.fake.wait(false);
+                phone.answers_again();
             }
             phone.wait();
             assert_eq!(phone.left, "\u{1}ls\r", "{reconnects}");
@@ -1322,12 +889,12 @@ mod tests {
             phone.pi_has("draft", "");
             phone.ctrl('a');
             phone.up.clear();
-            phone.fake.drop_connection();
+            phone.horde.drops();
             phone.wait();
             assert_eq!(phone.text(), "draft");
             phone.ctrl('a');
             phone.up.clear();
-            phone.fake.output(PI, b"\x1b[!p");
+            phone.horde.says(PI, Said::Repaint);
             phone.wait();
             assert_eq!(phone.text(), "draft");
         }
@@ -1336,7 +903,6 @@ mod tests {
     #[test]
     fn after_a_tap_that_moves_pis_cursor_whats_typed_is_corrected() {
         let mut phone = Phone::new(20);
-        phone.fake.output(PI, b"\x1b[?1000h\x1b[?1006h");
         phone.pi_has("fix bug", "");
         assert_eq!(phone.text(), "fix bug");
         phone.clicked = Some(("fix ".into(), "bug".into()));

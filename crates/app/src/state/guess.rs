@@ -4,7 +4,6 @@ use rune::{Key, KeyEvent};
 use terminal::{Cell, CellFlags, Prompt, Row, Snapshot, Width};
 
 use super::typing::{Edit, Known, Line, Own};
-use super::{Answer, State};
 
 /// The shortest round trip that letters are drawn ahead of.
 const SLOW: f64 = 0.06;
@@ -169,7 +168,9 @@ impl Guesses {
         word.unwrap_or_default().chars().map(Edit::Type).collect()
     }
 
-    fn typed(&mut self, edits: &[Edit], now: f64) {
+    pub(super) fn edits(&mut self, edits: &[Edit], before: u64, keyed: u64, now: f64) {
+        self.stray(before);
+        self.keyed = keyed;
         for &edit in edits {
             self.typed += 1;
             if let Some(since) = &mut self.since {
@@ -230,7 +231,7 @@ impl Guesses {
     }
 
     /// Whether only Pi can say what its text is now.
-    fn lost(&self) -> bool {
+    pub(super) fn lost(&self) -> bool {
         self.known.is_none() || self.stopped
     }
 
@@ -368,7 +369,7 @@ impl Guesses {
     }
 
     /// Pi has everything typed, and `prompt` is what came of it.
-    fn start(&mut self, prompt: &Prompt) {
+    pub(super) fn start(&mut self, prompt: &Prompt) {
         self.stopped = false;
         self.strayed = false;
         self.stray_held = false;
@@ -386,6 +387,18 @@ impl Guesses {
         Some(at)
     }
 
+    /// When Pi is asked whether it has the oldest of them.
+    pub(super) fn due(&self) -> Option<f64> {
+        let wait = if self.drawing { DOUBTFUL } else { SLOW };
+        self.waiting_since().map(|at| at + wait)
+    }
+
+    pub(super) fn look(&mut self, keyed: u64, holding: bool, now: f64) {
+        self.stray(keyed);
+        self.holds(holding);
+        self.weigh(now);
+    }
+
     /// Turned on and off only where nobody can see it: a letter that's drawn stays.
     fn weigh(&mut self, now: f64) {
         let waited = self.waiting_since().map_or(0.0, |at| now - at);
@@ -397,7 +410,10 @@ impl Guesses {
     }
 
     /// The prompt's row with what its screen doesn't have yet, and the cursor's column in it.
-    fn row(&mut self, snapshot: &Snapshot) -> Option<(u16, Row, u16)> {
+    pub(super) fn row(&mut self, snapshot: &Snapshot) -> Option<(u16, Row, u16)> {
+        if !self.drawing {
+            return None;
+        }
         let place = Place::of(snapshot)?;
         let (fit, line, edits) = self.left_to_draw(&place)?;
         let (cells, col) = place.draw(fit, line, &edits)?;
@@ -582,75 +598,4 @@ pub(super) fn is_new_line(ev: &KeyEvent) -> bool {
 pub(super) fn text_edits(text: &str) -> Option<Vec<Edit>> {
     let edit = |c: char| (!c.is_control()).then_some(Edit::Type(c));
     text.chars().map(edit).collect()
-}
-
-impl State {
-    /// Counts what goes to the terminal at `address`, and draws it there if it's Pi's.
-    pub(super) fn keyed_into(&mut self, address: &str, edits: Option<Vec<Edit>>) {
-        let Some(viewer) = self.viewers.get_mut(address) else {
-            return;
-        };
-        let before = viewer.keyed.get();
-        viewer.keyed();
-        if self.mobile.is_none() {
-            return;
-        }
-        if let Some(edits) = edits.filter(|_| viewer.takes_input()) {
-            viewer.guesses.stray(before);
-            viewer.guesses.keyed = viewer.keyed.get();
-            viewer.guesses.typed(&edits, self.now);
-        }
-    }
-
-    pub(super) fn draw_guesses(&mut self) -> bool {
-        if self.mobile.is_none() {
-            return false;
-        }
-        let mut changed = false;
-        for address in self.model.visible_terminals() {
-            let prompting = self.prompting(&address);
-            let in_use = self.in_use() == Some(address.as_str());
-            let Some(viewer) = self.viewers.get(&address) else {
-                continue;
-            };
-            let (now, keyed) = (self.now, viewer.keyed.get());
-            let holding = self.holding(viewer);
-            let answer = viewer.asking.answer(keyed, now, holding);
-            let viewer = self.viewers.get_mut(&address).expect("found above");
-            let prompt = viewer.prompt.as_ref().filter(|p| prompting && p.focus);
-            let guesses = &mut viewer.guesses;
-            guesses.stray(keyed);
-            guesses.holds(holding);
-            guesses.weigh(now);
-            if let Some(prompt) = prompt
-                && in_use
-                && !guesses.is_cut()
-                && guesses.lost()
-            {
-                match answer {
-                    Answer::Current => guesses.start(prompt),
-                    Answer::Stale => viewer.asking.owe(),
-                    Answer::Awaited => {}
-                }
-            }
-            let waiting = guesses.waiting_since().filter(|_| in_use && !holding);
-            let due = waiting.map(|at| at + if guesses.drawing { DOUBTFUL } else { SLOW });
-            if due.is_some_and(|due| now >= due) {
-                viewer.asking.owe();
-            }
-            let row = match (&viewer.pane, prompt) {
-                (Some(pane), Some(prompt)) if guesses.drawing && !prompt.raw => {
-                    guesses.row(&pane.snapshot)
-                }
-                _ => None,
-            };
-            if let Some(pane) = &mut viewer.pane {
-                changed |= pane.guess(row);
-            }
-            if let Some(due) = due.filter(|&due| now < due) {
-                self.wake_at(due);
-            }
-        }
-        changed
-    }
 }

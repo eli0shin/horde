@@ -1,7 +1,10 @@
 use herdr_proto::StatusState;
 use model::{Action, Popup, PopupAction};
 use rune::Mods;
+use serde_json::json;
 
+use super::app::App;
+use super::rig::running;
 use super::*;
 
 const TEXT: News = News {
@@ -9,52 +12,54 @@ const TEXT: News = News {
     text: true,
 };
 
-fn act(phone: &mut Phone, action: Action) {
-    phone.rt.update(|s, tx| s.act(action, tx));
+fn act(phone: &mut App, action: Action) {
+    phone.horde.rt.update(|s, tx| s.act(action, tx));
     phone.wait();
 }
 
-fn asks(phone: &mut Phone, questions: &[(&str, &str)]) {
+fn asks(phone: &mut App, questions: &[(&str, &str)]) {
     let watch = json!({"role": "orchestrator", "orchestration": "o1"});
     let orchestrator = herdr_proto::Terminal {
         foreground: running(OTHER, OTHER_PID).foreground,
         ..fixtures::pi(OTHER, StatusState::Idle, "orchestrate", watch)
     };
     phone
+        .horde
         .fake
         .update(fixtures::asking(&orchestrator, questions));
     phone.wait();
 }
 
 /// A phone far behind Pi, with the answer to the first of two questions open.
-fn answering() -> Phone {
-    let mut phone = Phone::new(60);
+fn answering() -> App {
+    let mut phone = App::new(2);
     asks(&mut phone, &[("q1", "Merge it?"), ("q2", "Drop it?")]);
     opens(&mut phone);
+    phone.lag = 60;
     phone
 }
 
-fn opens(phone: &mut Phone) {
+fn opens(phone: &mut App) {
     act(phone, Action::Open(Popup::Questions));
-    assert_eq!(phone.rt.presented_focus_key(), Some("popup-filter"));
+    assert_eq!(phone.horde.rt.presented_focus_key(), Some("popup-filter"));
     phone.news.clear();
 }
 
-fn answer(phone: &Phone) -> &str {
-    &phone.rt.state.answer.text
+fn answer(phone: &App) -> &str {
+    &phone.horde.rt.state.answer.text
 }
 
-fn draft(phone: &Phone) -> &str {
-    let questions = phone.rt.state.model.questions();
+fn draft(phone: &App) -> &str {
+    let questions = phone.horde.rt.state.model.questions();
     questions.draft(&questions.shown().expect("a question").key)
 }
 
-fn new_line(phone: &mut Phone) {
+fn new_line(phone: &mut App) {
     let shift = Mods {
         shift: true,
         ..Mods::default()
     };
-    phone.rt.key(rune::KeyEvent {
+    phone.horde.rt.key(rune::KeyEvent {
         key: Key::Enter,
         mods: shift,
     });
@@ -62,14 +67,14 @@ fn new_line(phone: &mut Phone) {
 }
 
 /// The keyboard puts the cursor after `before`.
-fn moves_to(phone: &mut Phone, before: &str) {
+fn moves_to(phone: &mut App, before: &str) {
     selects(phone, units(before)..units(before));
 }
 
-fn selects(phone: &mut Phone, range: Range<usize>) {
+fn selects(phone: &mut App, range: Range<usize>) {
     let typed = phone.field.borrow_mut().select(range);
     if let Some(typed) = typed {
-        enter(&phone.field, &mut phone.rt, typed);
+        enter(&phone.field, &mut phone.horde.rt, typed);
     }
     phone.frame();
 }
@@ -92,18 +97,18 @@ fn a_word_at_the_end_of_an_answer_is_corrected() {
 
 #[test]
 fn at_every_zoom_the_keyboard_is_told_a_letter_in_an_answer_is_as_wide_as_in_pis_prompt() {
-    let mut phone = Phone::new(2);
+    let mut phone = App::new(2);
     phone.draws = true;
     asks(&mut phone, &[("q1", "Merge it?")]);
     let mut zooms = Vec::new();
     for steps in [0, 3, -5] {
-        phone.rt.state.zoom_by(steps);
+        phone.horde.rt.state.zoom_by(steps);
         phone.wait();
         phone.pi_has("hi", "");
-        zooms.push(phone.rt.zoom());
-        let [_, _, prompt, _] = caret(&phone.rt).expect("a cursor in Pi's prompt");
+        zooms.push(phone.horde.rt.zoom());
+        let [_, _, prompt, _] = caret(&phone.horde.rt).expect("a cursor in Pi's prompt");
         opens(&mut phone);
-        let [_, _, answer, _] = caret(&phone.rt).expect("a cursor in the answer");
+        let [_, _, answer, _] = caret(&phone.horde.rt).expect("a cursor in the answer");
         assert!(
             (answer - prompt).abs() < 0.01,
             "{answer}, {prompt}: {zooms:?}"
@@ -161,7 +166,7 @@ fn a_word_corrected_around_the_cursor_leaves_the_cursor_after_it() {
 fn a_word_after_a_paste_is_corrected() {
     let mut phone = answering();
     phone.types("so ");
-    phone.rt.paste("pasted\ntext teh");
+    phone.horde.rt.paste("pasted\ntext teh");
     phone.frame();
     assert_eq!(phone.text(), "so pasted\ntext teh");
     assert_eq!(std::mem::take(&mut phone.news), [TEXT]);
@@ -194,7 +199,7 @@ fn words_on_every_line_of_an_answer_are_corrected_and_none_of_it_is_sent() {
 
 #[test]
 fn from_an_answer_back_to_pis_prompt_and_a_shell_each_has_its_own_text() {
-    let mut phone = Phone::new(2);
+    let mut phone = App::new(2);
     asks(&mut phone, &[("q1", "Merge it?")]);
     phone.types("same");
     phone.wait();
@@ -250,7 +255,7 @@ fn a_correction_right_behind_letters_the_app_hasnt_taken_yet_changes_the_right_o
     phone.types("so ");
     let mut act = |act: &dyn Fn(&mut Field) -> Typed| {
         let typed = act(&mut phone.field.borrow_mut());
-        enter(&phone.field, &mut phone.rt, typed);
+        enter(&phone.field, &mut phone.horde.rt, typed);
     };
     act(&|field| field.insert("t"));
     act(&|field| field.insert("eh"));
@@ -269,14 +274,14 @@ fn what_replaces_a_selection_in_an_answer_is_the_same_to_the_keyboard() {
     let mut phone = answering();
     phone.types("one two three");
     selects(&mut phone, 4..7);
-    assert_eq!(phone.rt.state.answer.selected(), "two");
+    assert_eq!(phone.horde.rt.state.answer.selected(), "two");
     phone.types("2");
     selects(&mut phone, 0..3);
     phone.does(Field::delete);
     assert_eq!(answer(&phone), " 2 three");
     assert_eq!(phone.news, []);
 
-    phone.rt.state.answer.set_selection(3, 8);
+    phone.horde.rt.state.answer.set_selection(3, 8);
     phone.frame();
     assert_eq!(phone.field.borrow().selection(), 3..8);
     assert_eq!(std::mem::take(&mut phone.news), [TEXT]);
@@ -327,18 +332,18 @@ fn hordes_other_text_boxes_and_an_answer_that_cant_be_typed_in_correct_nothing()
     let mut phone = answering();
     act(&mut phone, Action::Popup(PopupAction::Close));
     act(&mut phone, Action::Open(Popup::Palette));
-    assert_eq!(phone.rt.presented_focus_key(), Some("popup-filter"));
+    assert_eq!(phone.horde.rt.presented_focus_key(), Some("popup-filter"));
     phone.types("teh");
     assert_eq!((phone.traits(), phone.text()), (OFF, String::new()));
     act(&mut phone, Action::Popup(PopupAction::Close));
 
     let withdrawn = r#"{"id":"q1","state":"withdrawn","reason":"Settled."}"#;
     let get = ["pi-questions", "get", "o1", "q1"];
-    fixtures::exec_answers(&phone.fake, &get, 0, withdrawn);
+    fixtures::exec_answers(&phone.horde.fake, &get, 0, withdrawn);
     opens(&mut phone);
     assert_eq!(phone.traits(), CORRECTS);
     asks(&mut phone, &[("q2", "Drop it?")]);
-    let questions = phone.rt.state.model.questions();
+    let questions = phone.horde.rt.state.model.questions();
     assert_eq!(questions.withdrawn(), Some("Settled."));
     assert_eq!(phone.traits(), OFF);
 }
