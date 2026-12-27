@@ -1,7 +1,7 @@
 use rune::{Key, KeyEvent};
 use terminal::Prompt;
 
-use super::typing::Line;
+use super::typing::{Edit, Line};
 use super::{Attach, State, Viewer, wall_ms};
 use crate::link::Out;
 
@@ -87,6 +87,21 @@ impl Asking {
             self.doubted = None;
             self.timed = self.timed.map(|(question, _)| (question, now));
         }
+    }
+
+    /// Takes the last question out of what's `held`: the program may be gone before it's read.
+    fn withdraw(&mut self, held: &mut Vec<Vec<u8>>) {
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let question = Prompt::question(asked.question);
+        for bytes in held.iter_mut() {
+            let at = bytes.windows(question.len()).position(|w| w == question);
+            if let Some(at) = at {
+                bytes.drain(at..at + question.len());
+            }
+        }
+        held.retain(|bytes| !bytes.is_empty());
     }
 
     fn repainted(&mut self, now: f64) {
@@ -220,15 +235,8 @@ impl State {
             return;
         };
         viewer.asking.released(held, self.now);
-        if !prompting && let Some(asked) = viewer.asking.asked.take() {
-            let question = Prompt::question(asked.question);
-            for bytes in held.iter_mut() {
-                let at = bytes.windows(question.len()).position(|w| w == question);
-                if let Some(at) = at {
-                    bytes.drain(at..at + question.len());
-                }
-            }
-            held.retain(|bytes| !bytes.is_empty());
+        if !prompting {
+            viewer.asking.withdraw(held);
         }
     }
 
@@ -265,6 +273,11 @@ impl State {
         if (mending.take_if(|m| m.question == Some(prompt.ack))).is_some() {
             releases = true;
             lost = viewer.guesses.mend(&prompt);
+            // It may quit Pi.
+            if lost.contains(&Edit::Return) {
+                viewer.asking.unasked = Some(self.now);
+                viewer.asking.withdraw(&mut viewer.held);
+            }
         }
         viewer.guesses.hear(&prompt, trip, keyed, self.now);
         viewer.prompt = Some(prompt);

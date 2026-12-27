@@ -419,6 +419,37 @@ fn a_tap_while_the_connection_was_quiet_leaves_a_later_drop_repaired() {
 }
 
 #[test]
+fn a_return_typed_again_that_quits_pi_leaves_the_shell_only_whats_typed() {
+    let mut wrong = Vec::new();
+    for goes_quiet in [false, true] {
+        for arrived in [1, 3, 5] {
+            for typed in ["", "ls", "ls\n"] {
+                let mut phone = Phone::new(LAG);
+                phone.starts_with("");
+                phone.types("/quit\n");
+                assert_eq!(phone.on_its_way(), 6);
+                if goes_quiet {
+                    phone.stops_answering();
+                    phone.types(typed);
+                    (0..150).for_each(|_| phone.frame());
+                    phone.drops_after(arrived);
+                } else {
+                    phone.drops_after(arrived);
+                    phone.types(typed);
+                }
+                phone.wait();
+                (0..300).for_each(|_| phone.frame());
+                assert!(phone.suspended, "Pi quit");
+                if phone.left != typed.replace('\n', "\r") {
+                    wrong.push((goes_quiet, arrived, typed, phone.left));
+                }
+            }
+        }
+    }
+    assert_eq!(wrong, []);
+}
+
+#[test]
 fn a_pi_whose_prompt_isnt_there_any_more_gets_only_whats_typed() {
     for crashed in [false, true] {
         let mut phone = Phone::new(LAG);
