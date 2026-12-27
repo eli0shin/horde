@@ -1,5 +1,13 @@
 # herdr-frontend
 
+## 0.26.3
+
+### Patch Changes
+
+- [#324](https://github.com/eli0shin/horde/pull/324) [`68d2e7a`](https://github.com/eli0shin/horde/commit/68d2e7a4c9465bc240dddaa8702632a55956646d) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, letters on their way to Pi's prompt when the connection drops are no longer lost. After reconnecting, Horde sees how much Pi got and types the rest once, before anything typed meanwhile. A word caught by the drop is corrected like any other.
+
+- [#323](https://github.com/eli0shin/horde/pull/323) [`e5428b4`](https://github.com/eli0shin/horde/commit/e5428b4be0c5d71515301abe5dbd97e4d07e1155) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, words you type in the answer to an agent's question are corrected, as in Pi's prompt. Hordex shows no suggestion bar there and keeps its height, and backspace right after a correction takes it back.
+
 ## 0.26.2
 
 ### Patch Changes
