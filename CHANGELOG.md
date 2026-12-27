@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.26.0
+
+### Minor Changes
+
+- [#315](https://github.com/eli0shin/horde/pull/315) [`a26a978`](https://github.com/eli0shin/horde/commit/a26a97862ad6379f6b3641499e3897e455fcdc5a) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, iPad and Android, coming back to Horde brings each terminal on screen back at the phone's size straight away, instead of first at the size another device left it. On a slow connection, turning or unfolding the phone redraws the terminal once, at the size it ends at.
+
 ## 0.25.0
 
 ### Minor Changes
