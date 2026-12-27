@@ -6,6 +6,7 @@ use rune::{AppSpec, Runtime, TouchPhase, Waker};
 
 use crate::boot::{Boot, Connection};
 use crate::keys;
+use crate::reach::Reach;
 
 pub struct Session {
     pub boot: Boot,
@@ -13,7 +14,8 @@ pub struct Session {
     pub era: u64,
     landed: Option<(u64, f32, f32)>,
     away: Option<Core>,
-    waiting: Vec<Waiting>,
+    pub(crate) waiting: Vec<Waiting>,
+    pub(crate) reach: Reach,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +47,13 @@ impl Session {
             landed: None,
             away: None,
             waiting: Vec::new(),
+            reach: Reach::default(),
         };
         (session, spec, state)
     }
 
     pub fn switch(&mut self, rt: &mut Runtime<State>, machine: Option<Machine>, waker: Waker) {
+        self.reach.stop();
         rt.state.release_link();
         let mobile = rt.state.mobile.take().map(|mobile| *mobile);
         let (_, mut state, connection) = self.boot.state(machine, mobile);
@@ -65,6 +69,7 @@ impl Session {
     }
 
     pub fn leave(&mut self, state: &mut State) -> Core {
+        self.reach.stop();
         state.pause();
         self.away = Some(Core::Kept);
         if self.connection.is_none() {
@@ -94,7 +99,7 @@ impl Session {
     }
 
     pub fn wait(&mut self, waiting: Waiting) {
-        self.waiting.push(waiting);
+        self.waiting.extend(self.reach.follow(waiting));
     }
 
     pub fn unwait(&mut self, rt: &mut Runtime<State>) -> bool {

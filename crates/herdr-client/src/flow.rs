@@ -42,8 +42,8 @@ pub(crate) enum Sent {
 
 pub(crate) struct Flow {
     patience: Patience,
-    sent: u64,
-    confirmed: u64,
+    pub sent: u64,
+    pub confirmed: u64,
     unanswered: Option<Instant>,
     heard: Instant,
     asked: Option<Instant>,

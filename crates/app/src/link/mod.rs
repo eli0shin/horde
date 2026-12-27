@@ -20,6 +20,8 @@ use model::{Request, Token};
 pub enum News {
     Connected(Option<Box<Hello>>),
     Waiting(bool),
+    /// The terminals whose last input may not have arrived before the connection was lost.
+    InDoubt(Vec<String>),
     Lost(String),
     Unavailable(String),
     Event(model::Event),
@@ -96,8 +98,27 @@ pub trait Link {
         None
     }
 
+    fn connected(&self) -> bool {
+        false
+    }
+
+    /// The terminals whose last input may not have arrived yet.
+    fn in_doubt(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Whether the machine answered the last connect with a refusal.
+    fn refused(&self) -> bool {
+        false
+    }
+
     fn close_in_background(self: Box<Self>) {
         drop(self);
+    }
+
+    /// Closes, dropping what was sent and hasn't arrived.
+    fn abandon_in_background(self: Box<Self>) {
+        self.close_in_background();
     }
 }
 

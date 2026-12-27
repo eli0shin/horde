@@ -249,6 +249,8 @@ pub struct Mobile {
     pub machines: Machines,
     pub key: AppKey,
     pub connected: Option<String>,
+    /// The others being connected to, in case one answers first.
+    pub trying: Vec<String>,
     pub keybar: KeyBar,
     pub keyboard: bool,
     pub hardware_keyboard: bool,
@@ -369,6 +371,7 @@ impl Mobile {
         Mobile {
             device,
             connected: machines.last.clone(),
+            trying: Vec::new(),
             machines,
             key,
             keybar: KeyBar::default(),
@@ -403,9 +406,14 @@ impl Mobile {
         let Some(machine) = self.machines.get(name).cloned() else {
             return;
         };
-        self.machines.last = Some(machine.name.clone());
-        self.connected = Some(machine.name.clone());
+        self.moved_to(Some(name));
         self.requests.push(Request::Connect(machine));
+    }
+
+    pub fn moved_to(&mut self, name: Option<&str>) {
+        self.machines.last = name.map(str::to_owned);
+        self.connected.clone_from(&self.machines.last);
+        self.trying.clear();
     }
 
     pub fn track(&mut self, dy: f32, now: f64) {

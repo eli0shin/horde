@@ -488,6 +488,14 @@ impl Inner {
             .map(Error::Startup)
     }
 
+    pub(crate) fn sent(&self) -> u64 {
+        lock(&self.flow).sent
+    }
+
+    pub(crate) fn confirmed(&self) -> u64 {
+        lock(&self.flow).confirmed
+    }
+
     pub(crate) fn send(&self, frame: Frame) {
         let what = match frame.kind {
             Kind::Resize | Kind::Data => Sent::Answered,

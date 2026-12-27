@@ -1,6 +1,7 @@
 pub mod action;
 mod actions;
 pub mod agents;
+mod carry;
 pub mod checkouts;
 pub mod control;
 pub mod dead_spaces;
@@ -30,6 +31,7 @@ pub mod world;
 pub use action::{
     Action, AppCommand, CopyAction, Direction, Edge, Popup, PopupAction, Split, TerminalAction,
 };
+pub use carry::Carried;
 pub use checkouts::{Checkout, Front};
 pub use control::{Call, CallId};
 pub use copy_mode;
@@ -47,4 +49,4 @@ pub use model::{
 };
 pub use names::TabPill;
 pub use view::{JumpList, View};
-pub use world::{Machine, MachineKey, SpaceExt, World, folder_name, tab_name};
+pub use world::{Machine, MachineKey, Place, SpaceExt, World, folder_name, tab_name};

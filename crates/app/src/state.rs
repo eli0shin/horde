@@ -144,6 +144,10 @@ pub struct Viewer {
     guesses: guess::Guesses,
     /// How many of the edits typed the terminal has encoded.
     drained: u64,
+    /// The last of what went out may never have arrived.
+    in_doubt: bool,
+    /// He has typed or clicked in it.
+    used: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -259,6 +263,14 @@ impl Viewer {
             self.vt = vt;
             self.terminal.resize(cols, rows, cell.width, cell.height);
         }
+    }
+
+    fn lost(&mut self) {
+        self.want();
+        self.told_grid = None;
+        self.taken.clear();
+        self.told_facts = None;
+        self.focus_sent = false;
     }
 
     fn want(&mut self) {
@@ -479,6 +491,8 @@ pub struct State {
     pub status: Status,
     pub waiting: bool,
     paused: bool,
+    /// Another state is the one on screen.
+    behind: bool,
     pub viewers: BTreeMap<String, Viewer>,
     pub panes: Vec<TerminalPane>,
     pub font: Font,
@@ -671,6 +685,7 @@ impl State {
             status: Status::Offline,
             waiting: false,
             paused: false,
+            behind: false,
             viewers: BTreeMap::new(),
             panes: Vec::new(),
             font: Font::jetbrains_mono(TERMINAL_POINTS),
@@ -1058,14 +1073,18 @@ impl State {
         self.status = Status::Down(why);
         self.waiting = false;
         for viewer in self.viewers.values_mut() {
-            viewer.want();
-            viewer.told_grid = None;
-            viewer.taken.clear();
-            viewer.told_facts = None;
-            viewer.focus_sent = false;
+            viewer.lost();
         }
         self.in_use = None;
         self.step(self.now, Event::Lost);
+    }
+
+    fn doubt(&mut self, addresses: Vec<String>) {
+        for address in addresses {
+            if let Some(viewer) = self.viewers.get_mut(&address) {
+                viewer.in_doubt = true;
+            }
+        }
     }
 
     fn forget_typing_for_another_core(&mut self, now: Option<&herdr_proto::Hello>) {
@@ -1583,11 +1602,7 @@ impl State {
                 self.redraw = true;
             }
             Effect::QuestionCopy(step) => self.question_copy(step),
-            Effect::SaveView => {
-                if let Some(home) = &self.home {
-                    home.save(VIEW, self.model.saved_view().to_json());
-                }
-            }
+            Effect::SaveView => self.save_view(),
             Effect::App(command) => self.app_command(command),
             Effect::Toast(toast) => self.toast(toast),
             Effect::NotYet(action) => self.not_yet(&action),
@@ -1727,6 +1742,12 @@ impl State {
                     self.toast(Toast::new(Level::Error, "keys.json can't be used", why))
                 }
             }
+        }
+    }
+
+    fn save_view(&self) {
+        if let Some(home) = self.home.as_ref().filter(|_| !self.behind) {
+            home.save(VIEW, self.model.saved_view().to_json());
         }
     }
 
@@ -2253,6 +2274,7 @@ impl State {
             }
             News::Machine { call, result } => self.machine_answered(call, result),
             News::Waiting(waiting) => self.waiting = waiting,
+            News::InDoubt(addresses) => self.doubt(addresses),
             News::Lost(why) => self.lost(why),
             News::Unavailable(why) => self.status = Status::Down(why),
             News::Sending { id, sent, total } => self.sending(id, sent, total),
@@ -2300,6 +2322,7 @@ impl State {
                 match result {
                     Ok(attachment) => {
                         viewer.attach = Attach::Attached;
+                        viewer.in_doubt &= !viewer.held.is_empty();
                         viewer.runs(attachment.terminal.pid);
                         let asked = viewer.asking.attached(&viewer.held);
                         viewer.guesses.attached(asked);
@@ -2557,6 +2580,8 @@ impl State {
             asking: prompt::Asking::default(),
             mending: None,
             drained: 0,
+            in_doubt: false,
+            used: Cell::new(false),
             keyed: Cell::new(0),
             guesses: guess::Guesses::default(),
         }
@@ -2832,6 +2857,9 @@ impl State {
                 let mending = attached && !waiting && viewer.mending.is_some();
                 let goes = attached && !waiting && !mending;
                 while let Ok(output) = viewer.terminal.output().try_recv() {
+                    if matches!(output, Output::Input(_) | Output::Mouse { .. }) {
+                        viewer.used.set(true);
+                    }
                     match output {
                         Output::Selection(text) => self.ui.copy = Some(text),
                         Output::Yanked(text) => {
@@ -3013,6 +3041,9 @@ impl State {
     }
 
     fn send_data(&mut self, address: &str, bytes: Vec<u8>) {
+        if let Some(viewer) = self.viewers.get_mut(address) {
+            viewer.in_doubt = false;
+        }
         let viewer = self.viewers.get(address);
         let sized = viewer.is_some_and(|v| v.sized);
         let gave_up = viewer.is_some_and(|v| v.leaves.is_none());

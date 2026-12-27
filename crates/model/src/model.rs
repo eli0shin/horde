@@ -15,6 +15,7 @@ use herdr_shared::{
 };
 
 use crate::action::{Action, Direction, Popup};
+use crate::carry::Carried;
 use crate::checkouts::{self, Check, Front};
 use crate::control::{Call, CallId, answer_call};
 use crate::dead_spaces::{self, Candidate, DeadSpaces};
@@ -28,7 +29,7 @@ use crate::owner::Owner;
 use crate::questions::{self, Questions};
 use crate::view::{Before, SeenRecord, View};
 use crate::which_key::{self, Reveal, WhichKey};
-use crate::world::{SpaceExt, World, tab_name};
+use crate::world::{Place, SpaceExt, World, tab_name};
 
 pub const REVIEW_LABEL: &str = "dotfiles.review";
 pub const EDITOR_LABEL: &str = "dotfiles.navigator.editor";
@@ -156,6 +157,7 @@ pub enum Event {
     PopupRows(usize),
     PopupCursor(usize),
     Questions(Vec<questions::Asking>),
+    Carried(Box<Carried>),
 }
 
 impl Event {
@@ -410,6 +412,21 @@ impl Model {
 
     pub fn set_front(&mut self, front: Front) {
         self.front = front;
+    }
+
+    /// Whether the layout that has `place` is in, or it's known that none here does.
+    pub fn found(&self, place: Option<&Place>) -> bool {
+        if !self.connected || !self.listed || !self.world.loaded(None) {
+            return false;
+        }
+        let Some(place) = place else { return true };
+        if !self.machines_listed && self.world.core_id() != Some(place.core.as_str()) {
+            return false;
+        }
+        self.world.address_at(place).is_none_or(|address| {
+            let machine = self.world.machine(machine_of(&address));
+            self.world.loaded_for(&address) || machine.is_none_or(|m| !m.reachable())
+        })
     }
 
     pub fn world(&self) -> &World {
@@ -1071,6 +1088,7 @@ impl Model {
                 }
                 _ => {}
             },
+            Event::Carried(carried) => self.go_on(*carried, fx),
             Event::Questions(open) => {
                 let showing = self.questions_showing();
                 let had = !self.questions.is_empty();
@@ -2073,6 +2091,8 @@ impl Model {
             self.view.active = Some(space_id.clone());
             let machine = machine_of(&space_id).unwrap_or_default().to_owned();
             self.view.machine_spaces.insert(machine, space_id.clone());
+            let address = pane.as_deref().and_then(|p| self.world.address_of(p));
+            self.view.place = address.and_then(|a| self.world.place_of(a));
         }
         self.view.spaces.insert(space_id, tab_id.clone());
         if let Some(pane) = pane {

@@ -91,6 +91,7 @@ struct State {
     connection: Option<Connection>,
     dialing: Option<Arc<Dial>>,
     renew: bool,
+    refused: bool,
     terminals: TerminalSet,
 }
 
@@ -223,7 +224,20 @@ impl Supervisor {
         self.handle().network_changed();
     }
 
+    /// Whether the last connect was answered with a refusal.
+    pub fn refused(&self) -> bool {
+        lock(&self.shared.state).refused
+    }
+
     pub fn stop(mut self) {
+        self.shutdown();
+    }
+
+    /// Stops, and drops what was sent and hasn't arrived.
+    pub fn abandon(mut self) {
+        if let Some(connection) = self.connection() {
+            connection.abandon();
+        }
         self.shutdown();
     }
 
@@ -398,6 +412,7 @@ fn run(shared: &Arc<Shared>, options: &SupervisorOptions, updates: &mpsc::Sender
                 if shared.stopped() {
                     return;
                 }
+                lock(&shared.state).refused = error.is_refusal();
                 post(Update::Unavailable { error, retry_in });
                 if shared.sleep(retry_in) {
                     return;
@@ -449,6 +464,7 @@ fn publish(shared: &Shared, dialed: Dialed) -> Result<(Connection, EventStream),
         connection.close();
         return Err(Error::Closed);
     }
+    state.refused = false;
     state.generation = connection.generation();
     state.terminals = TerminalSet::new(snapshot.seq, snapshot.terminals);
     state.connection = Some(connection.clone());
@@ -706,6 +722,46 @@ mod tests {
             .expect("attached");
         stream.input(b"a");
         stream
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn whats_typed_has_arrived_once_the_core_answers_something_sent_after_it() {
+        let core = crate::test_core::FakeCore::serve(|mut peer| {
+            peer.answer_hello();
+            let mut answered = 0;
+            while let Some(message) = peer.message() {
+                match message["method"].as_str() {
+                    Some("events.subscribe") => peer.reply(
+                        &message["id"],
+                        serde_json::json!({"seq": 0, "terminals": [], "channel": 1}),
+                    ),
+                    Some("terminal.attach") => peer.attached(&message["id"], 2),
+                    _ if answered == 0 => {
+                        answered += 1;
+                        peer.reply(&message["id"], serde_json::json!({}))
+                    }
+                    _ => None,
+                };
+            }
+        });
+        let supervisor = Supervisor::start(SupervisorOptions::new(core.transport()), no_wake());
+        assert_eq!(next_connected(&supervisor), 1);
+        let control = type_into(&supervisor).control();
+        let first = control.mark();
+        assert!(!first.arrived());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !first.arrived() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(first.arrived());
+        control.input(b"b");
+        let second = control.mark();
+        assert!(matches!(
+            supervisor.recv_timeout(Duration::from_secs(10)),
+            Some(Update::Waiting { waiting: true, .. })
+        ));
+        assert!(first.arrived() && !second.arrived());
     }
 
     #[cfg(unix)]

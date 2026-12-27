@@ -111,7 +111,53 @@ pub struct Questions {
     held: Option<Held>,
 }
 
+/// What he has written and read, by the keys another core's model has for the same questions.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Moving {
+    pub(crate) selected: Option<Key>,
+    drafts: BTreeMap<Key, String>,
+    contexts: BTreeMap<Key, Context>,
+    /// How many answers were on their way to questions that may still be open.
+    pub(crate) unsent: usize,
+}
+
 impl Questions {
+    /// With `showing`, `None` unless the question on screen is open `there` too.
+    pub(crate) fn moving(
+        &self,
+        there: &Questions,
+        showing: bool,
+        key: impl Fn(&Key) -> Option<Key>,
+    ) -> Option<Moving> {
+        let open = |k: &Key| key(k).filter(|k| there.is_open(k));
+        let selected = match self.shown().filter(|_| showing) {
+            Some(_) if self.held.is_some() => return None,
+            Some(shown) => Some(open(&shown.key)?),
+            None => None,
+        };
+        let drafts = self.drafts.iter();
+        let contexts = self.contexts.iter();
+        let sending = self.sending.iter();
+        let unsent = sending.filter(|k| key(k).is_none_or(|k| there.is_open(&k)));
+        let known = contexts.filter(|(_, c)| matches!(c, Context::Text(_)));
+        Some(Moving {
+            selected,
+            unsent: unsent.count(),
+            drafts: drafts
+                .filter_map(|(k, d)| Some((open(k)?, d.clone())))
+                .collect(),
+            contexts: known
+                .filter_map(|(k, c)| Some((open(k)?, c.clone())))
+                .collect(),
+        })
+    }
+
+    pub(crate) fn go_on(&mut self, moving: Moving) {
+        self.selected = moving.selected;
+        self.drafts.extend(moving.drafts);
+        self.contexts.extend(moving.contexts);
+    }
+
     pub fn open(&self) -> &[Asking] {
         &self.open
     }

@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use herdr_proto::Terminal;
 use herdr_proto::types::{CoreInfo, MachineState, MachineView};
-use herdr_shared::{Document, Mirror, Node, Space, Tab, machine_of};
+use herdr_shared::{Document, Mirror, Node, Space, Tab, local, machine_of, qualify};
+use serde::{Deserialize, Serialize};
 
 use crate::checkouts::Checkout;
 
@@ -46,6 +47,13 @@ pub struct World {
     checkouts: BTreeMap<String, Checkout>,
     core: Option<CoreInfo>,
     every_machine: Vec<MachineView>,
+}
+
+/// A terminal by the core it runs on, the same whichever core shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub core: String,
+    pub terminal: String,
 }
 
 impl Default for World {
@@ -112,6 +120,43 @@ impl World {
 
     pub(crate) fn core_id(&self) -> Option<&str> {
         self.core.as_ref().map(|c| c.id.as_str())
+    }
+
+    pub fn place_of(&self, address: &str) -> Option<Place> {
+        let machine = machine_of(address);
+        Some(Place {
+            core: self.core_of(machine)?.to_owned(),
+            terminal: local(address, machine).to_owned(),
+        })
+    }
+
+    pub(crate) fn core_of(&self, machine: Option<&str>) -> Option<&str> {
+        let core = match machine {
+            None => self.core_id()?,
+            Some(name) => {
+                let mut machines = self.every_machine.iter();
+                let machine = machines.find(|m| m.machine.name == name)?;
+                machine.machine.id.as_str()
+            }
+        };
+        Some(core).filter(|core| !core.is_empty())
+    }
+
+    pub(crate) fn machine_with(&self, core: &str) -> Option<MachineKey> {
+        if core.is_empty() {
+            return None;
+        }
+        if self.core_id() == Some(core) {
+            return Some(None);
+        }
+        let mut machines = self.every_machine.iter();
+        let machine = machines.find(|m| m.machine.id == core)?;
+        Some(Some(machine.machine.name.clone()))
+    }
+
+    pub fn address_at(&self, place: &Place) -> Option<String> {
+        let machine = self.machine_with(&place.core)?;
+        Some(qualify(&place.terminal, machine.as_deref()))
     }
 
     pub(crate) fn is_temporary(&self, name: &str) -> bool {

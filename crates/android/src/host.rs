@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use herdr_frontend::State;
 use herdr_frontend::mobile::view::SWIPE;
-use herdr_frontend::mobile::{Device, Link, Request};
-use herdr_frontend::state::{Attach, Status};
+use herdr_frontend::mobile::{Device, Link, MachineRow, Request};
+use herdr_frontend::state::Attach;
 use herdr_frontend_mobile::boot::Boot;
 use herdr_frontend_mobile::keys::Raw;
 use herdr_frontend_mobile::network::{self, Path as NetworkPath};
@@ -78,7 +78,7 @@ pub struct Host {
     hardware_keyboard: bool,
     focused: bool,
     launched: Option<Instant>,
-    seen: (Status, Vec<bool>),
+    seen: (Vec<MachineRow>, Vec<bool>),
     left: i64,
     network: Option<NetworkPath>,
     picking: Option<u64>,
@@ -120,7 +120,7 @@ impl Host {
             hardware_keyboard: false,
             focused: false,
             launched: Some(launched),
-            seen: (Status::Offline, Vec::new()),
+            seen: Default::default(),
             left: 0,
             network: None,
             picking: None,
@@ -325,7 +325,7 @@ impl Host {
         if network::matters(before.as_ref(), &path)
             && let Some(layer) = &mut self.layer
         {
-            layer.runtime_mut().state.network_changed();
+            self.session.network_changed(&mut layer.runtime_mut().state);
             self.wake();
         }
     }
@@ -483,7 +483,6 @@ impl Host {
         };
         let frame = layer.frame();
         let mut asked = self.serve();
-        self.see_connections();
         self.keep_from_back();
         let Some(layer) = &mut self.layer else {
             return;
@@ -491,6 +490,11 @@ impl Host {
         let rt = layer.runtime_mut();
         self.session.pinned(rt);
         asked |= self.session.unwait(rt);
+        let reached = self.session.reach(rt, Instant::now(), &self.waker);
+        if reached.switched {
+            rt.state.window_sized(self.size.0, self.size.1);
+            asked = true;
+        }
         let want = rt.state.wants_soft_keyboard(rt.presented_focus_key());
         if want != self.keyboard {
             self.keyboard = want;
@@ -505,10 +509,14 @@ impl Host {
                 launched.elapsed().as_millis()
             );
         }
-        if asked || frame.animating || rt.has_pending_input() {
+        let more = asked || frame.animating || rt.has_pending_input();
+        self.see_connections();
+        if more {
             self.effects.push(Effect::Frame);
-        } else if let Some(after) = frame.wake_after_secs {
-            self.effects.push(Effect::WakeAfter(after));
+        } else {
+            let due = [frame.wake_after_secs, reached.wake_after];
+            let after = due.into_iter().flatten().reduce(f64::min);
+            self.effects.extend(after.map(Effect::WakeAfter));
         }
     }
 

@@ -132,7 +132,7 @@ impl Host {
             return;
         };
         let relayed = s.model.world().machines().map(|(_, m)| m.reachable());
-        let seen = (s.status.clone(), relayed.collect());
+        let seen = (s.mobile_machines(), relayed.collect());
         if seen != self.seen {
             self.seen = seen;
             self.effects.push(Effect::SettingsChanged);

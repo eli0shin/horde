@@ -36,7 +36,8 @@ the desktop's popups:
   toasts, `docs/attention.md`), and Machines.
 - **Font**: the families to pick from, SF Mono's and those of the files picked in Files, the one
   in use checked, and Add from Files….
-- **Machines**: the saved machines, each with its status dot, address and connection's status;
+- **Machines**: the saved machines, each with its status dot (green is connected, orange is being
+  connected to, gray isn't being tried), address and connection's status;
   a tap connects (or reconnects), the info button edits it, a swipe deletes it. Add Machine.
   The machines the connected core relays, listed under "Through MacBook" (they're added on that
   machine, never here). This device's setup command and public key, to copy.
@@ -200,6 +201,21 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   by MacBook), as on the desktop. A machine added here is reached directly, so it stays
   reachable while the machine that relays it sleeps: connect to its core instead. The app is
   connected to one core at a time, the last one picked, and reconnects to it at launch.
+- **Another machine when the chosen one can't be reached.** After 5 s in front without a working
+  connection, the app also connects to the other saved machines, all at once, and goes over to the
+  first that answers unless the chosen one is back before. Measured drops recover in up to 3.4 s
+  (`docs/research/durable-transport.md` §10). The 5 s start again when the network changes, and
+  nothing is tried in the background.
+  - It stays on that machine, at the next launch too, as if it had been picked.
+  - At a launch too: the session last in use is kept with the view (`view.json`) and opened there.
+  - The session in use goes on there, matched by its core's id and its terminal's, with what was
+    typed and never sent. That typing is dropped if the core left behind never
+    confirmed what went out before it, and if the new machine doesn't show the session.
+  - A question's popup goes along with the answer being written, and so does copy mode. Any other
+    popup holds the move until it's closed: typing meant for it would go to a terminal.
+  - A machine that answers and refuses (its key, its host key, no `hc` or one too old) is stayed
+    on, so Settings shows why.
+  - A saved machine never connected to isn't tried: its host key would be trusted unseen.
 - **Durable.** herdr-client's supervisor reconnects with backoff after any drop. A connection that
   stops answering is noticed in seconds: Horde keeps what's typed and connects
   again beside it; whichever answers first is kept. A link that has just been slow gets longer.

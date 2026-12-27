@@ -4,7 +4,8 @@ use crate::support::IsolatedCore;
 use herdr_client::{ConnectOptions, Connection};
 use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures::{pane, split, tab};
-use herdr_frontend::link::Live;
+use herdr_frontend::link::{Link, Live};
+use herdr_frontend::state::Attach;
 use herdr_frontend::{SIZE, State, app};
 use herdr_proto::methods::{DocGet, DocSet, MachineList, TerminalRun};
 use herdr_proto::types::MachineState;
@@ -49,14 +50,16 @@ fn state_of(rt: &Runtime<State>, machine: &str) -> Option<MachineState> {
     m.status.as_ref().map(|v| v.state.clone())
 }
 
-#[test]
-fn another_machines_layout_terminals_and_line_come_through_the_local_core() {
-    let Some(here) = IsolatedCore::new() else {
-        return;
-    };
-    let Some(there) = IsolatedCore::new() else {
-        return;
-    };
+/// `there` runs a session, and `here` shows it as devbox's.
+struct Relayed {
+    here: IsolatedCore,
+    there: IsolatedCore,
+    address: String,
+}
+
+fn relayed() -> Option<Relayed> {
+    let here = IsolatedCore::new()?;
+    let there = IsolatedCore::new()?;
     let added = here.hc(&[
         "machine",
         "add",
@@ -109,6 +112,89 @@ fn another_machines_layout_terminals_and_line_come_through_the_local_core() {
     })
     .wait()
     .expect("doc.set on devbox");
+    Some(Relayed {
+        here,
+        there,
+        address,
+    })
+}
+
+#[test]
+fn a_session_goes_on_through_another_core_with_what_was_held_for_it() {
+    let Some(Relayed {
+        here,
+        there,
+        address,
+    }) = relayed()
+    else {
+        return;
+    };
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(Live::new(there.transport())));
+    let local = address.strip_prefix("devbox/").unwrap().to_owned();
+    let typed = |rt: &mut Runtime<State>, text: &str| {
+        for c in text.chars() {
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Text(c.to_string()),
+                mods: rune::Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    until(&mut rt, "its pane to be in use", |rt| {
+        rt.state.in_use() == Some(local.as_str())
+    });
+    typed(&mut rt, "one-");
+    until(&mut rt, "the first letters to echo", |rt| {
+        text_of(rt, &local).contains("one-")
+    });
+    until(&mut rt, "the core to have them", |rt| {
+        rt.state.all_arrived()
+    });
+    rt.state.waiting = true;
+    typed(&mut rt, "two-");
+
+    let mut link: Box<dyn Link> = Box::new(Live::new(here.transport()));
+    link.start(std::sync::Arc::new(|| {}));
+    until(&mut rt, "the other core", |_| link.connected());
+    let mut next = State::default();
+    next.with_settings(Settings::fixture());
+    next.connect(link);
+    State::setup(&mut next, std::sync::Arc::new(|| {}));
+    let place = rt.state.place();
+    assert!(place.is_some());
+    until(&mut rt, "its layout", |rt| {
+        next.follow_behind(&rt.state);
+        next.answered() && next.model.found(place.as_ref())
+    });
+    let mut behind = next.viewers.values();
+    assert!(behind.all(|v| matches!(v.attach, Attach::Want { .. })));
+    let carried = rt.state.model.carried_to(&next.model).unwrap();
+    let moved = next.take_over(&mut rt.state, place.as_ref(), carried);
+    assert_eq!(moved.get(&local), Some(&address));
+    rt.state = next;
+
+    until(&mut rt, "its pane to be in use here", |rt| {
+        rt.state.in_use() == Some(address.as_str())
+    });
+    typed(&mut rt, "three");
+    until(&mut rt, "all of it to echo", |rt| {
+        text_of(rt, &address).contains("three")
+    });
+    assert!(text_of(&rt, &address).contains("one-two-three"));
+}
+
+#[test]
+fn another_machines_layout_terminals_and_line_come_through_the_local_core() {
+    let Some(Relayed {
+        here,
+        there,
+        address,
+    }) = relayed()
+    else {
+        return;
+    };
 
     let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
     rt.state.with_settings(Settings::fixture());
@@ -238,7 +324,6 @@ fn another_machines_layout_terminals_and_line_come_through_the_local_core() {
         "{said:?}"
     );
     drop(rt);
-    drop(conn);
     drop(here);
     drop(there);
 }

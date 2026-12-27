@@ -151,6 +151,10 @@ impl Target {
                 io.kind(),
                 format!("ssh {}@{}:{}: {io}", self.user, self.host, self.port),
             )),
+            Error::Refused(why) => Error::Refused(format!(
+                "ssh {}@{}:{}: {why}",
+                self.user, self.host, self.port
+            )),
             other => other,
         }
     }
@@ -183,10 +187,10 @@ impl Target {
         {
             AuthResult::Success => {}
             AuthResult::Failure { .. } => {
-                return Err(Error::from(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "the machine refused the app's key: add it to ~/.ssh/authorized_keys there",
-                )));
+                return Err(Error::Refused(
+                    "the machine refused the app's key: add it to ~/.ssh/authorized_keys there"
+                        .into(),
+                ));
             }
         }
         let channel = session.channel_open_session().await.map_err(ssh_error)?;
@@ -345,10 +349,10 @@ fn same_key(a: &str, b: &str) -> bool {
 fn ssh_error(e: russh::Error) -> Error {
     let kind = match &e {
         russh::Error::UnknownKey => {
-            return Error::from(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the machine's host key changed since it was added; remove the machine and add it again if that's expected",
-            ));
+            return Error::Refused(
+                "the machine's host key changed since it was added; remove the machine and add it again if that's expected"
+                    .into(),
+            );
         }
         russh::Error::IO(io) => io.kind(),
         russh::Error::ConnectionTimeout | russh::Error::KeepaliveTimeout => io::ErrorKind::TimedOut,
@@ -649,7 +653,29 @@ mod tests {
         .err()
         .unwrap();
         assert!(error.to_string().contains("authorized_keys"), "{error}");
+        assert!(error.is_refusal());
         assert!(commands.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_supervisor_tells_a_refusal_from_no_answer() {
+        let refused = |target: Target| {
+            let options = crate::SupervisorOptions::new(crate::Transport::Ssh(target));
+            let supervisor = crate::Supervisor::start(options, crate::no_wake());
+            match supervisor.recv_timeout(Duration::from_secs(5)) {
+                Some(crate::Update::Unavailable { .. }) => supervisor.refused(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let core = core();
+        let known = Identity::generate("known").unwrap();
+        let (port, _, _) = serve(&known, core.path().to_owned());
+        let stranger = Identity::generate("stranger").unwrap();
+        assert!(refused(Target::new("127.0.0.1", port, "eli", stranger)));
+        let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = nobody.local_addr().unwrap().port();
+        drop(nobody);
+        assert!(!refused(Target::new("127.0.0.1", port, "eli", known)));
     }
 
     #[test]
@@ -684,6 +710,7 @@ mod tests {
         .err()
         .unwrap();
         assert!(error.to_string().contains("host key changed"), "{error}");
+        assert!(error.is_refusal());
         assert!(commands.lock().unwrap().is_empty());
     }
 }

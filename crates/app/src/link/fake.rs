@@ -1,11 +1,13 @@
 use std::cell::{RefCell, RefMut};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
 use herdr_proto::methods::{DocGetResult, DocSetResult, ExecResult, ReadResult, TerminalAttach};
-use herdr_proto::types::{Machine, MachineState, MachineView};
-use herdr_proto::{CloseReason, ErrorKind, Reason, RpcError, StreamCaps, Terminal, TerminalState};
+use herdr_proto::types::{CoreInfo, Machine, MachineState, MachineView};
+use herdr_proto::{
+    CloseReason, ErrorKind, Hello, Reason, RpcError, StreamCaps, Terminal, TerminalState,
+};
 use herdr_shared::Round;
 use model::machines::MachineCall;
 use model::moves::{Ask, Entry};
@@ -50,6 +52,12 @@ pub struct FakeCore {
     away: BTreeMap<String, Vec<Terminal>>,
     pub quiet: bool,
     pub refuse_attaches: Option<String>,
+    pub id: Option<String>,
+    pub unreachable: bool,
+    pub refuses: bool,
+    pub closed: bool,
+    pub abandoned: bool,
+    in_doubt: BTreeSet<String>,
     pub hold_attaches: bool,
     held_attaches: Vec<News>,
     connected: bool,
@@ -239,12 +247,31 @@ impl Fake {
     }
 
     pub fn drop_connection(&self) {
+        self.lose_connection();
+        self.core().connect();
+    }
+
+    /// Answers something sent after all that was typed.
+    pub fn confirm(&self) {
+        self.core().in_doubt.clear();
+    }
+
+    pub fn come_back(&self) {
+        let mut core = self.core();
+        core.unreachable = false;
+        core.connect();
+    }
+
+    pub fn lose_connection(&self) {
         let mut core = self.core();
         core.connected = false;
         let ended: Vec<String> = core.writers.keys().cloned().collect();
         core.writers.clear();
         core.held_attaches.clear();
         core.hidden.clear();
+        let in_doubt = std::mem::take(&mut core.in_doubt);
+        core.news
+            .push_back(News::InDoubt(in_doubt.into_iter().collect()));
         core.news.push_back(News::Lost("dropped".into()));
         for address in ended {
             core.news.push_back(News::Ended {
@@ -252,7 +279,6 @@ impl Fake {
                 reason: None,
             });
         }
-        core.connect();
     }
 }
 
@@ -260,7 +286,16 @@ impl FakeCore {
     fn connect(&mut self) {
         self.connected = true;
         self.listed = None;
-        self.news.push_back(News::Connected(None));
+        let hello = self.id.as_ref().map(|id| {
+            Box::new(Hello {
+                core: CoreInfo {
+                    id: id.clone(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        });
+        self.news.push_back(News::Connected(hello));
         self.news
             .push_back(News::Event(Event::Terminals(TerminalUpdate {
                 resynced: true,
@@ -507,9 +542,31 @@ impl FakeCore {
 impl Link for Fake {
     fn start(&mut self, _wake: rune::Waker) {
         let mut core = self.core();
-        if !core.connected {
+        if core.unreachable || core.refuses {
+            core.news.push_back(News::Unavailable("no answer".into()));
+        } else if !core.connected {
             core.connect();
         }
+    }
+
+    fn connected(&self) -> bool {
+        self.core().connected
+    }
+
+    fn in_doubt(&self) -> Vec<String> {
+        self.core().in_doubt.iter().cloned().collect()
+    }
+
+    fn refused(&self) -> bool {
+        self.core().refuses
+    }
+
+    fn close_in_background(self: Box<Self>) {
+        self.core().closed = true;
+    }
+
+    fn abandon_in_background(self: Box<Self>) {
+        self.core().abandoned = true;
     }
 
     fn poll(&mut self, news: &mut Vec<News>) {
@@ -666,6 +723,9 @@ impl Link for Fake {
         let mut core = self.core();
         if !core.writers.contains_key(address) {
             return;
+        }
+        if matches!(out, Out::Input(_)) {
+            core.in_doubt.insert(address.to_owned());
         }
         match &out {
             Out::Resize { cols, rows } => core.set_size(address, *cols, *rows),
