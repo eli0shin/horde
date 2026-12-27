@@ -27,7 +27,7 @@ pub use prompt::Prompt;
 pub use snapshot::{
     ActiveScreen, Cell, CellFlags, Colors, CopyView, Cursor, CursorStyle, Dirty, Found, Grapheme,
     Image, ImageLayer, ImageRect, Match, Modes, Placement, Rgb, Row, RowId, Scrollbar, Snapshot,
-    Span, Underline, Width,
+    Span, Underline, Width, text_of,
 };
 pub use vt::{
     AUTOSCROLL_EVERY, ClipboardLocation, ColorScheme, Config, Event, IMAGE_STORAGE_LIMIT, Link,

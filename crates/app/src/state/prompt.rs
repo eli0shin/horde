@@ -54,8 +54,10 @@ impl Asking {
     }
 
     /// Nothing sent on the connection before is still on its way. `held` hasn't been sent.
-    pub(super) fn attached(&mut self, held: &[Vec<u8>]) {
-        if !self.asked_in(held) {
+    /// Also whether the last question is one of those `held`.
+    pub(super) fn attached(&mut self, held: &[Vec<u8>]) -> bool {
+        let asked = self.asked_in(held);
+        if !asked {
             self.asked = None;
             self.timed = None;
         }
@@ -65,6 +67,7 @@ impl Asking {
         self.doubted = None;
         self.owed = true;
         self.era += 1;
+        asked
     }
 
     fn released(&mut self, held: &[Vec<u8>], now: f64) {
@@ -123,20 +126,22 @@ impl Asking {
             .is_none_or(|until| !holding && now >= until)
     }
 
-    fn hear(&mut self, ack: u32, now: f64) {
+    /// Whether it's the first to answer the last question.
+    fn hear(&mut self, ack: u32, now: f64) -> bool {
         if let Some((_, asked)) = self.timed.take_if(|(question, _)| *question == ack) {
             self.trip = Some(Trip {
                 asked,
                 answered: now,
             });
         }
-        if let Some(asked) = self.asked.as_mut().filter(|a| a.question == ack) {
-            asked.answered = true;
-            self.doubted = None;
-        }
+        let Some(asked) = self.asked.as_mut().filter(|a| a.question == ack) else {
+            return false;
+        };
+        self.doubted = None;
+        !std::mem::replace(&mut asked.answered, true)
     }
 
-    fn answer(&self, keyed: u64, now: f64, holding: bool) -> Answer {
+    pub(super) fn answer(&self, keyed: u64, now: f64, holding: bool) -> Answer {
         match &self.asked {
             Some(asked) if asked.answered && asked.keyed == keyed => Answer::Current,
             _ if self.may_ask(now, holding) => Answer::Stale,
@@ -236,29 +241,37 @@ impl State {
             return;
         };
         match &prompt {
-            None => viewer.asking.repainted(self.now),
+            None => {
+                viewer.asking.repainted(self.now);
+                viewer.guesses.lose();
+            }
             Some(prompt) => {
                 let prompting = prompt.focus.then_some(prompt.pid);
                 if prompting.is_none() || viewer.prompting != prompting {
                     viewer.asking.asked = None;
                     viewer.asking.doubted = None;
+                    viewer.guesses.forget();
                 }
                 viewer.asking.owed = false;
                 viewer.prompting = prompting;
-                viewer.asking.hear(prompt.ack, self.now);
+                let answers = viewer.asking.hear(prompt.ack, self.now);
+                let trip = viewer.asking.trip.filter(|_| answers);
+                let trip = trip.map(|trip| trip.answered - trip.asked);
+                let guesses = &mut viewer.guesses;
+                guesses.hear(prompt, trip, self.prompts.keyed, self.now);
             }
         }
         viewer.prompt = prompt;
     }
 
     /// Whether what's typed now waits here rather than going to the program.
-    fn holding(&self, viewer: &Viewer) -> bool {
+    pub(super) fn holding(&self, viewer: &Viewer) -> bool {
         self.waiting || viewer.attach != Attach::Attached || !viewer.held.is_empty()
     }
 
     /// Asked without its prompt focused, a program may have given the terminal to an editor, which
     /// takes the question as typing. A program that crashed never says its prompt is gone.
-    fn prompting(&self, address: &str) -> bool {
+    pub(super) fn prompting(&self, address: &str) -> bool {
         let pid = self.viewers.get(address).and_then(|v| v.prompting);
         let terminal = self.model.world().terminal(address);
         let foreground = terminal.and_then(|t| t.foreground.as_ref());
@@ -315,6 +328,7 @@ impl State {
             keyed: self.prompts.keyed,
             answered: false,
         });
+        viewer.guesses.asked(self.prompts.keyed);
         viewer.asking.doubted = None;
         viewer.asking.owed = false;
         viewer.asking.timed = Some((self.prompts.question, self.now));

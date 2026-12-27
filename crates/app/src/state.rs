@@ -43,10 +43,12 @@ use crate::view::top_bar::TopBar;
 use crate::window::Keeper;
 use crate::{chord, keys};
 
+mod guess;
 mod mobile;
 mod prompt;
 pub mod reader;
 mod send;
+pub mod typing;
 
 pub use prompt::{Answer, Seen};
 
@@ -124,6 +126,7 @@ pub struct Viewer {
     /// The program whose prompt last had focus, kept through a repaint.
     prompting: Option<i32>,
     asking: prompt::Asking,
+    guesses: guess::Guesses,
 }
 
 #[derive(Default)]
@@ -241,6 +244,10 @@ impl Viewer {
 
     fn unattached(&self) -> bool {
         matches!(self.attach, Attach::Want { .. } | Attach::Attaching)
+    }
+
+    fn takes_input(&self) -> bool {
+        self.attach == Attach::Attached || self.unattached()
     }
 
     fn set_preedit(&mut self, preedit: Option<String>) {
@@ -1957,6 +1964,7 @@ impl State {
         changed |= self.fit(now);
         self.stream_on_screen();
         changed |= self.drain_terminals();
+        changed |= self.draw_guesses();
         self.ask_owed();
         changed |= self.place_grids();
         changed |= self.refresh_agents(now);
@@ -2212,7 +2220,11 @@ impl State {
                     Ok(attachment) => {
                         viewer.attach = Attach::Attached;
                         viewer.runs(attachment.terminal.pid);
-                        viewer.asking.attached(&viewer.held);
+                        if viewer.asking.attached(&viewer.held) {
+                            viewer.guesses.lose();
+                        } else {
+                            viewer.guesses.forget();
+                        }
                         viewer.automatic_input = attachment.caps.automatic_input;
                         viewer.refusals = 0;
                     }
@@ -2442,6 +2454,7 @@ impl State {
             prompt: None,
             prompting: None,
             asking: prompt::Asking::default(),
+            guesses: guess::Guesses::default(),
         }
     }
 
@@ -3161,7 +3174,7 @@ impl State {
             }
             latency::begin("key", viewer.terminal.id(), tx.input_time());
         }
-        self.prompts.keyed += 1;
+        self.keyed_into(&address, guess::edits(ev));
         let question = self.question_with(&address, ev);
         if let Some(viewer) = self.viewers.get(&address) {
             match question {
@@ -3226,10 +3239,10 @@ impl State {
             Ime::Commit(text) => {
                 viewer.set_preedit(None);
                 if in_use || active && viewer.unattached() {
-                    s.prompts.keyed += 1;
                     latency::begin("text", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.input(text.as_bytes());
                     viewer.terminal.handled(ENCODE_WAIT);
+                    s.keyed_into(&address, guess::text_edits(text));
                 }
                 s.after_input(tx);
                 true
