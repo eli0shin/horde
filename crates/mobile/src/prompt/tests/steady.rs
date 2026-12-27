@@ -23,9 +23,9 @@ fn corrected(text: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
-impl Phone {
+impl<H: Horde> Rig<H> {
     /// Types without a pause, on a keyboard that corrects the word before each space.
-    fn writes(&mut self, text: &str) {
+    pub fn writes(&mut self, text: &str) {
         self.slow = FRAMES_A_KEY - 1;
         for c in text.chars() {
             let before = {
@@ -39,12 +39,6 @@ impl Phone {
             }
             self.types(&c.to_string());
         }
-    }
-
-    /// The core drops what this phone is behind on and sends the screen instead.
-    pub fn repaints(&mut self) {
-        self.down.clear();
-        self.fake.output(PI, b"\x1b[!p\x1b[H\x1b[2Jreply");
     }
 
     fn flickered(&self) -> bool {
@@ -119,14 +113,6 @@ fn what_changed_in_pi_meanwhile_is_known_a_round_trip_after_switching_to_it() {
     }
 }
 
-fn press(phone: &mut Phone, key: Key) {
-    phone.rt.key(rune::KeyEvent {
-        key,
-        mods: Default::default(),
-    });
-    phone.frame();
-}
-
 #[test]
 fn no_key_makes_autocorrect_wait_however_far_behind_pi_is() {
     type Presses<'a> = (&'a str, &'a dyn Fn(&mut Phone));
@@ -141,7 +127,7 @@ fn no_key_makes_autocorrect_wait_however_far_behind_pi_is() {
         ("ctrl-e", &|phone| phone.ctrl('e')),
         ("return", &|phone| phone.types("\n")),
         ("a paste", &|phone| {
-            phone.rt.paste("pasted ");
+            phone.horde.paste("pasted ");
             phone.frame();
         }),
         ("a backspace held past the start", &|phone| {
@@ -192,8 +178,8 @@ fn letters_pi_took_out_itself_are_never_corrected_again() {
     assert_eq!(phone.before, "wrote on the Macand");
 }
 
-pub fn active(phone: &mut Phone, active: bool) {
-    phone.rt.update(|s, tx| State::on_focus(s, active, tx));
+pub fn active<H: Horde>(phone: &mut Rig<H>, active: bool) {
+    phone.horde.active(active);
 }
 
 #[test]
@@ -321,7 +307,7 @@ type NewLine = (&'static str, fn(&mut Phone));
 
 const NEW_LINES: [NewLine; 2] = [
     ("a hardware keyboard", |phone| {
-        phone.rt.key(rune::KeyEvent {
+        phone.horde.key(rune::KeyEvent {
             key: Key::Enter,
             mods: rune::Mods {
                 shift: true,
@@ -331,7 +317,7 @@ const NEW_LINES: [NewLine; 2] = [
         phone.frame();
     }),
     ("the key bar's Shift", |phone| {
-        phone.rt.state.mobile_tap_modifier(Modifier::Shift, 0.0);
+        phone.horde.shift();
         phone.types("\n");
     }),
 ];
@@ -475,12 +461,12 @@ fn words_typed_while_the_connection_is_replaced_are_corrected() {
         phone.pi_has("say ", "");
         phone.news.clear();
         phone.types(unconfirmed);
-        phone.fake.core().hold_attaches = true;
+        phone.horde.holds_attaches(true);
         phone.reconnects();
         (0..3).for_each(|_| phone.frame());
         phone.writes(SHORT);
         assert_eq!(phone.before, "say ", "Pi has none of it yet");
-        phone.fake.core().finish_attaches();
+        phone.horde.holds_attaches(false);
         phone.wait();
         assert_eq!(
             phone.before,
@@ -562,7 +548,7 @@ fn a_menu_that_opened_unseen_corrects_nothing_once_pi_answers() {
 }
 
 /// What Pi's prompt has once every key on its way arrives.
-fn arriving(phone: &Phone) -> String {
+fn arriving<H: Horde>(phone: &Rig<H>) -> String {
     let mut text = phone.before.clone();
     for (_, out) in &phone.up {
         let Out::Input(bytes) = out else { continue };
@@ -579,81 +565,83 @@ fn arriving(phone: &Phone) -> String {
     text
 }
 
-#[test]
-fn the_text_shown_is_never_wrong_whatever_is_typed_dropped_or_delayed() {
-    for seed in 1..=8_u64 {
-        let mut dice = seed;
-        let mut roll = |sides: u64| {
-            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            (dice >> 33) % sides
-        };
-        let mut phone = Phone::new([1, 5, 12, 40][seed as usize % 4]);
-        let lag = phone.lag;
-        let (mut shown, mut frames) = (0, 0);
-        // What should be there once the letters lost with a connection are typed again.
-        let mut mended: Option<Line> = None;
-        for step in 0..150 {
-            let act = roll(60);
-            match act {
-                0 => phone.repaints(),
-                1 => phone.ctrl('e'),
-                2 => phone.types("\n"),
-                3 => {
-                    phone.focus(OTHER);
-                    phone.types("ls");
-                    if roll(2) == 0 {
-                        phone.repaints();
-                    }
-                    phone.focus(PI);
-                    phone.frame();
+pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
+    let mut dice = seed;
+    let mut roll = |sides: u64| {
+        dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (dice >> 33) % sides
+    };
+    let mut phone = Rig::<H>::new([1, 5, 12, 40][seed as usize % 4]);
+    let lag = phone.lag;
+    let (mut shown, mut frames) = (0, 0);
+    // What should be there once the letters lost with a connection are typed again.
+    let mut mended: Option<Line> = None;
+    for step in 0..steps {
+        let act = roll(60);
+        match act {
+            0 => phone.repaints(),
+            1 => phone.ctrl('e'),
+            2 => phone.types("\n"),
+            3 => {
+                phone.focus(OTHER);
+                phone.types("ls");
+                if roll(2) == 0 {
+                    phone.repaints();
                 }
-                4 => phone.lag = lag * (1 + roll(4) as usize),
-                5 => phone.rt.key(rune::KeyEvent {
-                    key: Key::Left,
-                    mods: Default::default(),
-                }),
-                6 => {
-                    let before = phone.text();
-                    mended = Some(Line {
-                        before,
-                        ..Line::default()
-                    });
-                    phone.up.clear();
-                    phone.reconnects();
-                }
-                7..15 => phone.does(Field::delete),
-                letter => phone.types(&char::from(b'a' + letter as u8 % 26).to_string()),
-            }
-            if let Some(line) = &mut mended {
-                match act {
-                    2 => line.edit(Edit::Return),
-                    7..15 => line.edit(Edit::Backspace),
-                    letter @ 15.. => line.edit(Edit::Type((b'a' + letter as u8 % 26).into())),
-                    _ => {}
-                }
-            }
-            for _ in 0..roll(9) {
+                phone.focus(PI);
                 phone.frame();
-                let text = phone.text();
-                frames += 1;
-                shown += usize::from(!text.is_empty());
-                let mended = mended.as_ref().is_some_and(|l| l.before.ends_with(&text));
-                let right = mended || arriving(&phone).ends_with(&text);
-                assert!(
-                    right,
-                    "seed {seed}, step {step}: {text:?} for {:?}",
-                    arriving(&phone)
-                );
+            }
+            4 => phone.lag = lag * (1 + roll(4) as usize),
+            5 => phone.horde.key(rune::KeyEvent {
+                key: Key::Left,
+                mods: Default::default(),
+            }),
+            6 => {
+                let before = phone.text();
+                mended = Some(Line {
+                    before,
+                    ..Line::default()
+                });
+                phone.up.clear();
+                phone.reconnects();
+            }
+            7..15 => phone.does(Field::delete),
+            letter => phone.types(&char::from(b'a' + letter as u8 % 26).to_string()),
+        }
+        if let Some(line) = &mut mended {
+            match act {
+                2 => line.edit(Edit::Return),
+                7..15 => line.edit(Edit::Backspace),
+                letter @ 15.. => line.edit(Edit::Type((b'a' + letter as u8 % 26).into())),
+                _ => {}
             }
         }
-        phone.wait();
-        phone.wait();
-        phone.types(" ");
-        phone.wait();
-        assert_eq!(phone.text(), phone.before, "seed {seed}");
-        assert!(
-            lag > 1 || shown * 2 > frames,
-            "seed {seed}: {shown} of {frames}"
-        );
+        for _ in 0..roll(9) {
+            phone.frame();
+            let text = phone.text();
+            frames += 1;
+            shown += usize::from(!text.is_empty());
+            let mended = mended.as_ref().is_some_and(|l| l.before.ends_with(&text));
+            let right = mended || arriving(&phone).ends_with(&text);
+            assert!(
+                right,
+                "seed {seed}, step {step}: {text:?} for {:?}",
+                arriving(&phone)
+            );
+        }
     }
+    phone.wait();
+    phone.wait();
+    phone.types(" ");
+    phone.wait();
+    assert_eq!(phone.text(), phone.before, "seed {seed}");
+    assert!(
+        lag > 1 || shown * 2 > frames,
+        "seed {seed}: {shown} of {frames}"
+    );
+}
+
+#[test]
+fn the_text_shown_is_never_wrong_whatever_is_typed_dropped_or_delayed() {
+    (1..=100).for_each(|seed| types_at_random::<Logic>(seed, 150));
 }

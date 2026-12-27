@@ -598,7 +598,7 @@ fn a_hidden_prompt(relayed: bool, menu: bool, floods: bool) {
     let mut rt = rig.phone();
     let before = |rt: &Runtime<State>| {
         let seen = rt.state.prompt(None)?;
-        assert_eq!(seen.address, pi);
+        assert_eq!(rt.state.model.keyboard_terminal(), Some(&*pi));
         Some(seen.prompt.before.clone())
     };
     show(&mut rt, &rig.id("tb-0"));

@@ -319,7 +319,7 @@ fn a_pi_that_never_answers_gets_whats_typed_all_the_same() {
     phone.lag = NEVER;
     phone.types("x");
     let sent = |phone: &Phone| {
-        let sent = phone.fake.sent_to(PI);
+        let sent = &phone.sent;
         sent.contains(&Out::Input(b"x".into()))
     };
     let frames = (0..1200).take_while(|_| {
@@ -329,7 +329,7 @@ fn a_pi_that_never_answers_gets_whats_typed_all_the_same() {
     let frames = frames.count();
     assert!((500..700).contains(&frames), "{frames} frames");
     phone.types("y");
-    let sent = phone.fake.sent_to(PI);
+    let sent = &phone.sent;
     assert_eq!(sent.last(), Some(&Out::Input(b"y".into())), "at once");
 }
 
@@ -364,7 +364,7 @@ fn text_a_held_shortcut_cleared_stays_cleared_when_the_connection_drops_again() 
         if reconnects {
             phone.drops_after(0);
         } else {
-            phone.fake.wait(false);
+            phone.answers_again();
         }
         let sent = |phone: &Phone| {
             phone
@@ -392,7 +392,6 @@ fn text_a_held_shortcut_cleared_stays_cleared_when_the_connection_drops_again() 
 fn a_tap_while_the_connection_was_quiet_leaves_a_later_drop_repaired() {
     for arrived in [0, 1, 3] {
         let mut phone = Phone::new(LAG);
-        phone.fake.output(PI, b"\x1b[?1000h\x1b[?1006h");
         phone.pi_has("say ", "");
         for (taps, typed) in [(true, ""), (false, "a ")] {
             phone.stops_answering();
@@ -401,7 +400,7 @@ fn a_tap_while_the_connection_was_quiet_leaves_a_later_drop_repaired() {
                 assert_eq!(phone.text(), "", "the tap may have moved Pi's cursor");
             }
             phone.types(typed);
-            phone.fake.wait(false);
+            phone.answers_again();
             phone.wait();
         }
         phone.types("b ");
@@ -458,14 +457,14 @@ fn a_pi_whose_prompt_isnt_there_any_more_gets_only_whats_typed() {
         phone.drops_after(0);
         if crashed {
             phone.suspended = true;
-            phone.fake.update(running(PI, 7));
+            phone.horde.runs(7);
         } else {
             phone.focus = false;
         }
         phone.types("x");
         phone.wait();
         phone.types("y");
-        let sent = phone.fake.sent_to(PI);
+        let sent = &phone.sent;
         let typed = |out: &&Out| matches!(out, Out::Input(_));
         let sent: Vec<&Out> = sent.iter().filter(typed).collect();
         let [.., x, y] = sent.as_slice() else {
