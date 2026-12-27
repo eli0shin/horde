@@ -368,11 +368,16 @@ fn over_a_slow_wire_turning_and_coming_back_each_redraw_the_program_once() {
 
 const NARROW: (f32, f32) = (504.0, 760.0);
 
+/// Short enough not to wrap in the narrow window, whatever the font.
+fn size_text((cols, rows): (u16, u16)) -> String {
+    format!("{cols}x{rows}.")
+}
+
 fn a_phone_leaves_a_session_an_unused_narrow_window_shows(relayed: bool) {
     let Some(rig) = Rig::new(relayed) else {
         return;
     };
-    let session = rig.run(REDRAWER);
+    let session = rig.run(&REDRAWER.replace("drawn at ", ""));
     rig.tabs(&[&session]);
     let mut mac = rig.desktop(NARROW);
     until(&mut mac, "the narrow window to size it", |rt| {
@@ -383,12 +388,13 @@ fn a_phone_leaves_a_session_an_unused_narrow_window_shows(relayed: bool) {
     let mut phone = rig.phone();
     show(&mut phone, &rig.id("tb-0"));
     until(&mut phone, "the program at the phone's size", |rt| {
-        text_of(rt, &session).contains(&drawn_at(grid(rt, &session)))
+        text_of(rt, &session).contains(&size_text(grid(rt, &session)))
     });
     let here = grid(&phone, &session);
     assert!(narrow.0 < here.0, "{narrow:?} isn't narrower than {here:?}");
     until(&mut mac, "the narrow window to follow", |rt| {
-        text_of(rt, &session).contains(&drawn_at(here)) && rt.state.model.owned_by_another(&session)
+        text_of(rt, &session).contains(&size_text(here))
+            && rt.state.model.owned_by_another(&session)
     });
     idle(&mut mac);
 
@@ -407,12 +413,12 @@ fn a_phone_leaves_a_session_an_unused_narrow_window_shows(relayed: bool) {
         phone.state.resume();
         until(&mut phone, "the phone to have it again", |rt| {
             let text = text_of(rt, &session);
-            assert!(!text.contains(&drawn_at(narrow)), "{text}");
+            assert!(!text.contains(&size_text(narrow)), "{text}");
             rt.state.in_use() == Some(session.as_str())
         });
         idle(&mut phone);
         idle(&mut mac);
-        assert_eq!(text_of(&phone, &session).trim(), drawn_at(here));
+        assert_eq!(text_of(&phone, &session).trim(), size_text(here));
     }
     assert_eq!(resizes(&mut events, &session), [], "it never changed size");
 
@@ -420,7 +426,7 @@ fn a_phone_leaves_a_session_an_unused_narrow_window_shows(relayed: bool) {
     idle(&mut mac);
     type_text(&mut mac, "x");
     until(&mut mac, "the window he types in to take it", |rt| {
-        rig.size(&session) == narrow && text_of(rt, &session).contains(&drawn_at(narrow))
+        rig.size(&session) == narrow && text_of(rt, &session).contains(&size_text(narrow))
     });
     drop((mac, phone));
 }
