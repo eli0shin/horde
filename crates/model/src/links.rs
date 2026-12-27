@@ -223,6 +223,7 @@ pub(crate) struct Clicked {
     pub(crate) click: Option<u64>,
     pub(crate) cwd: String,
     pub(crate) lookup: Lookup,
+    pub(crate) from_question: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

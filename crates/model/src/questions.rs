@@ -43,6 +43,14 @@ pub struct Held {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Behind {
+    pub(crate) key: Key,
+    pub(crate) address: String,
+    pub(crate) file: String,
+    pub(crate) on_file: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Oldest,
     Agent(String),

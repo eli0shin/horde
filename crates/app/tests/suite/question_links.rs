@@ -237,6 +237,38 @@ fn opened(fake: &Fake) -> Vec<(Vec<String>, Option<String>)> {
         .collect()
 }
 
+fn draft_waits(rt: &mut Runtime<State>, id: &str) {
+    assert!(showing(rt), "the question is back");
+    assert_eq!(shown(rt).as_deref(), Some(id));
+    assert_eq!(rt.state.answer.text, "half", "with its draft");
+    type_text(rt, "!");
+    assert_eq!(rt.state.answer.text, "half!", "and the keyboard");
+}
+
+fn act(rt: &mut Runtime<State>, action: model::Action) {
+    rt.update(|s, tx| s.act(action, tx));
+    frames(rt, 5);
+}
+
+fn file_in_front(rt: &Runtime<State>, asker: &str) -> String {
+    assert!(!showing(rt), "the popup is out of the way");
+    let terminal = rt.state.model.focused_terminal().expect("the file");
+    assert_ne!(terminal, asker);
+    let world = rt.state.model.world();
+    let machine = |a: &str| a.split_once('/').map(|(m, _)| m.to_owned());
+    assert_eq!(machine(terminal), machine(asker));
+    let pane = world.pane_of(terminal).unwrap();
+    assert!(
+        rt.state
+            .model
+            .visible_terminals()
+            .contains(&terminal.to_owned())
+    );
+    let slot = format!("pane-{}", pane.replace('/', ":"));
+    assert_eq!(rt.presented_focus_key(), Some(slot.as_str()));
+    pane
+}
+
 fn nvim(args: &[&str], on: Option<&str>) -> (Vec<String>, Option<String>) {
     let argv = std::iter::once("nvim").chain(args.iter().copied());
     (argv.map(str::to_owned).collect(), on.map(str::to_owned))
@@ -324,7 +356,10 @@ fn a_relative_link_opens_neovim_on_the_asking_agents_machine_in_its_folder() {
             "{address}"
         );
         assert!(rt.take_url_requests().is_empty(), "{address}");
-        answering(&mut rt);
+        file_in_front(&rt, address);
+        act(&mut rt, model::Action::PaneClose);
+        assert_eq!(rt.state.model.focused_terminal(), Some(address));
+        draft_waits(&mut rt, "q1");
     }
 }
 
@@ -348,9 +383,11 @@ fn text_a_command_click_opens_in_the_terminal_opens_with_one_here() {
     cmd_click(&mut rt, path);
     let main = nvim(&["+7", "--", "/srv/main.rs"], Some("devbox"));
     assert_eq!(opened(&fake), [main]);
+    file_in_front(&rt, THERE);
+    act(&mut rt, model::Action::PaneClose);
     cmd_click(&mut rt, url);
     assert_eq!(rt.take_url_requests(), ["https://api.dev/v1"]);
-    answering(&mut rt);
+    draft_waits(&mut rt, "q1");
 }
 
 #[test]
@@ -386,8 +423,10 @@ fn a_question_opens_its_own_links_and_a_click_beside_them_shows_it() {
     let path = question(&rt, "src/a.rs");
     cmd_click(&mut rt, path);
     assert_eq!(opened(&fake), [nvim(&["--", "/tmp/src/a.rs"], None)]);
+    file_in_front(&rt, HERE);
+    act(&mut rt, model::Action::PaneClose);
     assert_eq!(shown(&rt).as_deref(), Some("q1"), "a link isn't its row");
-    answering(&mut rt);
+    draft_waits(&mut rt, "q1");
 
     let at = question(&rt, "Build");
     click(&mut rt, at);
@@ -478,6 +517,7 @@ fn links_open_at_every_zoom() {
         let at = context(&rt, "src/main.rs:7");
         cmd_click(&mut rt, at);
         assert_eq!(opened(&fake).len(), before + 1, "zoom {}", rt.state.zoom());
+        act(&mut rt, model::Action::PaneClose);
         let at = context(&rt, "the mockup");
         click(&mut rt, at);
         assert_eq!(rt.take_url_requests(), [MOCKUP], "zoom {}", rt.state.zoom());
@@ -553,11 +593,131 @@ fn a_tap_opens_links_on_iphone_ipad_and_android() {
             before + own_tab,
             "{name}: where the terminal does"
         );
+        let file = file_in_front(&rt, HERE);
+        let closed = if device == Device::Phone {
+            let world = rt.state.model.world();
+            model::Action::CloseTabOf(world.tab_of(&file).unwrap().id.clone())
+        } else {
+            model::Action::PaneClose
+        };
+        act(&mut rt, closed);
         assert!(
             rt.state.wants_soft_keyboard(rt.presented_focus_key()),
             "{name}"
         );
-        answering(&mut rt);
+        draft_waits(&mut rt, "q1");
+    }
+}
+
+fn notes_open(rt: &mut Runtime<State>, fake: &Fake, asker: &str) {
+    file(rt, fake, asker, "docs/notes.md:4", "1\tf\t/tmp/notes.md\n");
+    let at = context(rt, "the notes");
+    if rt.state.mobile.is_some() {
+        tap(rt, at);
+    } else {
+        click(rt, at);
+    }
+}
+
+fn pane_of(rt: &Runtime<State>, address: &str) -> String {
+    rt.state.model.world().pane_of(address).unwrap()
+}
+
+#[test]
+fn going_to_the_asking_agent_brings_the_question_back_once_with_the_file_still_open() {
+    let (mut rt, fake) = desktop(HERE, "Which one?");
+    notes_open(&mut rt, &fake, HERE);
+    let file = file_in_front(&rt, HERE);
+    type_text(&mut rt, "x");
+    act(&mut rt, model::Action::FocusAgent("t13".into()));
+    assert!(!showing(&rt), "another agent");
+    act(&mut rt, model::Action::FocusPane(file.clone()));
+    assert!(!showing(&rt), "back on the file");
+
+    let slot = format!("/pane-{}/", pane_of(&rt, HERE));
+    let agent = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("screen") && e.path.contains(&slot))
+        .expect("the agent beside it")
+        .rect;
+    click(&mut rt, (agent[0] + 20.0, agent[1] + agent[3] - 20.0));
+    draft_waits(&mut rt, "q1");
+    act(&mut rt, model::Action::Popup(model::PopupAction::Close));
+    act(&mut rt, model::Action::FocusPane(file));
+    act(&mut rt, model::Action::FocusAgent(HERE.into()));
+    assert!(!showing(&rt), "closing it means it");
+}
+
+#[test]
+fn opening_the_question_again_by_hand_has_the_draft_and_it_returns_no_second_time() {
+    let (mut rt, fake) = desktop(HERE, "Which one?");
+    notes_open(&mut rt, &fake, HERE);
+    file_in_front(&rt, HERE);
+    act(&mut rt, model::Action::Open(Popup::Questions));
+    draft_waits(&mut rt, "q1");
+    act(&mut rt, model::Action::Popup(model::PopupAction::Close));
+    act(&mut rt, model::Action::PaneClose);
+    assert_eq!(rt.state.model.focused_terminal(), Some(HERE));
+    assert!(!showing(&rt));
+}
+
+#[test]
+fn a_question_answered_elsewhere_meanwhile_doesnt_come_back() {
+    let (mut rt, fake) = desktop(HERE, "Which one?");
+    notes_open(&mut rt, &fake, HERE);
+    asks(&fake, HERE, &[], CONTEXT);
+    frames(&mut rt, 3);
+    act(&mut rt, model::Action::PaneClose);
+    assert_eq!(rt.state.model.focused_terminal(), Some(HERE));
+    assert!(!showing(&rt));
+}
+
+#[test]
+fn the_question_stays_up_until_the_file_is_there() {
+    let (mut rt, fake) = desktop(HERE, "Which one?");
+    fake.core().quiet = true;
+    notes_open(&mut rt, &fake, HERE);
+    assert!(showing(&rt), "still looking for it");
+    fake.core().quiet = false;
+    frames(&mut rt, 5);
+    file_in_front(&rt, HERE);
+    act(&mut rt, model::Action::PaneClose);
+    draft_waits(&mut rt, "q1");
+}
+
+#[test]
+fn on_iphone_closing_the_file_brings_the_question_back_over_the_session_he_was_in() {
+    let (mut rt, fake) = touch("elsewhere", Device::Phone, false, "Which one?", CONTEXT);
+    act(&mut rt, model::Action::Popup(model::PopupAction::Close));
+    act(&mut rt, model::Action::FocusAgent("t10".into()));
+    rt.frame(5.0);
+    frames(&mut rt, 2);
+    for by_agent in [false, true] {
+        rt.update(|s, tx| s.mobile_sidebar(true, tx));
+        frames(&mut rt, 3);
+        let chip = format!("ag-{HERE}/body/line2/questions");
+        let at = rt.find(&chip).expect("the chip");
+        tap(&mut rt, at);
+        frames(&mut rt, 10);
+        assert_eq!(rt.state.answer.text, "half");
+        notes_open(&mut rt, &fake, HERE);
+        let file = file_in_front(&rt, HERE);
+        assert!(
+            rt.state.sidebar.shown().is_none(),
+            "nor is the drawer over it"
+        );
+        let tab = rt.state.model.world().tab_of(&file).unwrap().id.clone();
+        if by_agent {
+            act(&mut rt, model::Action::FocusAgent(HERE.into()));
+        } else {
+            act(&mut rt, model::Action::CloseTabOf(tab));
+            assert_eq!(rt.state.model.focused_terminal(), Some("t10"));
+        }
+        assert!(showing(&rt), "{by_agent}");
+        assert_eq!(rt.state.answer.text, "half");
+        act(&mut rt, model::Action::Popup(model::PopupAction::Close));
+        rt.frame(1.0);
     }
 }
 
