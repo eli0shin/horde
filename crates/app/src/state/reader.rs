@@ -234,7 +234,7 @@ impl Page {
         Pos::new(row, self.row_text(row).chars().count().saturating_sub(1))
     }
 
-    fn text_of(&self, part: Part) -> String {
+    pub fn text_of(&self, part: Part) -> String {
         let lines: Vec<&str> = self
             .lines
             .iter()
@@ -255,6 +255,28 @@ impl Page {
             self,
         );
         (session.anchor.unwrap_or(at), session.cursor)
+    }
+
+    pub fn byte_under(
+        &self,
+        spots: &[Spot],
+        style: rune::TextStyle,
+        (x, y): (f32, f32),
+    ) -> Option<(Part, usize)> {
+        let spot = spots.iter().find(|s| {
+            let [left, top, w, h] = s.rect;
+            (left..left + w).contains(&x) && (top..top + h).contains(&y)
+        })?;
+        let text = self.text_of(spot.part);
+        let lines = rune::text::measure_lines(&text, style, Some(spot.rect[2] + 0.5));
+        let row = (y - spot.rect[1]) * lines.len() as f32 / spot.rect[3];
+        let (line, _) = lines.get(row as usize)?;
+        let dx = x - spot.rect[0];
+        let (at, _) = text[line.clone()].char_indices().find(|&(i, c)| {
+            let end = line.start + i + c.len_utf8();
+            dx < rune::text::advance(&text[line.start..end], style)
+        })?;
+        Some((spot.part, line.start + at))
     }
 
     pub fn hit(&self, spots: &[Spot], style: rune::TextStyle, (x, y): (f32, f32)) -> Option<Pos> {
@@ -489,7 +511,7 @@ impl State {
         (touch.key == shown.key).then_some(touch)
     }
 
-    fn reader_spots(&self, spots: &[Spot]) -> Vec<Spot> {
+    pub(super) fn reader_spots(&self, spots: &[Spot]) -> Vec<Spot> {
         let scrolled = self
             .wheel
             .offset(crate::view::questions::CONTEXT, crate::view::wheel::Axis::Y)
@@ -590,10 +612,10 @@ impl State {
         self.apply_ui(tx);
     }
 
-    pub fn reader_tap(&mut self) {
-        if self.reader_touch.take().is_some() {
-            self.redraw = true;
-        }
+    pub fn reader_tap(&mut self) -> bool {
+        let selected = self.reader_touch.take().is_some();
+        self.redraw |= selected;
+        selected
     }
 
     pub(super) fn settle_reader_copy(&mut self) {

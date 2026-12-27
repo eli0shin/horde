@@ -7,7 +7,9 @@ use herdr_shared::{Content, Intent, fresh_id_on, labels, local, machine_of, qual
 
 use crate::agents::parent_of;
 use crate::effect::{Effect, Effects, Level, Request, Toast};
+use crate::mode::Mode;
 use crate::model::{Model, Pending};
+use crate::questions::Target;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Keep {
@@ -100,8 +102,27 @@ impl Model {
         if !self.world.is_live(address) {
             return;
         }
+        let from = self
+            .questions
+            .shown()
+            .filter(|_| self.questions_showing())
+            .map(|asking| asking.key.clone());
+        if from.is_some() || self.peek.is_none() {
+            self.peeked_from = from;
+        }
         self.close_mode(fx);
         self.peek = Some(address.to_owned());
+    }
+
+    pub(crate) fn close_peek(&mut self, fx: &mut Effects) {
+        let peeked = self.peek.take().is_some();
+        let Some(key) = self.peeked_from.take().filter(|_| peeked) else {
+            return;
+        };
+        let open = self.questions.open().iter().any(|a| a.key == key);
+        if open && self.mode == Mode::Normal {
+            self.open_questions(Target::Question(key), fx);
+        }
     }
 
     pub(crate) fn keep_peeked(&mut self, fx: &mut Effects) {

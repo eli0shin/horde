@@ -256,7 +256,7 @@ impl Model {
             Action::Machine(action) => self.machine(action, fx),
             Action::CopyText(text) => fx.push(Effect::Clipboard(text)),
             Action::Peek(address) => self.open_peek(&address, fx),
-            Action::ClosePeek => self.peek = None,
+            Action::ClosePeek => self.close_peek(fx),
             Action::KeepPeek => self.keep_peeked(fx),
             Action::FoldSubagents(_) => fx.push(Effect::NotYet(action)),
             Action::OpenLink {
@@ -954,7 +954,7 @@ impl Model {
         self.mode.popup().and_then(PopupState::popup) == Some(Popup::Questions)
     }
 
-    fn open_questions(&mut self, target: Target, fx: &mut Effects) {
+    pub(crate) fn open_questions(&mut self, target: Target, fx: &mut Effects) {
         if self.questions_showing() {
             self.questions.select(&target);
             if let Mode::Popup(PopupState::List(list)) = &mut self.mode {

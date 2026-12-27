@@ -36,6 +36,7 @@ mod open_links;
 mod panes;
 mod peek;
 mod popups;
+mod question_links;
 mod questions;
 mod recovery;
 mod remote_machine;
