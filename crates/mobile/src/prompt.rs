@@ -534,17 +534,19 @@ mod tests {
             let pane = self.rt.state.model.world().pane_of(address).unwrap();
             let action = model::Action::FocusPane(pane.to_owned());
             self.rt.state.step(0.0, action);
+            self.rt.invalidate();
         }
 
         fn frame(&mut self) {
             self.now += 1;
-            self.rt.invalidate();
             self.rt.frame(1.0 / 60.0);
             let news = turn(&self.field, &mut self.rt, self.on_screen);
             if news != News::default() {
                 self.news.push(news);
             }
-            self.rt.state.settle();
+            if self.rt.state.settle() {
+                self.rt.invalidate();
+            }
             let sent = self.fake.core().sent[self.seen..].to_vec();
             self.seen += sent.len();
             for (address, out) in sent {

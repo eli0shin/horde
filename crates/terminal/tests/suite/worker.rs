@@ -272,6 +272,30 @@ fn a_snapshot_now_has_everything_sent_before_it_and_empties_the_handoff() {
     assert_eq!(s.text(), "");
 }
 
+#[test]
+fn a_snapshot_if_new_comes_once_for_each_change() {
+    let (terminal, wakes) = spawn(config());
+    wakes.recv_timeout(PATIENCE).expect("woken");
+    let first = terminal
+        .snapshot_if_new(PATIENCE)
+        .expect("the first screen");
+    assert_eq!(first.text(), "");
+    assert_eq!(terminal.snapshot_if_new(PATIENCE), None);
+
+    terminal.write(b"one".to_vec());
+    let s = terminal.snapshot_if_new(PATIENCE).expect("a snapshot");
+    assert_eq!(s.line(0), "one");
+    assert_eq!(terminal.snapshot_if_new(PATIENCE), None);
+
+    terminal.write(b" two".to_vec());
+    wakes.recv_timeout(PATIENCE).expect("woken");
+    let s = terminal
+        .snapshot_if_new(PATIENCE)
+        .expect("the one published");
+    assert_eq!(s.line(0), "one two");
+    assert_eq!(terminal.take_snapshot(), None);
+}
+
 fn stall(terminal: &Terminal) -> mpsc::Sender<()> {
     let (release, held) = mpsc::channel::<()>();
     let (entered, inside) = mpsc::channel::<()>();
