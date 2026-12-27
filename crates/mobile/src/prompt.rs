@@ -406,6 +406,7 @@ mod tests {
     use super::*;
 
     mod answer;
+    mod cursor;
     mod drawn;
     mod dropped;
     mod steady;

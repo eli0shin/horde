@@ -255,7 +255,6 @@ impl TerminalPane {
         let mut at = el()
             .key("ime-at")
             .absolute(x, y)
-            .inert()
             .instant_changes()
             .transition(Transition::none())
             .child(caret);
@@ -265,6 +264,7 @@ impl TerminalPane {
             at = at.child(
                 el().key("preedit")
                     .absolute(0.0, 0.0)
+                    .inert()
                     .h(cell_h)
                     .fill(color(colors.background))
                     .child(

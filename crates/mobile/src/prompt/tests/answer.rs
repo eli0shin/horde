@@ -101,9 +101,7 @@ fn at_every_zoom_the_keyboard_is_told_a_letter_in_an_answer_is_as_wide_as_in_pis
         phone.wait();
         phone.pi_has("hi", "");
         zooms.push(phone.rt.zoom());
-        let elements = phone.rt.elements();
-        let cursor = elements.iter().find(|e| e.key.as_deref() == Some("ime"));
-        let [_, _, prompt, _] = cursor.expect("a cursor in Pi's prompt").rect;
+        let [_, _, prompt, _] = caret(&phone.rt).expect("a cursor in Pi's prompt");
         opens(&mut phone);
         let [_, _, answer, _] = caret(&phone.rt).expect("a cursor in the answer");
         assert!(
