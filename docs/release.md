@@ -275,7 +275,11 @@ which one expired.
 - **Some set:** the TestFlight step fails and names them.
 
 Running the release again for a tag uploads a new build of the same version with a later build
-number. `scripts/bootstrap-testflight-secrets <AuthKey_XXXXXXXXXX.p8>` sets the API key's three, asking for
+number. TestFlight builds expire after 90 days, so a job outside GitHub starts
+`republish-testflight.yml` on `main` once a month, which does that for the latest release and
+nothing else, and fails unless TestFlight has the new build.
+
+`scripts/bootstrap-testflight-secrets <AuthKey_XXXXXXXXXX.p8>` sets the API key's three, asking for
 the key ID and the issuer ID (above the list of team keys), and only into an environment `main`
 alone can deploy to. Delete the `.p8` afterwards: App Store Connect lets it be downloaded once,
 and revoking the key there cuts off the job.

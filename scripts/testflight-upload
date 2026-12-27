@@ -188,6 +188,9 @@ def main():
         if audience != "INTERNAL_ONLY":
             fail(f"the build is in TestFlight as {audience}, not INTERNAL_ONLY")
     say(f"processed: TestFlight has Horde {version} ({build})")
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a") as f:
+            f.write("processed=true\n")
     return 0
 
 

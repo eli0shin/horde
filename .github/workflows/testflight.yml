@@ -1,0 +1,123 @@
+name: testflight
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.1.0.
+        required: true
+        type: string
+    outputs:
+      processed:
+        description: Whether App Store Connect finished processing the build, true or empty.
+        value: ${{ jobs.testflight.outputs.processed }}
+    secrets:
+      APPLE_TEAM_ID:
+        required: false
+      APP_STORE_CONNECT_API_KEY_ID:
+        required: false
+      APP_STORE_CONNECT_API_ISSUER_ID:
+        required: false
+      APP_STORE_CONNECT_API_KEY_P8:
+        required: false
+      APPLE_DISTRIBUTION_CERTIFICATE_BASE64:
+        required: false
+      APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD:
+        required: false
+      APP_STORE_PROVISIONING_PROFILE_BASE64:
+        required: false
+      XCODE_SDK_DEPLOY_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    runs-on: ubuntu-24.04-arm
+    environment: signed-release
+    timeout-minutes: 120
+    outputs:
+      processed: ${{ steps.upload.outputs.processed }}
+    concurrency:
+      group: release-artifacts-${{ inputs.tag }}-testflight
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      # The app is the tag's; the upload is the workflow's own, so a fix to it reaches an old release.
+      - uses: actions/checkout@v7
+        with:
+          path: uploader
+          sparse-checkout: scripts/testflight-upload
+          sparse-checkout-cone-mode: false
+      - name: source
+        id: source
+        env:
+          TAG: ${{ inputs.tag }}
+          APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APP_STORE_PROVISIONING_PROFILE_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x scripts/signing-certificate ]]; then
+            echo "::notice title=No TestFlight build::$TAG predates the TestFlight release's Linux build; its TestFlight build, if it has one, came from a Mac."
+            echo "$TAG predates the TestFlight release's Linux build: nothing uploaded to TestFlight." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          missing=()
+          secrets=(APPLE_DISTRIBUTION_CERTIFICATE_BASE64 APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD APP_STORE_PROVISIONING_PROFILE_BASE64
+            APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8)
+          for secret in "${secrets[@]}"; do [[ -n ${!secret} ]] || missing+=("$secret"); done
+          if ((${#missing[@]} == ${#secrets[@]})); then
+            echo "::warning title=No TestFlight build::$TAG wasn't uploaded to TestFlight: its secrets are missing."
+            echo "$TAG wasn't uploaded to TestFlight: its secrets are missing." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ((${#missing[@]} > 0)); then
+            echo "::error title=No TestFlight build::missing secrets: ${missing[*]}"
+            exit 1
+          fi
+          uploader/scripts/testflight-upload --check
+          echo "build=true" >> "$GITHUB_OUTPUT"
+      - if: steps.source.outputs.build == 'true'
+        uses: ./.github/actions/rust
+        with:
+          cache: release-ios
+      - if: steps.source.outputs.build == 'true'
+        uses: ./.github/actions/ios-sdk
+        with:
+          deploy-key: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
+      - name: build and sign
+        id: package
+        if: steps.source.outputs.build == 'true'
+        env:
+          APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APP_STORE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/release-ios target/dist
+      - name: everything compiled
+        if: steps.package.outputs.ipa != ''
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - name: upload to TestFlight
+        id: upload
+        if: steps.package.outputs.ipa != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          IPA: ${{ steps.package.outputs.ipa }}
+          VERSION: ${{ steps.package.outputs.version }}
+          BUILD: ${{ steps.package.outputs.build }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          uploader/scripts/testflight-upload "$IPA"
+          printf '## %s: TestFlight\n\nUploaded Horde %s (%s) for iPhone and iPad to TestFlight, for the internal testers.\n' \
+            "$TAG" "$VERSION" "$BUILD" >> "$GITHUB_STEP_SUMMARY"

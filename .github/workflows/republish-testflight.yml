@@ -1,0 +1,51 @@
+name: republish testflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+    steps:
+      - name: latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the latest release is \"$tag\", not a Horde version"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  testflight:
+    needs: release
+    uses: ./.github/workflows/testflight.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+      APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+      APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
+      APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+      APP_STORE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APP_STORE_PROVISIONING_PROFILE_BASE64 }}
+      XCODE_SDK_DEPLOY_KEY: ${{ secrets.XCODE_SDK_DEPLOY_KEY }}
+
+  processed:
+    needs: [release, testflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: TestFlight has the build
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+          PROCESSED: ${{ needs.testflight.outputs.processed }}
+        run: |
+          [[ $PROCESSED == true ]] || { echo "::error title=No TestFlight build::no new build of $TAG is known to have reached TestFlight; the testflight job says why."; exit 1; }
