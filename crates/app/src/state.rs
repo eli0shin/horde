@@ -146,6 +146,8 @@ pub struct Viewer {
     drained: u64,
     /// The last of what went out may never have arrived.
     in_doubt: bool,
+    /// He has typed or clicked in it.
+    used: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -2579,6 +2581,7 @@ impl State {
             mending: None,
             drained: 0,
             in_doubt: false,
+            used: Cell::new(false),
             keyed: Cell::new(0),
             guesses: guess::Guesses::default(),
         }
@@ -2854,6 +2857,9 @@ impl State {
                 let mending = attached && !waiting && viewer.mending.is_some();
                 let goes = attached && !waiting && !mending;
                 while let Ok(output) = viewer.terminal.output().try_recv() {
+                    if matches!(output, Output::Input(_) | Output::Mouse { .. }) {
+                        viewer.used.set(true);
+                    }
                     match output {
                         Output::Selection(text) => self.ui.copy = Some(text),
                         Output::Yanked(text) => {

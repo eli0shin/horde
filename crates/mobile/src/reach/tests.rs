@@ -40,24 +40,21 @@ fn own(id: &str) -> Fake {
     fake
 }
 
-/// A core whose own sessions have the same ids as the ones omarchy has.
-fn relay(id: &str, omarchy: &Fake) -> Fake {
+/// A core that shows another's sessions, and whose own have the same ids.
+fn relay(id: &str, name: &str, other: &Fake) -> Fake {
     let fake = own(id);
-    let theirs = omarchy.core();
+    let theirs = other.core();
     let mut core = fake.core();
     for t in core.terminals.values_mut() {
         t.pid = Some(900);
     }
-    core.machines = vec![fixtures::machine(
-        "arch",
-        "omarchy",
-        MachineState::Connected,
-    )];
+    core.machines = vec![fixtures::machine(name, name, MachineState::Connected)];
     core.machines[0].machine.id = theirs.id.clone().unwrap();
     let doc = theirs.docs[&None].clone();
-    core.docs.insert(Some("arch".into()), doc);
-    for t in theirs.terminals.values() {
-        let address = format!("arch/{}", t.address);
+    core.docs.insert(Some(name.into()), doc);
+    let own = |t: &&herdr_proto::Terminal| !t.address.contains('/');
+    for t in theirs.terminals.values().filter(own) {
+        let address = format!("{name}/{}", t.address);
         let t = herdr_proto::Terminal {
             address: address.clone(),
             ..t.clone()
@@ -112,7 +109,10 @@ impl Rig {
         std::fs::write(folder.join("state/machines.json"), machines.to_json()).unwrap();
 
         let omarchy = own("omarchy-id");
-        let (devbox, macbook) = (relay("devbox-id", &omarchy), relay("macbook-id", &omarchy));
+        let (devbox, macbook) = (
+            relay("devbox-id", "arch", &omarchy),
+            relay("macbook-id", "arch", &omarchy),
+        );
         macbook.core().unreachable = true;
         let dialed = Rc::new(RefCell::new(Vec::new()));
         let cores = [&omarchy, &devbox, &macbook].map(Clone::clone);
@@ -321,6 +321,38 @@ fn a_launch_that_loses_its_machine_before_his_session_is_in_still_finds_it() {
     assert!(rig.at(15.0).switched);
     assert_eq!(rig.on(), "omarchy");
     assert_eq!(rig.focused().as_deref(), Some("pn-4"));
+}
+
+#[test]
+fn a_session_he_started_on_while_his_last_one_loads_is_the_one_that_goes_on() {
+    let mut rig = Rig::new("launch-started");
+    rig.omarchy.core().unreachable = true;
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    rig.devbox.lose_connection();
+    rig.frames();
+    rig.devbox.core().hold_lists = true;
+    rig.macbook = relay("macbook-id", "dev", &rig.devbox);
+    rig.launch_again();
+    assert_eq!(rig.focused().as_deref(), Some("pn-4"), "devbox's own");
+    rig.rt.update(|s, tx| s.mobile_sidebar(false, tx));
+    rig.frames();
+    rig.typed("x");
+    rig.devbox.confirm();
+    rig.devbox.core().unreachable = true;
+    rig.devbox.lose_connection();
+    rig.frames();
+    rig.typed("y");
+    rig.at(10.0);
+    assert!(rig.at(15.0).switched);
+    rig.typed("z");
+    assert_eq!(rig.on(), "MacBook");
+    assert_eq!(rig.focused().as_deref(), Some("dev/pn-4"));
+    assert_eq!(input(&rig.devbox, "t4"), "x");
+    assert_eq!(input(&rig.macbook, "dev/t4"), "yz");
+    assert_eq!(input(&rig.macbook, "t4"), "");
 }
 
 #[test]

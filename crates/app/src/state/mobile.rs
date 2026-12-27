@@ -923,9 +923,16 @@ impl State {
         matches!(self.status, super::Status::Down(_)) && self.link.refused()
     }
 
-    /// The terminal the focused pane shows, or showed at the last launch until a layout is in.
+    /// The terminal he's on. While the one from the last launch is still to load, that's it, unless
+    /// he has started on the one shown meanwhile.
     pub fn place(&self) -> Option<Place> {
-        self.model.view().place.clone()
+        let used = self.model.focused_pane().and_then(|pane| {
+            let world = self.model.world();
+            let address = world.address_of(&pane)?;
+            let viewer = self.viewers.get(address)?;
+            viewer.used.get().then(|| world.place_of(address))?
+        });
+        used.or_else(|| self.model.view().place.clone())
     }
 
     /// Follows its core while `shown` is the one on screen, attaching and saving nothing.
