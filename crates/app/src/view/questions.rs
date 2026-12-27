@@ -7,12 +7,14 @@ use model::questions::{Asking, Context, Key};
 use model::{Action, PopupAction};
 use rune::text::TextHighlight;
 use rune::{
-    Color, Cx, El, ScrollSpec, TextStyle, auto_grow, col, el, hairline, row, text, text_input,
+    Color, Cx, El, Link, LinkPaint, ScrollSpec, Span, TextStyle, auto_grow, col, el, hairline, row,
+    text, text_input,
 };
 use rune_kit::markdown::{Highlight, Markdown, MarkdownStyle};
 
 use crate::State;
 use crate::mobile::{Edit, Handle};
+use crate::state::question_links::Kind;
 use crate::state::reader::{Laid, Part, Spot};
 use crate::view::overlay::{self, Place};
 use crate::view::sidebar::{a, hex, program_pic};
@@ -91,6 +93,36 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
     }
 }
 
+fn linked(s: &State, asking: &Asking) -> El {
+    let links = s.question_links(&asking.question, &asking.address);
+    let accent = s.chrome.accent;
+    let spans: Vec<Span> = links
+        .iter()
+        .filter(|l| l.kind == Kind::Hyperlink)
+        .map(|l| {
+            Span::new(l.range.start, l.range.end)
+                .color(accent)
+                .underline(accent.alpha(0.4))
+        })
+        .collect();
+    let line = text(asking.question.clone()).spans(spans);
+    if links.is_empty() {
+        return line;
+    }
+    let line = links.iter().fold(line, |line, l| {
+        let hover = LinkPaint::new().underline(accent);
+        line.link(Link::new(l.range.clone(), l.target.clone()).hover(hover))
+    });
+    let source = asking.address.clone();
+    line.link_menu(false)
+        .preserve_focus_on_press(true)
+        .on_link(move |s: &mut State, target, tx| {
+            if let Some(link) = links.iter().find(|l| l.target == target) {
+                s.open_question_link(&source, link, tx);
+            }
+        })
+}
+
 fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> El {
     let c = &s.chrome;
     let questions = s.model.questions();
@@ -159,7 +191,7 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
                 })
                 .child(el().size(8.0, 8.0).radius(4.0).fill(c.blocked))
                 .child(
-                    text(asking.question.clone())
+                    linked(s, asking)
                         .key("question")
                         .font(terminal)
                         .color(c.foreground)
@@ -297,6 +329,9 @@ fn marks(s: &State) -> Marks {
     for (part, bytes) in page.parts() {
         mark(part, bytes, none, Some(spot_key(part)));
     }
+    if let Some((part, bytes)) = s.hovered_context_link() {
+        mark(part, bytes, (s.chrome.hover, None), None);
+    }
     if let Some(copying) = copying.filter(|c| c.key == key) {
         let session = &copying.session;
         if let Some(range) = session.selection(page.cols()) {
@@ -398,9 +433,12 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
     if *s.reader_laid.borrow() != laid {
         *s.reader_laid.borrow_mut() = laid;
     }
+    let source = asking.address.clone();
     let body = match questions.context(&asking.key) {
         Context::Text(context) => Markdown::new(context)
             .selectable(true)
+            .link_menu(false)
+            .on_link_tx(move |s: &mut State, url, tx| s.open_markdown_link(&source, url, tx))
             .highlights(marks.context)
             .render(&markdown_style(s, face))
             .selection_group(false)
@@ -421,9 +459,8 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .child(body);
     let context = wheel::notches_at_once(context, CONTEXT, Axis::Y, s);
     let question = withdrawn.as_ref().map(|_| {
-        let line = asking.question.clone();
-        let end = line.len();
-        text(line)
+        let end = asking.question.len();
+        linked(s, asking)
             .key("withdrawn-question")
             .font(terminal)
             .color(c.dim)
@@ -485,7 +522,15 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .key("reader")
         .selection_group(true)
         .preserve_focus_on_press(true)
-        .on_press(|s: &mut State| s.reader_tap())
+        .on_press_tx(|s: &mut State, tx| s.reader_press(tx))
+        .on_pointer_move_local(|s: &mut State, p, tx| {
+            s.reader_pointed(Some((p.window_x, p.window_y)), tx)
+        })
+        .on_hover_change(|s: &mut State, over, tx| {
+            if !over {
+                s.reader_pointed(None, tx);
+            }
+        })
         .on_selection_change(|s: &mut State, change, tx| s.reader_selected(change, tx));
     let reader = if mobile {
         let spots = spots.clone();

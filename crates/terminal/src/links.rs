@@ -31,17 +31,16 @@ static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!("{scheme_url}|{rooted_path}|{bare_path}")).expect("the link pattern")
 });
 
+pub fn all(text: &str) -> impl Iterator<Item = Range<usize>> {
+    PATTERN
+        .find_iter(text)
+        .map_while(|m| m.ok().map(|m| m.range()))
+}
+
 pub fn find(text: &str, at: usize) -> Option<Range<usize>> {
-    for m in PATTERN.find_iter(text) {
-        let m = m.ok()?;
-        if m.start() > at {
-            return None;
-        }
-        if at < m.end() {
-            return Some(m.range());
-        }
-    }
-    None
+    all(text)
+        .take_while(|link| link.start <= at)
+        .find(|link| at < link.end)
 }
 
 pub fn word(text: &str, at: usize) -> Option<Range<usize>> {

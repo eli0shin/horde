@@ -256,7 +256,7 @@ impl Model {
             Action::Machine(action) => self.machine(action, fx),
             Action::CopyText(text) => fx.push(Effect::Clipboard(text)),
             Action::Peek(address) => self.open_peek(&address, fx),
-            Action::ClosePeek => self.peek = None,
+            Action::ClosePeek => self.close_peek(fx),
             Action::KeepPeek => self.keep_peeked(fx),
             Action::FoldSubagents(_) => fx.push(Effect::NotYet(action)),
             Action::OpenLink {
@@ -465,6 +465,7 @@ impl Model {
                 click,
                 cwd,
                 lookup,
+                from_question: self.questions_showing(),
             })),
         );
     }
@@ -480,6 +481,7 @@ impl Model {
             click,
             cwd,
             lookup,
+            from_question,
         } = clicked;
         let found = match result {
             Ok(output) if output.succeeded() => Ok(links::found(&lookup, &output.stdout_text())),
@@ -511,7 +513,7 @@ impl Model {
             }
             Some(found) if found.file && links::is_neovim_file(&found.path) => {
                 let argv = links::neovim(&found.path, found.place);
-                self.run_beside(&address, argv, fx);
+                self.run_beside(&address, argv, from_question, fx);
             }
             Some(found) if self.runs_here(&address) => fx.push(Effect::Open(found.path)),
             Some(found) => link_refused(
@@ -524,7 +526,13 @@ impl Model {
         }
     }
 
-    fn run_beside(&mut self, address: &str, argv: Vec<String>, fx: &mut Effects) {
+    fn run_beside(
+        &mut self,
+        address: &str,
+        argv: Vec<String>,
+        from_question: bool,
+        fx: &mut Effects,
+    ) {
         let machine = machine_of(address).map(str::to_owned);
         let m = machine.as_deref();
         let folder = self
@@ -567,6 +575,9 @@ impl Model {
                 self.view.focus_pane(&self.world, pane);
             }
             self.peek = None;
+        }
+        if from_question && let Launch::Split { pane, .. } | Launch::Tab { pane, .. } = &launch {
+            self.question_file = Some(pane.clone());
         }
         self.launch(machine, &folder, launch, argv, None, fx);
     }
@@ -962,9 +973,61 @@ impl Model {
             }
             return;
         }
+        self.question_behind = None;
+        self.peeked_from = None;
         let lookups = self.questions.open_on(&target);
         self.open_popup(PopupState::List(ListPopup::new(Popup::Questions)), fx);
         self.look_up_questions(lookups, fx);
+    }
+
+    pub(crate) fn show_question_file(&mut self, pane: &str, fx: &mut Effects) {
+        if self.question_file.take_if(|file| file == pane).is_none() {
+            return;
+        }
+        self.view.focus_pane(&self.world, pane);
+        self.peek = None;
+        fx.push(Effect::QuestionFileShown);
+        if !self.questions_showing() {
+            return;
+        }
+        self.question_behind = self.questions.shown().map(|asking| questions::Behind {
+            key: asking.key.clone(),
+            address: asking.address.clone(),
+            file: pane.to_owned(),
+            on_file: true,
+        });
+        self.close_mode(fx);
+    }
+
+    pub(crate) fn reopen_question(&mut self, key: questions::Key, fx: &mut Effects) {
+        if self.questions.held().is_some_and(|h| h.asking.key == key) {
+            self.question_behind = None;
+            self.open_popup(PopupState::List(ListPopup::new(Popup::Questions)), fx);
+            let lookups = self.questions.lookups();
+            self.look_up_questions(lookups, fx);
+        } else if self.questions.open().iter().any(|a| a.key == key) {
+            self.open_questions(Target::Question(key), fx);
+        }
+    }
+
+    pub(crate) fn return_to_question(&mut self, fx: &mut Effects) {
+        let focused = self.focused_pane();
+        let Some(behind) = &mut self.question_behind else {
+            return;
+        };
+        let closed = self.world.node(&behind.file).is_none() && self.world.loaded_for(&behind.file);
+        if !closed {
+            behind.on_file = focused.as_deref() == Some(behind.file.as_str());
+        }
+        let done = closed && behind.on_file;
+        let key = behind.key.clone();
+        let asker = behind.address.clone();
+        if self.mode != Mode::Normal || !(done || self.keyboard_terminal() == Some(asker.as_str()))
+        {
+            return;
+        }
+        self.question_behind = None;
+        self.reopen_question(key, fx);
     }
 
     pub(crate) fn look_up_questions(&mut self, lookups: Vec<questions::Lookup>, fx: &mut Effects) {

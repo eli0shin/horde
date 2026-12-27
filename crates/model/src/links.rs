@@ -43,7 +43,7 @@ fn fragment_place(fragment: &str) -> Option<Place> {
 }
 
 pub fn split_place(raw: &str) -> (&str, Option<Place>) {
-    let text = raw.strip_suffix('.').unwrap_or(raw);
+    let text = raw.strip_suffix(['.', '?']).unwrap_or(raw);
     if let Some((head, last)) = text.rsplit_once(':')
         && let Some(n) = number(last)
     {
@@ -223,6 +223,7 @@ pub(crate) struct Clicked {
     pub(crate) click: Option<u64>,
     pub(crate) cwd: String,
     pub(crate) lookup: Lookup,
+    pub(crate) from_question: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -274,6 +275,7 @@ mod tests {
         assert_eq!(split_place("src/a.rs:42"), ("src/a.rs", at(42, None)));
         assert_eq!(split_place("src/a.rs:42:7."), ("src/a.rs", at(42, Some(7))));
         assert_eq!(split_place("src/a.rs."), ("src/a.rs", None));
+        assert_eq!(split_place("src/a.rs:42?"), ("src/a.rs", at(42, None)));
         assert_eq!(split_place("src/a.rs"), ("src/a.rs", None));
         assert_eq!(split_place("x:y"), ("x:y", None));
         assert_eq!(

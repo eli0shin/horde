@@ -269,6 +269,9 @@ pub struct Model {
     pub(crate) pane_history: Vec<String>,
     pub(crate) close_to: Vec<(String, String)>,
     pub(crate) peek: Option<String>,
+    pub(crate) peeked_from: Option<crate::questions::Key>,
+    pub(crate) question_file: Option<String>,
+    pub(crate) question_behind: Option<crate::questions::Behind>,
     pub(crate) review_back: Option<String>,
     pub(crate) machines_listed: bool,
     pub(crate) shell: String,
@@ -350,6 +353,9 @@ impl Model {
             pane_history: Vec::new(),
             close_to: Vec::new(),
             peek: None,
+            peeked_from: None,
+            question_file: None,
+            question_behind: None,
             review_back: None,
             machines_listed: false,
             shell: "/bin/sh".into(),
@@ -1772,6 +1778,7 @@ impl Model {
                 if self.edit(intent, fx) {
                     self.view.select_tab(&self.world, &tab);
                     self.view.focus(&tab, &pane);
+                    self.show_question_file(&pane, fx);
                 }
             }
             Launch::Split {
@@ -1792,6 +1799,7 @@ impl Model {
                 {
                     self.view.unzoom(&tab);
                     self.view.focus(&tab, &pane);
+                    self.show_question_file(&pane, fx);
                 }
             }
         }
@@ -2018,14 +2026,15 @@ impl Model {
         }
         self.landed(before, fx);
         self.focus_requests(before);
-        if self.peek.as_ref().is_some_and(|a| !self.world.is_live(a)) {
-            self.peek = None;
-        }
+        self.return_to_question(fx);
         if let Mode::Copy(copy) = &self.mode
             && (!self.world.is_live(&copy.address)
                 || self.keyboard_terminal() != Some(copy.address.as_str()))
         {
             self.close_mode(fx);
+        }
+        if self.peek.as_ref().is_some_and(|a| !self.world.is_live(a)) {
+            self.close_peek(fx);
         }
         self.pin();
         self.record_close_to();

@@ -46,6 +46,7 @@ use crate::{chord, keys};
 mod guess;
 mod mobile;
 mod prompt;
+pub mod question_links;
 pub mod reader;
 mod send;
 pub mod typing;
@@ -554,6 +555,9 @@ pub struct State {
     pub reader_copy: Option<reader::Copying>,
     reader_touch: Option<reader::Touch>,
     pub reader_laid: std::rc::Rc<std::cell::RefCell<reader::Laid>>,
+    reader_pointer: Option<(f32, f32)>,
+    question_link: Option<(f64, String)>,
+    cmd_held: bool,
     asking: Vec<model::questions::Asking>,
     list_cursor: Option<usize>,
     tab_revealed: Option<String>,
@@ -748,6 +752,9 @@ impl State {
             reader_copy: None,
             reader_touch: None,
             reader_laid: Default::default(),
+            reader_pointer: None,
+            question_link: None,
+            cmd_held: false,
             asking: Vec::new(),
             list_cursor: None,
             tab_revealed: None,
@@ -1602,6 +1609,7 @@ impl State {
                 self.redraw = true;
             }
             Effect::QuestionCopy(step) => self.question_copy(step),
+            Effect::QuestionFileShown => self.mobile_opened(),
             Effect::SaveView => self.save_view(),
             Effect::App(command) => self.app_command(command),
             Effect::Toast(toast) => self.toast(toast),
@@ -3930,9 +3938,12 @@ impl State {
     fn address_at(&self, source: &str, x: f32, y: f32) -> Option<(String, String)> {
         let snapshot = self.viewers.get(source)?.shown()?;
         let (word, _) = crate::view::peek::word_at(snapshot, x, y)?;
+        Some((self.terminal_named(&word, source)?, word))
+    }
+
+    fn terminal_named(&self, word: &str, source: &str) -> Option<String> {
         let live = self.model.world().live().map(|t| t.address.as_str());
-        let address = model::peek::terminal_address(&word, source, live)?;
-        Some((address, word))
+        model::peek::terminal_address(word, source, live)
     }
 
     fn hover_link(&mut self, address: &str, at: Option<(f32, f32)>) {
@@ -4008,6 +4019,7 @@ impl State {
             alt: mods.alt,
             shift: mods.shift,
         };
+        s.cmd_held = mods.cmd;
         let terminal = s.terminal_has_keyboard(tx);
         s.step(
             tx.clock(),
