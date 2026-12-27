@@ -249,6 +249,7 @@ fn only_opening_horde_takes_a_size_before_it_is_in_front() {
         let attaches = fake.core().attaches.len();
         if opened {
             rt.state.resume();
+            rt.update(|s, tx| State::on_focus(s, false, tx));
         } else {
             fake.drop_connection();
         }

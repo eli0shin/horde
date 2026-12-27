@@ -3066,8 +3066,9 @@ impl State {
     }
 
     pub fn on_focus(s: &mut State, active: bool, tx: &mut Tx) {
+        // Android says again that it isn't in front while it comes back.
+        s.returning &= s.window_active == active;
         s.window_active = active;
-        s.returning = false;
         s.step(tx.clock(), Event::WindowActive(active));
         if active {
             s.mobile_refocus_answer();
