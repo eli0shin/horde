@@ -305,7 +305,7 @@ fn a_letter_pi_never_takes_goes_away() {
     typist.phone.does(|field| field.insert("x"));
     typist.phone.up.clear();
     assert_eq!(text(drawn(&typist.phone)), "yesx");
-    typist.phone.frames(200);
+    (0..200).for_each(|_| typist.phone.frame());
     assert_eq!(text(drawn(&typist.phone)), "yes");
     typist.phone.types("!");
     assert_eq!(text(drawn(&typist.phone)), "yes!");
@@ -327,7 +327,7 @@ fn letters_lost_with_the_connection_stay_drawn_until_pi_has_them() {
             typed += " kept";
         }
         typist.phone.reconnects();
-        typist.phone.frames(2);
+        (0..2).for_each(|_| typist.phone.frame());
         typist.phone.horde.says(PI, Said::Repaint);
         let (before, after) = (&typist.phone.before, &typist.phone.after);
         let repaint = frame(typist.cols, before, after);
@@ -349,7 +349,7 @@ fn letters_held_for_a_connection_that_comes_back_stay_drawn() {
     typist.phone.stops_answering();
     typist.types(" and then more");
     assert_eq!(text(drawn(&typist.phone)), "draft and then more");
-    typist.phone.frames(300);
+    (0..300).for_each(|_| typist.phone.frame());
     assert_eq!(text(drawn(&typist.phone)), "draft and then more");
     typist.phone.answers_again();
     typist.settles();

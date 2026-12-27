@@ -150,7 +150,7 @@ fn no_key_makes_autocorrect_wait_however_far_behind_pi_is() {
         assert!(!phone.before.contains("build"), "{how}: Pi has it already");
         let typed = phone.text();
         assert!(typed.ends_with(&corrected(SHORT)), "{how}: {typed:?}");
-        phone.frames(3 * phone.lag);
+        (0..3 * phone.lag).for_each(|_| phone.frame());
         let whole = &phone.before;
         assert!(whole.ends_with(&corrected(SHORT)), "{how}: {whole:?}");
         assert!(whole.ends_with(&phone.text()), "{how}: {:?}", phone.text());
@@ -246,7 +246,7 @@ fn a_space_ends_a_command_or_a_file_whatever_was_pressed_before_it() {
             press(&mut phone, Key::Left);
             press(&mut phone, Key::Left);
             phone.writes("@a");
-            phone.frames(pause);
+            (0..pause).for_each(|_| phone.frame());
             phone.writes(" teh build adn it ");
             phone.wait();
             assert_eq!(phone.before, "so @a the build and it ", "{case}");
@@ -254,7 +254,7 @@ fn a_space_ends_a_command_or_a_file_whatever_was_pressed_before_it() {
             for start in ["see @src", "/mod"] {
                 let mut phone = Phone::new(lag);
                 phone.writes(start);
-                phone.frames(pause);
+                (0..pause).for_each(|_| phone.frame());
                 phone.ctrl('e');
                 phone.writes("teh teh ");
                 phone.does(Field::delete);
@@ -295,7 +295,7 @@ fn a_shell_command_stays_one_through_its_spaces_and_other_keys() {
             press(&mut phone, Key::Left);
             press(&mut phone, Key::Left);
             phone.writes("@a");
-            phone.frames(2 * lag + 5);
+            (0..2 * lag + 5).for_each(|_| phone.frame());
             phone.writes(" teh teh ");
             phone.wait();
             assert_eq!(phone.before, format!("{line}@a teh teh "), "lag {lag}");
@@ -366,7 +366,7 @@ fn a_directory_picked_with_return_is_still_a_file() {
         press(&mut phone, Key::Down);
         phone.picks = Some("see @src/".into());
         phone.types("\n");
-        phone.frames(2 * lag + 2);
+        (0..2 * lag + 2).for_each(|_| phone.frame());
         phone.writes("teh ");
         phone.wait();
         assert_eq!(phone.before, "see @src/teh ", "lag {lag}");
@@ -398,7 +398,7 @@ fn a_late_report_on_the_line_above_says_nothing_of_a_new_one() {
             phone.ctrl('e');
             phone.writes("/mod");
             new_line(&mut phone);
-            phone.frames(pause);
+            (0..pause).for_each(|_| phone.frame());
             phone.writes("teh build adn ");
             phone.wait();
             assert_eq!(phone.before, "the build and ", "{how}, pause {pause}");
@@ -416,7 +416,7 @@ fn a_late_report_on_a_line_already_sent_says_nothing_of_the_next() {
             phone.ctrl('e');
             phone.writes(command);
             phone.types("\n");
-            phone.frames(pause);
+            (0..pause).for_each(|_| phone.frame());
             phone.writes("teh build adn taht ");
             phone.wait();
             let case = format!("{command}, pause {pause}");
@@ -434,7 +434,7 @@ fn a_file_pi_completes_ends_at_a_space_already_typed() {
     phone.before = "see @abc".into();
     phone.pi_says();
     phone.types(" ");
-    phone.frames(phone.lag);
+    (0..phone.lag).for_each(|_| phone.frame());
     assert_eq!(phone.text(), "", "Pi's own change has arrived");
     phone.writes("teh ");
     phone.wait();
@@ -463,7 +463,7 @@ fn words_typed_while_the_connection_is_replaced_are_corrected() {
         phone.types(unconfirmed);
         phone.horde.holds_attaches(true);
         phone.reconnects();
-        phone.frames(3);
+        (0..3).for_each(|_| phone.frame());
         phone.writes(SHORT);
         assert_eq!(phone.before, "say ", "Pi has none of it yet");
         phone.horde.holds_attaches(false);
@@ -523,7 +523,7 @@ fn autocorrect_stays_on_after_a_repaint_however_long_pi_says_nothing() {
     phone.pi_has("draft ", "");
     phone.lag = 1200;
     phone.repaints();
-    phone.frames(1000);
+    (0..1000).for_each(|_| phone.frame());
     phone.writes("teh ");
     assert_eq!(
         (phone.traits(), phone.text()),
@@ -542,7 +542,7 @@ fn a_menu_that_opened_unseen_corrects_nothing_once_pi_answers() {
         phone.focus = false;
         phone.repaints();
         phone.focus(PI);
-        phone.frames(2 * lag + 10);
+        (0..2 * lag + 10).for_each(|_| phone.frame());
         assert_eq!((phone.traits(), phone.text()), (OFF, String::new()));
     }
 }

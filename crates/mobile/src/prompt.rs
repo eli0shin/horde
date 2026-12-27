@@ -653,10 +653,10 @@ mod tests {
             if keyed_in_the_stall {
                 phone.ctrl('e');
             }
-            phone.frames(900);
+            (0..900).for_each(|_| phone.frame());
             phone.types("/settings\n");
             for _ in 0..5 {
-                phone.frames(60);
+                (0..60).for_each(|_| phone.frame());
                 phone.types("\n");
             }
             assert!(phone.menu);
@@ -674,7 +674,7 @@ mod tests {
         phone.stall(900);
         for _ in 0..20 {
             phone.ctrl('e');
-            phone.frames(60);
+            (0..60).for_each(|_| phone.frame());
         }
         let frames = phone.frames_until("draft");
         assert!(frames < 270, "{frames} frames");
@@ -687,7 +687,7 @@ mod tests {
         phone.stall(300);
         phone.ctrl('z');
         phone.types("ls\n");
-        phone.frames(600);
+        (0..600).for_each(|_| phone.frame());
         assert_eq!(phone.left, "ls\r");
     }
 
@@ -698,7 +698,7 @@ mod tests {
         phone.ctrl('a');
         phone.wait();
         phone.ctrl('a');
-        phone.frames(120);
+        (0..120).for_each(|_| phone.frame());
         phone.ctrl('z');
         phone.types("ls\n");
         phone.wait();
@@ -766,7 +766,7 @@ mod tests {
             } else {
                 phone.horde.holds_attaches(true);
                 phone.reconnects();
-                phone.frames(3);
+                (0..3).for_each(|_| phone.frame());
             }
             phone.types("h");
             phone.corrects("teh", "the");
@@ -801,7 +801,7 @@ mod tests {
                 phone.wait();
                 phone.reconnects();
                 let case = format!("fullscreen {fullscreen}, ctrl {ctrl:?}");
-                phone.frames(3);
+                (0..3).for_each(|_| phone.frame());
                 for _ in 0..600 {
                     phone.frame();
                     let text = phone.text();

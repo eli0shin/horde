@@ -208,7 +208,7 @@ fn a_connection_that_drops_again_loses_and_doubles_nothing() {
         phone.drops_after(1);
         phone.corrects("teh", "the");
         phone.types(" ");
-        phone.frames(frames);
+        (0..frames).for_each(|_| phone.frame());
         let on_its_way = phone.on_its_way();
         phone.drops_after(on_its_way / 2);
         phone.types("so");
@@ -306,7 +306,7 @@ fn a_repaint_that_left_the_answer_out_loses_nothing() {
     }
     phone.repaints();
     phone.wait();
-    phone.frames(240);
+    (0..240).for_each(|_| phone.frame());
     phone.has("say the", "");
 }
 
@@ -430,14 +430,14 @@ fn a_return_typed_again_that_quits_pi_leaves_the_shell_only_whats_typed() {
                 if goes_quiet {
                     phone.stops_answering();
                     phone.types(typed);
-                    phone.frames(150);
+                    (0..150).for_each(|_| phone.frame());
                     phone.drops_after(arrived);
                 } else {
                     phone.drops_after(arrived);
                     phone.types(typed);
                 }
                 phone.wait();
-                phone.frames(300);
+                (0..300).for_each(|_| phone.frame());
                 assert!(phone.suspended, "Pi quit");
                 if phone.left != typed.replace('\n', "\r") {
                     wrong.push((goes_quiet, arrived, typed, phone.left));
