@@ -46,6 +46,9 @@ pub struct FakeCore {
     listed: Option<Vec<MachineView>>,
     away: BTreeMap<String, Vec<Terminal>>,
     pub quiet: bool,
+    pub refuse_attaches: Option<String>,
+    pub hold_attaches: bool,
+    held_attaches: Vec<News>,
     connected: bool,
     news: VecDeque<News>,
     writers: BTreeMap<String, terminal::Writer>,
@@ -78,6 +81,12 @@ fn checkout_lookup(argv: &[String]) -> Option<&str> {
 impl FakeCore {
     pub fn finish_puts(&mut self) {
         let held = std::mem::take(&mut self.held_puts);
+        self.news.extend(held);
+    }
+
+    pub fn finish_attaches(&mut self) {
+        self.hold_attaches = false;
+        let held = std::mem::take(&mut self.held_attaches);
         self.news.extend(held);
     }
 
@@ -208,11 +217,28 @@ impl Fake {
         core.post_machines();
     }
 
+    pub fn restart(&self, address: &str, pid: u32) {
+        let mut core = self.core();
+        let Some(t) = core.terminals.get_mut(address) else {
+            return;
+        };
+        t.pid = Some(pid);
+        let t = t.clone();
+        core.changed(t);
+        core.news
+            .push_back(News::Restarted(vec![address.to_owned()]));
+    }
+
+    pub fn wait(&self, waiting: bool) {
+        self.core().news.push_back(News::Waiting(waiting));
+    }
+
     pub fn drop_connection(&self) {
         let mut core = self.core();
         core.connected = false;
         let ended: Vec<String> = core.writers.keys().cloned().collect();
         core.writers.clear();
+        core.held_attaches.clear();
         core.news.push_back(News::Lost("dropped".into()));
         for address in ended {
             core.news.push_back(News::Ended {
@@ -589,6 +615,13 @@ impl Link for Fake {
         let mut core = self.core();
         let address = params.terminal.clone();
         core.attaches.push(params);
+        if let Some(why) = core.refuse_attaches.clone() {
+            core.news.push_back(News::Attached {
+                address,
+                result: Err(why),
+            });
+            return;
+        }
         let result = match core.terminals.get(&address) {
             Some(t) if t.state == TerminalState::Live => {
                 if fresh {
@@ -610,7 +643,12 @@ impl Link for Fake {
         if result.is_ok() {
             core.writers.insert(address.clone(), writer);
         }
-        core.news.push_back(News::Attached { address, result });
+        let news = News::Attached { address, result };
+        if core.hold_attaches {
+            core.held_attaches.push(news);
+        } else {
+            core.news.push_back(news);
+        }
     }
 
     fn send(&mut self, address: &str, out: Out) {

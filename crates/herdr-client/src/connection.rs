@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use herdr_proto::frame::{CONTROL, MAX_PAYLOAD};
 use herdr_proto::hello::feature;
-use herdr_proto::methods::{AttachResult, EventsSubscribe, SubscribeResult, TerminalAttach};
+use herdr_proto::methods::{
+    AttachResult, EventsSubscribe, ServerStatus, SubscribeResult, TerminalAttach,
+};
 use herdr_proto::rpc::{Call, Id, Incoming, Request, Response, cancel_request};
 use herdr_proto::{
     Capabilities, Decoder, Frame, Hello, HelloParams, Kind, LineSplitter, MIN_CORE, Snapshot,
@@ -15,12 +17,16 @@ use herdr_proto::{
 use serde_json::Value;
 
 use crate::error::Error;
+use crate::flow::{Flow, Health, Patience, Sent};
 use crate::pending::{Completer, Pending, pending};
 use crate::stream::{AttachStream, EventStream, StreamItem};
 use crate::transport::{Closer, Opened, StderrLog, Transport};
 use crate::{Wake, no_wake};
 
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+// The core itself gives up on a terminal on another machine after 30 s.
+pub const ATTACH_TIMEOUT: Duration = Duration::from_secs(35);
 
 pub const EVENTS_EXTRA_CREDIT: u32 = 1 << 20;
 
@@ -50,6 +56,8 @@ pub struct ConnectOptions {
     pub needs: Vec<String>,
     pub handshake_timeout: Duration,
     pub call_timeout: Duration,
+    pub attach_timeout: Duration,
+    pub patience: Patience,
     pub generation: u64,
     pub wake: Wake,
 }
@@ -62,6 +70,8 @@ impl Default for ConnectOptions {
             needs: NEEDS.iter().map(|f| (*f).to_owned()).collect(),
             handshake_timeout: Duration::from_secs(30),
             call_timeout: CALL_TIMEOUT,
+            attach_timeout: ATTACH_TIMEOUT,
+            patience: Patience::default(),
             generation: 1,
             wake: no_wake(),
         }
@@ -76,6 +86,8 @@ impl std::fmt::Debug for ConnectOptions {
             .field("needs", &self.needs)
             .field("handshake_timeout", &self.handshake_timeout)
             .field("call_timeout", &self.call_timeout)
+            .field("attach_timeout", &self.attach_timeout)
+            .field("patience", &self.patience)
             .field("generation", &self.generation)
             .finish_non_exhaustive()
     }
@@ -100,6 +112,8 @@ pub(crate) struct Inner {
     generation: u64,
     wake: Wake,
     call_timeout: Duration,
+    attach_timeout: Duration,
+    flow: Mutex<Flow>,
     hello: OnceLock<Hello>,
     capabilities: OnceLock<Capabilities>,
     out: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
@@ -118,6 +132,7 @@ pub(crate) struct Inner {
 struct Routes {
     dead: Option<Error>,
     calls: HashMap<Id, CallRoute>,
+    answered: Id,
     streams: HashMap<u32, StreamRoute>,
     early: HashMap<u32, Vec<StreamItem>>,
     early_bytes: usize,
@@ -127,6 +142,7 @@ struct Routes {
 
 struct CallRoute {
     method: &'static str,
+    sent: u64,
     timeout: Option<Duration>,
     deadline: Option<Instant>,
     opens_stream: Option<Wake>,
@@ -184,6 +200,8 @@ impl Connection {
             generation: options.generation,
             wake: options.wake.clone(),
             call_timeout: options.call_timeout,
+            attach_timeout: options.attach_timeout,
+            flow: Mutex::new(Flow::new(options.patience, Instant::now())),
             hello: OnceLock::new(),
             capabilities: OnceLock::new(),
             out: Mutex::new(Some(out_tx)),
@@ -314,6 +332,37 @@ impl Connection {
         self.inner().shutdown();
     }
 
+    pub(crate) fn abandon(&self) {
+        self.inner().abandon();
+    }
+
+    pub(crate) fn check(&self) -> Health {
+        let now = Instant::now();
+        if lock(&self.inner().flow).should_ask(now) {
+            self.ask();
+        }
+        lock(&self.inner().flow).health(now)
+    }
+
+    pub(crate) fn ask(&self) {
+        if !lock(&self.inner().flow).ask(Instant::now()) {
+            return;
+        }
+        let inner = self.inner().clone();
+        self.inner()
+            .request(&ServerStatus::default(), None, None, move |_| {
+                lock(&inner.flow).ask_answered();
+            });
+    }
+
+    pub(crate) fn slowest(&self) -> Duration {
+        lock(&self.inner().flow).slowest(Instant::now())
+    }
+
+    pub(crate) fn expect_slow(&self, slowest: Duration) {
+        lock(&self.inner().flow).expect_slow(slowest, Instant::now());
+    }
+
     pub fn call<C: Call>(&self, params: C) -> Pending<C::Result>
     where
         C::Result: Send + 'static,
@@ -339,7 +388,7 @@ impl Connection {
     pub fn attach_with(&self, params: TerminalAttach, wake: Wake) -> Pending<AttachStream> {
         let (pending, completer): (_, Completer<AttachStream>) = pending();
         let inner = self.inner().clone();
-        let timeout = Some(inner.call_timeout);
+        let timeout = Some(inner.attach_timeout);
         self.inner()
             .request(&params, timeout, Some(wake), move |reply| {
                 completer.complete(reply.and_then(|reply| {
@@ -432,15 +481,23 @@ impl Inner {
     }
 
     pub(crate) fn send(&self, frame: Frame) {
-        match frame.encode() {
-            Ok(bytes) => self.send_bytes(bytes),
-            Err(e) => debug_assert!(false, "callers split payloads: {e}"),
-        }
+        let what = match frame.kind {
+            Kind::Resize | Kind::Data => Sent::Answered,
+            _ => Sent::Plain,
+        };
+        self.send_as(frame, what);
     }
 
-    fn send_bytes(&self, bytes: Vec<u8>) {
-        if let Some(out) = lock(&self.out).as_ref() {
-            let _ = out.send(bytes);
+    fn send_as(&self, frame: Frame, what: Sent) {
+        match frame.encode() {
+            Ok(bytes) => {
+                let out = lock(&self.out);
+                lock(&self.flow).sent(bytes.len(), what, Instant::now());
+                if let Some(out) = out.as_ref() {
+                    let _ = out.send(bytes);
+                }
+            }
+            Err(e) => debug_assert!(false, "callers split payloads: {e}"),
         }
     }
 
@@ -472,18 +529,23 @@ impl Inner {
             }
         };
         let deadline = timeout.map(|t| Instant::now() + t);
+        // Held until the request is queued, so what was sent before it is what its answer confirms.
+        let out = lock(&self.out);
         {
             let mut routes = lock(&self.routes);
             if let Some(dead) = &routes.dead {
                 let dead = dead.clone();
                 drop(routes);
+                drop(out);
                 complete(Err(dead));
                 return;
             }
+            let sent = lock(&self.flow).sent(frame.len(), Sent::Answered, Instant::now());
             routes.calls.insert(
                 id,
                 CallRoute {
                     method: P::METHOD,
+                    sent,
                     timeout,
                     deadline,
                     opens_stream,
@@ -492,14 +554,20 @@ impl Inner {
             );
         }
         if let Some(deadline) = deadline {
-            let mut timers = lock(&self.timers);
-            let first = timers.deadlines.first().is_none_or(|(d, _)| deadline < *d);
-            timers.deadlines.insert((deadline, id));
-            if first {
-                self.timer_ready.notify_one();
-            }
+            self.expire_at(deadline, id);
         }
-        self.send_bytes(frame);
+        if let Some(out) = out.as_ref() {
+            let _ = out.send(frame);
+        }
+    }
+
+    fn expire_at(&self, deadline: Instant, id: Id) {
+        let mut timers = lock(&self.timers);
+        let first = timers.deadlines.first().is_none_or(|(d, _)| deadline < *d);
+        timers.deadlines.insert((deadline, id));
+        if first {
+            self.timer_ready.notify_one();
+        }
     }
 
     pub(crate) fn detach(&self, channel: u32) {
@@ -518,6 +586,13 @@ impl Inner {
         self.closing.store(true, Ordering::SeqCst);
         if let Some(mut closer) = lock(&self.closer).take() {
             closer.close();
+        }
+    }
+
+    fn abandon(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+        if let Some(mut closer) = lock(&self.closer).take() {
+            closer.abandon();
         }
     }
 
@@ -575,6 +650,8 @@ impl Inner {
             }
             return;
         };
+        routes.answered = routes.answered.max(id);
+        lock(&self.flow).answered(route.sent);
         let outcome = match (response.outcome, route.opens_stream) {
             (Err(e), _) => Err(Error::Rpc(e)),
             (Ok(value), None) => Ok(Reply {
@@ -641,6 +718,21 @@ impl Inner {
 
     fn expire(&self, id: Id) {
         let mut routes = lock(&self.routes);
+        let now = Instant::now();
+        let overtaken = routes.answered > id;
+        if let Some(route) = routes.calls.get_mut(&id)
+            && let Some(timeout) = route.timeout
+            && route.opens_stream.is_some()
+            && !overtaken
+            && lock(&self.flow).heard_within(timeout, now)
+        {
+            // Its answer is still behind what the link is bringing in.
+            let deadline = now + timeout;
+            route.deadline = Some(deadline);
+            drop(routes);
+            self.expire_at(deadline, id);
+            return;
+        }
         let Some(route) = routes.calls.remove(&id) else {
             return;
         };
@@ -723,7 +815,10 @@ fn read_frames(
         }
         match read.read(&mut buf) {
             Ok(0) => break Error::Lost,
-            Ok(n) => decoder.push(&buf[..n]),
+            Ok(n) => {
+                lock(&inner.flow).heard(Instant::now());
+                decoder.push(&buf[..n]);
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break Error::Lost,
         }
@@ -1171,7 +1266,7 @@ mod tests {
     fn a_late_attach_reply_detaches_its_stream() {
         let (fast, mut core) = {
             let fast = ConnectOptions {
-                call_timeout: Duration::from_millis(50),
+                attach_timeout: Duration::from_millis(50),
                 ..ConnectOptions::default()
             };
             let (conn, core) = open_fake(
@@ -1190,6 +1285,47 @@ mod tests {
         );
         core.send(Frame::data(7, b"unwanted".to_vec()));
         assert_eq!(core.frame(), Frame::close(7));
+    }
+
+    #[test]
+    fn an_attach_waits_for_an_answer_still_behind_other_output() {
+        let options = ConnectOptions {
+            attach_timeout: Duration::from_millis(200),
+            ..ConnectOptions::default()
+        };
+        let reply = json!({"jsonrpc": "2.0", "id": 0, "result": hello_result()});
+        let (conn, mut core) = open_fake(reply, options);
+        let conn = conn.unwrap();
+        let mut pending = conn.attach(attach("t1"));
+        let request = core.message();
+        for _ in 0..12 {
+            core.send(Frame::data(9, b"output".to_vec()));
+            assert!(pending.wait_timeout(Duration::from_millis(50)).is_none());
+        }
+        core.reply(
+            &request["id"],
+            json!({"channel": 7, "terminal": {"address": "t1"}}),
+        );
+        assert_eq!(pending.wait().unwrap().channel(), 7);
+    }
+
+    #[test]
+    fn an_attach_the_core_answered_past_is_given_up_on() {
+        let options = ConnectOptions {
+            attach_timeout: Duration::from_millis(200),
+            ..ConnectOptions::default()
+        };
+        let reply = json!({"jsonrpc": "2.0", "id": 0, "result": hello_result()});
+        let (conn, mut core) = open_fake(reply, options);
+        let conn = conn.unwrap();
+        let attaching = conn.attach(attach("t1"));
+        core.message();
+        let later = conn.call(get("t1"));
+        let request = core.message();
+        core.reply(&request["id"], json!({"address": "t1"}));
+        later.wait().unwrap();
+        assert!(matches!(attaching.wait(), Err(Error::Timeout { .. })));
+        assert_eq!(core.message()["method"], "$/cancelRequest");
     }
 
     #[test]

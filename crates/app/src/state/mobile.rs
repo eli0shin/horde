@@ -900,8 +900,9 @@ impl State {
                     self.link.send(address, Out::Focus(false));
                 }
                 self.link.detach(address);
-                viewer.attach = Attach::Want { fresh: true };
+                viewer.want();
             }
+            viewer.retry_at = 0.0;
             viewer.focus_sent = false;
             viewer.told_grid = None;
             viewer.told_facts = None;

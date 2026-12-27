@@ -16,6 +16,7 @@ use model::{Request, Token};
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
     Connected(Option<Box<Hello>>),
+    Waiting(bool),
     Lost(String),
     Unavailable(String),
     Event(model::Event),
