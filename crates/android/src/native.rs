@@ -240,6 +240,7 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeCreate(
     this: JObject,
     folder: JString,
     device_name: JString,
+    system: JString,
     since_launch_ms: jlong,
 ) {
     logcat::install();
@@ -257,9 +258,11 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeCreate(
         .unwrap_or_else(Instant::now);
     let folder = text_of(&mut env, &folder);
     let device_name = text_of(&mut env, &device_name);
+    let system = text_of(&mut env, &system);
     let host = Host::new(
         Path::new(&folder),
         &device_name,
+        &system,
         launched,
         Arc::new(wake_from_any_thread),
     );

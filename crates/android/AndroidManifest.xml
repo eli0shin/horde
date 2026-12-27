@@ -23,6 +23,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider
+            android:name=".SharedLog"
+            android:authorities="com.eli0shin.horde.log"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service android:name=".KeepConnection" android:exported="false" android:stopWithTask="true" />
     </application>
 </manifest>

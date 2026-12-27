@@ -12,7 +12,7 @@ use super::{Effect, Host, state_of};
 
 #[derive(Serialize)]
 pub struct Screen {
-    title: &'static str,
+    title: String,
     save: Option<&'static str>,
     sections: Vec<Section>,
     size_min: f64,
@@ -24,6 +24,8 @@ pub struct Screen {
 pub struct Next {
     open: Option<Page>,
     pick_fonts: bool,
+    share: Option<PathBuf>,
+    refused: Option<String>,
     close: bool,
 }
 
@@ -43,9 +45,9 @@ impl Host {
     pub fn settings_screen(&self, page: &Page) -> Option<Screen> {
         let settings = self.state()?.mobile_settings()?;
         Some(Screen {
-            title: page.title(),
+            title: page.title().to_owned(),
             save: page.save_label(),
-            sections: sections(page, &settings),
+            sections: sections(page, &settings, &self.session.boot.log),
             size_min: SIZE_MIN,
             size_max: SIZE_MAX,
             size_step: SIZE_STEP,
@@ -56,6 +58,10 @@ impl Host {
         let mut next = Next::default();
         match act {
             Act::AddFontFiles => next.pick_fonts = true,
+            Act::ShareLog(machine) => match self.session.boot.log.share(machine.as_deref()) {
+                Ok(file) => next.share = Some(file),
+                Err(e) => next.refused = Some(e.to_string()),
+            },
             Act::Delete(name) => {
                 self.delete_machine(name);
                 next.close = true;
@@ -132,7 +138,11 @@ impl Host {
             return;
         };
         let relayed = s.model.world().machines().map(|(_, m)| m.reachable());
-        let seen = (s.mobile_machines(), relayed.collect());
+        let seen = (
+            s.mobile_machines(),
+            relayed.collect(),
+            self.session.boot.log.written(),
+        );
         if seen != self.seen {
             self.seen = seen;
             self.effects.push(Effect::SettingsChanged);

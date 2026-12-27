@@ -10,6 +10,7 @@ use herdr_proto::{Changes, Hello, Snapshot, TerminalSet};
 use crate::connection::{Canceller, ConnectOptions, Connection};
 use crate::error::Error;
 use crate::flow::Health;
+use crate::observer::{Observer, Step};
 use crate::stream::{EventItem, EventStream};
 use crate::transport::Transport;
 use crate::{Wake, no_wake};
@@ -43,6 +44,7 @@ pub struct SupervisorOptions {
     pub transport: Transport,
     pub connect: ConnectOptions,
     pub backoff: Backoff,
+    pub observer: Observer,
 }
 
 impl SupervisorOptions {
@@ -51,6 +53,7 @@ impl SupervisorOptions {
             transport,
             connect: ConnectOptions::default(),
             backoff: Backoff::default(),
+            observer: Observer::default(),
         }
     }
 }
@@ -109,6 +112,10 @@ impl Dial {
         }
     }
 
+    fn ending(&self) -> Option<String> {
+        lock(&self.opening).as_ref()?.ending()
+    }
+
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
@@ -120,6 +127,7 @@ impl Dial {
 }
 
 struct Dialed {
+    took: Duration,
     connection: Connection,
     snapshot: Snapshot,
     events: EventStream,
@@ -369,7 +377,7 @@ fn run(shared: &Arc<Shared>, options: &SupervisorOptions, updates: &mpsc::Sender
                 connect(shared, options, &dial)
             }
         };
-        match dialed.and_then(|dialed| publish(shared, dialed)) {
+        match dialed.and_then(|dialed| publish(shared, options, dialed)) {
             Ok((connection, events)) => {
                 failures = 0;
                 connection.expect_slow(slowest);
@@ -403,6 +411,13 @@ fn run(shared: &Arc<Shared>, options: &SupervisorOptions, updates: &mpsc::Sender
                     beside = ended.beside;
                     ended.error
                 };
+                let why = match connection.ending() {
+                    _ if renewed => error.for_log(),
+                    _ if ended.quiet => "it stopped answering".into(),
+                    Some(ending) => ending,
+                    None => error.for_log(),
+                };
+                options.observer.see(Step::Lost { why });
                 post(Update::Lost { generation, error });
             }
             Err(_) if lock(&shared.state).renew => failures = 0,
@@ -423,6 +438,33 @@ fn run(shared: &Arc<Shared>, options: &SupervisorOptions, updates: &mpsc::Sender
 }
 
 fn connect(shared: &Shared, options: &SupervisorOptions, dial: &Dial) -> Result<Dialed, Error> {
+    let started = Instant::now();
+    options.observer.see(Step::Connecting);
+    let dialed = open(shared, options, dial, started);
+    if let Err(error) = &dialed {
+        options.observer.see(if dial.cancelled() {
+            Step::Stopped {
+                after: started.elapsed(),
+            }
+        } else {
+            let ending = match error {
+                Error::Lost | Error::Io(_) => dial.ending(),
+                _ => None,
+            };
+            Step::Failed {
+                why: ending.unwrap_or_else(|| error.for_log()),
+            }
+        });
+    }
+    dialed
+}
+
+fn open(
+    shared: &Shared,
+    options: &SupervisorOptions,
+    dial: &Dial,
+    started: Instant,
+) -> Result<Dialed, Error> {
     let connect = ConnectOptions {
         generation: lock(&shared.state).generation + 1,
         wake: shared.wake.clone(),
@@ -439,6 +481,7 @@ fn connect(shared: &Shared, options: &SupervisorOptions, dial: &Dial) -> Result<
         .wait();
     match subscribed {
         Ok((snapshot, events)) if !dial.cancelled() => Ok(Dialed {
+            took: started.elapsed(),
             connection,
             snapshot,
             events,
@@ -451,8 +494,13 @@ fn connect(shared: &Shared, options: &SupervisorOptions, dial: &Dial) -> Result<
     }
 }
 
-fn publish(shared: &Shared, dialed: Dialed) -> Result<(Connection, EventStream), Error> {
+fn publish(
+    shared: &Shared,
+    options: &SupervisorOptions,
+    dialed: Dialed,
+) -> Result<(Connection, EventStream), Error> {
     let Dialed {
+        took,
         connection,
         snapshot,
         events,
@@ -462,12 +510,18 @@ fn publish(shared: &Shared, dialed: Dialed) -> Result<(Connection, EventStream),
     if state.stop || state.renew {
         drop(state);
         connection.close();
+        options.observer.see(Step::Stopped { after: took });
         return Err(Error::Closed);
     }
     state.refused = false;
     state.generation = connection.generation();
     state.terminals = TerminalSet::new(snapshot.seq, snapshot.terminals);
     state.connection = Some(connection.clone());
+    drop(state);
+    options.observer.see(Step::Connected {
+        peer: connection.route().map(|route| route.peer),
+        took,
+    });
     Ok((connection, events))
 }
 
@@ -477,6 +531,7 @@ fn network_changed() -> Error {
 
 struct Ended {
     error: Error,
+    quiet: bool,
     beside: Option<Beside>,
 }
 
@@ -496,14 +551,24 @@ impl Watch<'_> {
         let waiting = health != Health::Answering;
         if waiting != self.waiting {
             self.waiting = waiting;
+            self.options.observer.see(if waiting {
+                Step::Quiet
+            } else {
+                Step::Answering
+            });
             post(Update::Waiting {
                 generation: self.connection.generation(),
                 waiting,
             });
         }
         if health != Health::Gone {
-            if let Some(beside) = self.beside.take() {
+            if let Some(mut beside) = self.beside.take() {
                 beside.dial.cancel();
+                if let Some(Ok(unused)) = beside.poll() {
+                    self.options
+                        .observer
+                        .see(Step::Stopped { after: unused.took });
+                }
             }
             self.failures = 0;
             self.retry_at = None;
@@ -547,6 +612,7 @@ fn pump(
         if watch.check(post) {
             return Ended {
                 error: Error::Lost,
+                quiet: true,
                 beside: watch.beside,
             };
         }
@@ -554,6 +620,7 @@ fn pump(
             if shared.stopped() {
                 return Ended {
                     error: Error::Closed,
+                    quiet: false,
                     beside: None,
                 };
             }
@@ -598,6 +665,7 @@ fn pump(
         if let Some(error) = end {
             return Ended {
                 error,
+                quiet: false,
                 beside: watch.beside,
             };
         }
@@ -885,6 +953,68 @@ mod tests {
         assert_eq!(next_connected(&supervisor), 2);
         assert!(started.elapsed() < PROMPT, "took {:?}", started.elapsed());
         assert_eq!(*lock(&connections), 2);
+    }
+
+    fn observed(options: &mut SupervisorOptions) -> mpsc::Receiver<Step> {
+        let (tx, steps) = mpsc::channel();
+        options.observer = Observer::new(move |step| {
+            let _ = tx.send(step);
+        });
+        steps
+    }
+
+    fn next(steps: &mpsc::Receiver<Step>) -> Step {
+        steps
+            .recv_timeout(Duration::from_secs(5))
+            .expect("another step")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_observer_sees_a_connection_come_go_quiet_and_be_replaced() {
+        let (core, _) = probed_core(false);
+        let mut options = quick(core.transport());
+        let steps = observed(&mut options);
+        let supervisor = Supervisor::start(options, no_wake());
+        assert_eq!(next(&steps), Step::Connecting);
+        assert!(matches!(next(&steps), Step::Connected { .. }));
+        supervisor.network_changed();
+        assert_eq!(next(&steps), Step::Quiet);
+        assert_eq!(next(&steps), Step::Connecting);
+        let why = "it stopped answering".to_owned();
+        assert_eq!(next(&steps), Step::Lost { why });
+        assert!(matches!(next(&steps), Step::Connected { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_observer_sees_what_a_failed_connect_got_but_never_what_was_received() {
+        let core = crate::test_core::FakeCore::serve(|mut peer| {
+            peer.say(b"secret words\n");
+            peer.hold();
+        });
+        let mut options = quick(core.transport());
+        let steps = observed(&mut options);
+        let _supervisor = Supervisor::start(options, no_wake());
+        assert_eq!(next(&steps), Step::Connecting);
+        match next(&steps) {
+            Step::Failed { why } => assert_eq!(why, "it sent something Horde can't read"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(next(&steps), Step::Connecting);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_observer_sees_a_connect_stopped_before_its_answer() {
+        let core = crate::test_core::FakeCore::serve(|peer| peer.hold());
+        let mut options = quick(core.transport());
+        let steps = observed(&mut options);
+        let supervisor = Supervisor::start(options, no_wake());
+        assert_eq!(next(&steps), Step::Connecting);
+        std::thread::sleep(Duration::from_millis(100));
+        supervisor.stop();
+        assert!(matches!(next(&steps), Step::Stopped { .. }));
     }
 
     #[test]

@@ -78,7 +78,7 @@ pub struct Host {
     hardware_keyboard: bool,
     focused: bool,
     launched: Option<Instant>,
-    seen: (Vec<MachineRow>, Vec<bool>),
+    seen: (Vec<MachineRow>, Vec<bool>, u64),
     left: i64,
     network: Option<NetworkPath>,
     picking: Option<u64>,
@@ -96,8 +96,14 @@ fn state_of<'a>(
 }
 
 impl Host {
-    pub fn new(folder: &Path, device_name: &str, launched: Instant, waker: Waker) -> Host {
-        let boot = Boot::new(folder, Device::Phone, device_name);
+    pub fn new(
+        folder: &Path,
+        device_name: &str,
+        system: &str,
+        launched: Instant,
+        waker: Waker,
+    ) -> Host {
+        let boot = Boot::new(folder, Device::Phone, device_name, system);
         let (session, spec, mut state) = Session::start(boot);
         if let Some(mobile) = state.mobile.as_mut() {
             mobile.host_opens_links = true;
@@ -321,6 +327,7 @@ impl Host {
     }
 
     pub fn network(&mut self, path: NetworkPath) {
+        self.session.networks(&path);
         let before = self.network.replace(path.clone());
         if network::matters(before.as_ref(), &path)
             && let Some(layer) = &mut self.layer

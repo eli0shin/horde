@@ -20,7 +20,7 @@ use crate::error::Error;
 use crate::flow::{Flow, Health, Patience, Sent};
 use crate::pending::{Completer, Pending, pending};
 use crate::stream::{AttachStream, EventStream, StreamItem};
-use crate::transport::{Closer, Opened, StderrLog, Transport};
+use crate::transport::{Closer, Ending, Opened, StderrLog, Transport};
 use crate::{Wake, no_wake};
 
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -129,6 +129,7 @@ pub(crate) struct Inner {
     closing: AtomicBool,
     stderr: Option<StderrLog>,
     route: Option<crate::net::Route>,
+    ending: Ending,
 }
 
 #[derive(Default)]
@@ -198,6 +199,7 @@ impl Connection {
             closer,
             stderr,
             route,
+            ending,
         } = opened;
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
         let inner = Arc::new(Inner {
@@ -218,6 +220,7 @@ impl Connection {
             closing: AtomicBool::new(false),
             stderr,
             route,
+            ending,
         });
         let connection = Connection {
             handle: Arc::new(Handle {
@@ -322,6 +325,10 @@ impl Connection {
 
     pub(crate) fn route(&self) -> Option<crate::net::Route> {
         self.inner().route
+    }
+
+    pub(crate) fn ending(&self) -> Option<String> {
+        lock(&self.inner().ending).clone()
     }
 
     pub fn stderr(&self) -> String {
@@ -446,6 +453,10 @@ pub(crate) struct Canceller(Arc<Inner>);
 impl Canceller {
     pub(crate) fn cancel(&self) {
         self.0.shutdown();
+    }
+
+    pub(crate) fn ending(&self) -> Option<String> {
+        lock(&self.0.ending).clone()
     }
 }
 
@@ -957,6 +968,7 @@ mod tests {
             closer: Box::new(FakeCloser(write.clone())),
             stderr: None,
             route: None,
+            ending: Ending::default(),
         };
         let core = FakeCore {
             read: core_read,

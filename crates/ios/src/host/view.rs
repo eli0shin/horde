@@ -42,7 +42,7 @@ use herdr_frontend_mobile::boot::{self, Boot};
 use herdr_frontend_mobile::network::Path;
 use herdr_frontend_mobile::prompt::{self, Field, Typed};
 use herdr_frontend_mobile::session::{Core, Waiting};
-use herdr_frontend_mobile::settings::{self, Act, Page};
+use herdr_frontend_mobile::settings::{self, Act, Page, Section};
 use herdr_frontend_mobile::{Session, keys, session};
 
 use super::text;
@@ -77,7 +77,7 @@ pub struct Host {
     keyboard_height: f32,
     held: Option<(keys::Press, u64)>,
     scrolled: (f32, f32),
-    machines_seen: Vec<MachineRow>,
+    seen: (Vec<MachineRow>, u64),
 }
 
 impl Host {
@@ -100,8 +100,9 @@ impl Host {
             asked = true;
         }
         let machines = self.layer.runtime().state.mobile_machines();
-        if machines != self.machines_seen {
-            self.machines_seen = machines;
+        let seen = (machines, self.session.boot.log.written());
+        if seen != self.seen {
+            self.seen = seen;
             super::settings::refresh_soon();
         }
         self.keyboard();
@@ -312,6 +313,7 @@ impl Host {
     }
 
     pub fn path_reported(&mut self, path: &Path, described: &str, matters: bool) {
+        self.session.networks(path);
         self.trace.note(&format!(
             "path: satisfied {}, interfaces [{}], {described}, matters {matters}",
             path.satisfied,
@@ -456,8 +458,17 @@ impl Host {
         self.wake();
     }
 
-    pub fn settings(&self) -> Option<herdr_frontend::mobile::Settings> {
-        self.layer.runtime().state.mobile_settings()
+    pub fn settings_sections(&self, page: &Page) -> Option<Vec<Section>> {
+        let settings = self.layer.runtime().state.mobile_settings()?;
+        Some(settings::sections(page, &settings, &self.session.boot.log))
+    }
+
+    pub fn share_log(&self, machine: Option<&str>) -> Result<PathBuf, String> {
+        self.session
+            .boot
+            .log
+            .share(machine)
+            .map_err(|e| e.to_string())
     }
 
     pub fn settings_open(&self, act: &Act) -> Option<Page> {
@@ -1153,7 +1164,9 @@ impl MetalView {
         } else {
             Device::Phone
         };
-        let boot = Boot::new(&support_folder(), kind, &device.name().to_string());
+        let name = device.name().to_string();
+        let system = format!("{} {}", device.systemName(), device.systemVersion());
+        let boot = Boot::new(&support_folder(), kind, &name, &system);
         let (session, spec, state) = Session::start(boot);
         let layer_ptr = Retained::as_ptr(&layer) as *mut c_void;
         let host = unsafe {
@@ -1250,7 +1263,7 @@ impl MetalView {
             keyboard_height: 0.0,
             held: None,
             scrolled: (0.0, 0.0),
-            machines_seen: Vec::new(),
+            seen: Default::default(),
         });
         super::with_host(Host::layout);
         super::with_host(Host::hardware_keyboard_changed);

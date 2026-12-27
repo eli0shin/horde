@@ -1844,6 +1844,7 @@ dependencies = [
  "herdr-client",
  "herdr-frontend",
  "herdr-proto",
+ "libc",
  "model",
  "rune",
  "serde",

@@ -7,6 +7,9 @@ use herdr_frontend::mobile::{Line, Settings};
 use serde::{Deserialize, Serialize};
 
 use crate::Session;
+use crate::log::{Log, Shown, heading};
+
+const ENTRIES: usize = 200;
 
 const MACHINES_FOOTER: &str = if cfg!(target_os = "android") {
     "Tap a machine to connect to it."
@@ -19,6 +22,9 @@ const MACHINES_FOOTER: &str = if cfg!(target_os = "android") {
 pub enum Act {
     OpenFont,
     OpenMachines,
+    OpenLogs,
+    OpenLog(String),
+    ShareLog(Option<String>),
     PickFont(String),
     AddFontFiles,
     FinishedNotifications(bool),
@@ -109,16 +115,20 @@ pub enum Page {
     Font,
     Machines,
     Form(Option<Machine>),
+    Logs,
+    Log(String),
 }
 
 impl Page {
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self) -> &str {
         match self {
             Page::Settings => "Settings",
             Page::Font => "Font",
             Page::Machines => "Machines",
             Page::Form(None) => "Add Machine",
             Page::Form(Some(_)) => "Edit Machine",
+            Page::Logs => "Logs",
+            Page::Log(machine) => machine,
         }
     }
 
@@ -135,8 +145,50 @@ pub const SIZE_MIN: f64 = herdr_frontend::mobile::FONT_MIN as f64;
 pub const SIZE_MAX: f64 = herdr_frontend::mobile::FONT_MAX as f64;
 pub const SIZE_STEP: f64 = 0.5;
 
-pub fn sections(page: &Page, s: &Settings) -> Vec<Section> {
+fn log_sections(log: &Log, machine: Option<&str>) -> Vec<Section> {
+    let share = match machine {
+        None => "Share Logs…",
+        Some(_) => "Share Log…",
+    };
+    let mut sections = vec![Section {
+        rows: vec![Row::action(
+            share,
+            Act::ShareLog(machine.map(str::to_owned)),
+        )],
+        ..Section::default()
+    }];
+    let mut day = String::new();
+    for entry in log.shown(machine, ENTRIES) {
+        if entry.day != day {
+            day.clone_from(&entry.day);
+            sections.push(Section {
+                header: Some(heading(&day)),
+                ..Section::default()
+            });
+        }
+        if let Some(section) = sections.last_mut() {
+            section.rows.push(entry_row(entry));
+        }
+    }
+    sections
+}
+
+fn entry_row(entry: Shown) -> Row {
+    let (mut title, mut line) = (entry.what, entry.first);
+    if entry.times > 1 {
+        title.push_str(&format!(", {} times", entry.times));
+        line.push_str(&format!(" – {}", entry.last));
+    }
+    if !entry.detail.is_empty() {
+        line.push_str(&format!(" · {}", entry.detail));
+    }
+    Row::new(title, Kind::Subtitle(line))
+}
+
+pub fn sections(page: &Page, s: &Settings, log: &Log) -> Vec<Section> {
     match page {
+        Page::Logs => log_sections(log, None),
+        Page::Log(machine) => log_sections(log, Some(machine)),
         Page::Settings => vec![
             Section {
                 header: Some("Terminal".into()),
@@ -177,6 +229,14 @@ pub fn sections(page: &Page, s: &Settings) -> Vec<Section> {
                         Kind::Value(s.connected.clone().unwrap_or_default()),
                     )
                 }],
+            },
+            Section {
+                rows: vec![Row {
+                    accessory: Accessory::Disclosure,
+                    select: Some(Act::OpenLogs),
+                    ..Row::new("Logs", Kind::Plain)
+                }],
+                ..Section::default()
             },
         ],
         Page::Font => vec![
@@ -315,6 +375,14 @@ pub fn sections(page: &Page, s: &Settings) -> Vec<Section> {
             }];
             if let Some(m) = machine {
                 sections.push(Section {
+                    rows: vec![Row {
+                        accessory: Accessory::Disclosure,
+                        select: Some(Act::OpenLog(m.name.clone())),
+                        ..Row::new("Connection Log", Kind::Plain)
+                    }],
+                    ..Section::default()
+                });
+                sections.push(Section {
                     header: None,
                     footer: None,
                     rows: vec![Row {
@@ -340,6 +408,8 @@ pub fn opens(act: &Act, s: &State) -> Option<Page> {
     match act {
         Act::OpenFont => Some(Page::Font),
         Act::OpenMachines => Some(Page::Machines),
+        Act::OpenLogs => Some(Page::Logs),
+        Act::OpenLog(name) => Some(Page::Log(name.clone())),
         Act::Add => Some(Page::Form(None)),
         Act::Edit(name) => Some(Page::Form(Some(s.mobile()?.machines.get(name)?.clone()))),
         _ => None,
@@ -375,6 +445,9 @@ impl Session {
             None => s.mobile_add_machine(&name, &destination),
             Some(old) => s.mobile_edit_machine(old, &name, &destination),
         }?;
+        if let Some(old) = old {
+            self.boot.log.renamed(old, &saved.name);
+        }
         let Some(connected) = self
             .connection
             .as_mut()
@@ -389,6 +462,7 @@ impl Session {
             connected.name = saved.name;
             return Ok(None);
         }
+        connected.name.clone_from(&saved.name);
         Ok(Some(saved))
     }
 
@@ -479,6 +553,11 @@ mod tests {
         }
     }
 
+    fn log() -> Log {
+        let folder = std::env::temp_dir().join("horde-no-log");
+        Log::open(folder, "a phone", "iOS 27.2")
+    }
+
     fn titles(sections: &[Section]) -> Vec<Vec<String>> {
         sections
             .iter()
@@ -488,13 +567,14 @@ mod tests {
 
     #[test]
     fn the_settings_page_has_font_its_size_notifications_and_machines() {
-        let page = sections(&Page::Settings, &settings());
+        let page = sections(&Page::Settings, &settings(), &log());
         assert_eq!(
             titles(&page),
             [
                 vec!["Font", "Font Size"],
                 vec!["Agent Finished"],
-                vec!["Machines"]
+                vec!["Machines"],
+                vec!["Logs"]
             ]
         );
         assert_eq!(page[0].rows[0].kind, Kind::Value("SF Mono".into()));
@@ -513,11 +593,11 @@ mod tests {
 
         let folder = Folder::new("finished");
         let start = || {
-            let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+            let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
             Session::start(boot).2
         };
         let switch = |s: &State| {
-            let page = sections(&Page::Settings, &s.mobile_settings().unwrap());
+            let page = sections(&Page::Settings, &s.mobile_settings().unwrap(), &log());
             let row = page[1].rows[0].clone();
             (row.accessory, row.select.unwrap())
         };
@@ -535,7 +615,7 @@ mod tests {
 
     #[test]
     fn the_font_page_checks_the_font_in_use_and_adds_from_files() {
-        let page = sections(&Page::Font, &settings());
+        let page = sections(&Page::Font, &settings(), &log());
         assert_eq!(
             titles(&page),
             [vec!["Operator Mono", "SF Mono"], vec!["Add from Files…"]]
@@ -550,7 +630,7 @@ mod tests {
 
     #[test]
     fn the_machines_page_connects_edits_deletes_and_adds_and_lists_what_the_core_relays() {
-        let page = sections(&Page::Machines, &settings());
+        let page = sections(&Page::Machines, &settings(), &log());
         assert_eq!(
             titles(&page),
             [
@@ -578,6 +658,53 @@ mod tests {
     }
 
     #[test]
+    fn a_log_has_a_heading_for_each_day_and_its_newest_entry_first() {
+        let folder = Folder::new("log-page");
+        let old = "2001-02-03 04:05:06.000 -05:00\tomarchy\tConnected to omarchy\t\n";
+        std::fs::write(folder.0.join("horde.log"), old).unwrap();
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
+        for _ in 0..3 {
+            log.machine("omarchy", "Couldn't connect to omarchy", "no answer");
+        }
+        log.machine("devbox", "Connected to devbox", "eli@devbox");
+        log.app("Horde went to the background", "");
+        let page = sections(&Page::Logs, &settings(), &log);
+        assert_eq!(
+            titles(&page),
+            [
+                vec!["Share Logs…"],
+                vec![
+                    "Horde went to the background",
+                    "Connected to devbox",
+                    "Couldn't connect to omarchy, 3 times"
+                ],
+                vec!["Connected to omarchy"]
+            ]
+        );
+        assert_eq!(page[1].header.as_deref(), Some("Today"));
+        assert_eq!(page[2].header.as_deref(), Some("February 3"));
+        assert_eq!(page[2].rows[0].kind, Kind::Subtitle("04:05:06".into()));
+        let Kind::Subtitle(line) = &page[1].rows[1].kind else {
+            panic!("{:?}", page[1].rows[1]);
+        };
+        assert!(line.ends_with(" · eli@devbox"), "{line}");
+        assert!(page[1].rows.iter().all(|row| row.select.is_none()));
+
+        let page = Page::Log("devbox".into());
+        assert_eq!(page.title(), "devbox");
+        let page = sections(&page, &settings(), &log);
+        assert_eq!(
+            titles(&page),
+            [
+                vec!["Share Log…"],
+                vec!["Horde went to the background", "Connected to devbox"]
+            ]
+        );
+        let share = Act::ShareLog(Some("devbox".into()));
+        assert_eq!(page[0].rows[0].select, Some(share));
+    }
+
+    #[test]
     fn the_form_edits_every_part_of_a_machine_and_deletes_it() {
         let machine = Machine {
             name: "devbox".into(),
@@ -587,10 +714,14 @@ mod tests {
             host_key: None,
             command: None,
         };
-        let page = sections(&Page::Form(Some(machine)), &settings());
+        let page = sections(&Page::Form(Some(machine)), &settings(), &log());
         assert_eq!(
             titles(&page),
-            [vec!["Name", "User", "Host", "Port"], vec!["Delete Machine"]]
+            [
+                vec!["Name", "User", "Host", "Port"],
+                vec!["Connection Log"],
+                vec!["Delete Machine"]
+            ]
         );
         let text = |i: usize| match &page[0].rows[i].kind {
             Kind::Field { text, .. } => text.clone(),
@@ -605,8 +736,9 @@ mod tests {
                 "2222".into()
             )
         );
-        assert!(page[1].rows[0].destructive);
-        assert_eq!(sections(&Page::Form(None), &settings()).len(), 1);
+        assert_eq!(page[1].rows[0].select, Some(Act::OpenLog("devbox".into())));
+        assert!(page[2].rows[0].destructive);
+        assert_eq!(sections(&Page::Form(None), &settings(), &log()).len(), 1);
     }
 
     #[test]
@@ -671,14 +803,17 @@ mod tests {
         machines.last = Some("MacBook".into());
         std::fs::create_dir_all(folder.0.join("state")).unwrap();
         std::fs::write(folder.0.join("state/machines.json"), machines.to_json()).unwrap();
-        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
         let (mut session, _, mut state) = Session::start(boot);
         let fields = |name: &str, port: &str| [name, "eli", "127.0.0.1", port].map(String::from);
 
         let added = session.save_machine(&mut state, None, &fields("devbox", "2"));
         assert_eq!(added, Ok(None));
+        session.boot.log.let_go("MacBook", "");
         let renamed = session.save_machine(&mut state, Some("MacBook"), &fields("Laptop", "1"));
         assert_eq!(renamed, Ok(None));
+        let log = session.boot.log.entries(Some("Laptop"));
+        assert!(log.iter().any(|e| e.what == "Let go of MacBook"));
         let moved = session
             .save_machine(&mut state, Some("Laptop"), &fields("Laptop", "3"))
             .unwrap();
@@ -690,7 +825,9 @@ mod tests {
         );
 
         assert_eq!(
-            opens(&Act::Edit("devbox".into()), &state).map(|p| p.title()),
+            opens(&Act::Edit("devbox".into()), &state)
+                .as_ref()
+                .map(Page::title),
             Some("Edit Machine")
         );
         assert!(!session.delete_machine(&mut state, "devbox"));
@@ -711,7 +848,7 @@ mod tests {
         saved.last = Some("MacBook".into());
         std::fs::create_dir_all(folder.0.join("state")).unwrap();
         std::fs::write(folder.0.join("state/machines.json"), saved.to_json()).unwrap();
-        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
         let home = boot.home.clone();
         let (_session, _, mut state) = Session::start(boot);
 

@@ -31,6 +31,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -243,6 +244,12 @@ final class SettingsScreen extends Dialog {
             }
             if (next.getBoolean("pick_fonts")) {
                 screens.pickFonts();
+            }
+            if (!next.isNull("share")) {
+                screens.share(new File(next.getString("share")));
+            }
+            if (!next.isNull("refused")) {
+                screens.alert("Can't share the log", next.getString("refused"));
             }
             if (next.getBoolean("close")) {
                 dismiss();

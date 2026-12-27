@@ -117,6 +117,7 @@ impl HcCommand {
             closer: Box::new(ChildCloser(Some(child))),
             stderr: Some(stderr),
             route: None,
+            ending: Ending::default(),
         })
     }
 }
@@ -148,6 +149,7 @@ impl Transport {
                     closer: Box::new(SocketCloser(stream)),
                     stderr: None,
                     route: None,
+                    ending: Ending::default(),
                 })
             }
         }
@@ -160,7 +162,11 @@ pub(crate) struct Opened {
     pub closer: Box<dyn Closer>,
     pub stderr: Option<StderrLog>,
     pub route: Option<crate::net::Route>,
+    pub ending: Ending,
 }
+
+/// Why the transport ended, once it has and knows.
+pub(crate) type Ending = Arc<Mutex<Option<String>>>;
 
 pub(crate) trait Closer: Send {
     fn close(&mut self);

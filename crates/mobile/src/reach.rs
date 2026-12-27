@@ -9,11 +9,14 @@ use model::{Carried, Place};
 use rune::{Runtime, Waker};
 
 use crate::boot::{Boot, Connection};
+use crate::log::{Log, span};
 use crate::session::{Session, Waiting};
 
 /// The chosen machine is back sooner than this from any drop it recovers from
 /// (`docs/research/durable-transport.md` §10).
 pub const PATIENCE: Duration = Duration::from_secs(5);
+
+const GONE: &str = "It was edited or deleted";
 
 const FINDS_ITS_PLACE: Duration = Duration::from_secs(2);
 
@@ -60,6 +63,14 @@ impl Drop for Try {
     }
 }
 
+impl Try {
+    fn connected(&self) -> bool {
+        self.dialed
+            .as_ref()
+            .is_some_and(|(_, link)| link.connected())
+    }
+}
+
 struct Next {
     machine: Machine,
     by: Instant,
@@ -74,6 +85,14 @@ impl Drop for Next {
     }
 }
 
+impl Next {
+    fn connected(&self) -> bool {
+        self.loading
+            .as_ref()
+            .is_some_and(|(_, state)| state.status == Status::Connected)
+    }
+}
+
 struct Moved {
     from: u64,
     to: u64,
@@ -81,7 +100,12 @@ struct Moved {
 }
 
 impl Reach {
-    pub(crate) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self, log: &Log, why: &str) {
+        let tried = self.tries.iter().filter(|t| t.connected());
+        let next = self.next.iter().filter(|n| n.connected());
+        for machine in tried.map(|t| &t.machine).chain(next.map(|n| &n.machine)) {
+            log.let_go(&machine.name, why);
+        }
         self.since = None;
         self.tries.clear();
         self.refused.clear();
@@ -119,7 +143,11 @@ impl Reach {
             if answered_no {
                 refused.push(t.machine.clone());
             }
-            !answered_no && others.contains(&t.machine)
+            let gone = !others.contains(&t.machine);
+            if gone && t.connected() {
+                boot.log.let_go(&t.machine.name, GONE);
+            }
+            !answered_no && !gone
         });
         for machine in others {
             let known = self.tries.iter().any(|t| t.machine == machine);
@@ -140,7 +168,7 @@ impl Reach {
 
 impl Session {
     pub fn network_changed(&mut self, state: &mut State) {
-        self.reach.stop();
+        self.reach.stop(&self.boot.log, "The network changed");
         state.network_changed();
     }
 
@@ -159,11 +187,13 @@ impl Session {
     fn try_others(&mut self, rt: &mut Runtime<State>, now: Instant, waker: &Waker) -> Reached {
         let connection = self.connection.as_ref().filter(|_| !self.away());
         let Some(chosen) = connection.map(|c| c.machine.name.clone()) else {
-            self.reach.stop();
+            self.reach
+                .stop(&self.boot.log, "Horde has no machine to stand in for");
             return Reached::default();
         };
         if rt.state.answered() || rt.state.refused() {
-            self.reach.stop();
+            self.reach
+                .stop(&self.boot.log, "The chosen machine answered");
             return Reached::default();
         }
         let since = *self.reach.since.get_or_insert(now);
@@ -182,7 +212,13 @@ impl Session {
                 .collect()
         });
         let next = self.reach.next.take();
-        self.reach.next = next.filter(|n| others.contains(&n.machine));
+        self.reach.next = next.filter(|n| {
+            let kept = others.contains(&n.machine);
+            if !kept && n.connected() {
+                self.boot.log.let_go(&n.machine.name, GONE);
+            }
+            kept
+        });
         self.reach.try_all(&self.boot, others, waker);
         if self.reach.next.is_none() {
             self.reach.next = self.load_first(rt, now, waker);
@@ -199,7 +235,7 @@ impl Session {
         let dropped = matches!(state.status, Status::Down(_)) || now >= next.by && !loaded;
         let carried = rt.state.model.carried_to(&state.model);
         if let Some(carried) = carried.filter(|_| loaded) {
-            self.go_over(rt, next, place.as_ref(), carried);
+            self.go_over(rt, next, place.as_ref(), carried, now - since);
             return Reached {
                 switched: true,
                 wake_after: None,
@@ -208,6 +244,10 @@ impl Session {
         let left = next.by.saturating_duration_since(now);
         if !dropped {
             self.reach.next = Some(next);
+        } else if next.connected() {
+            self.boot
+                .log
+                .let_go(&next.machine.name, "It stopped answering");
         }
         Reached {
             switched: false,
@@ -220,8 +260,7 @@ impl Session {
     }
 
     fn load_first(&mut self, rt: &Runtime<State>, now: Instant, waker: &Waker) -> Option<Next> {
-        let connected = |t: &Try| t.dialed.as_ref().is_some_and(|(_, link)| link.connected());
-        let first = self.reach.tries.iter().position(connected)?;
+        let first = self.reach.tries.iter().position(Try::connected)?;
         let mut first = self.reach.tries.remove(first);
         let (connection, link) = first.dialed.take()?;
         let machine = first.machine.clone();
@@ -244,15 +283,24 @@ impl Session {
         mut next: Next,
         place: Option<&Place>,
         carried: Carried,
+        waited: Duration,
     ) {
         let Some((connection, mut state)) = next.loading.take() else {
             return;
         };
         let terminals = state.take_over(&mut rt.state, place, carried);
         rt.state = *state;
+        let (log, new) = (&self.boot.log, &connection.machine.name);
+        if let Some(Connection { machine: old, .. }) = &self.connection {
+            let (old, waited) = (&old.name, span(waited));
+            let why = format!("It was out of reach for {waited}, and {new} answered");
+            log.let_go(old, &why);
+            let why = format!("{old} was out of reach for {waited}");
+            log.machine(new, &format!("Horde switched to {new}"), &why);
+        }
+        self.reach.stop(log, "Another machine answered first");
         self.connection = Some(connection);
         self.era += 1;
-        self.reach.stop();
         self.reach.moved = Some(Moved {
             from: self.era - 1,
             to: self.era,

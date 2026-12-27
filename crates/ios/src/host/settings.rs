@@ -3,18 +3,19 @@ use std::cell::RefCell;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
-use objc2_foundation::{NSIndexPath, NSInteger, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSIndexPath, NSInteger, NSObjectProtocol, NSString, NSURL};
 use objc2_ui_kit::{
-    NSIndexPathUIKitAdditions, UIAlertAction, UIAlertActionStyle, UIAlertController,
-    UIAlertControllerStyle, UIColor, UIControlEvents, UIImage, UIModalPresentationStyle,
-    UINavigationController, UIResponder, UIScrollViewDelegate, UIStepper, UISwitch, UITableView,
-    UITableViewCell, UITableViewCellAccessoryType, UITableViewCellEditingStyle,
-    UITableViewCellStyle, UITableViewController, UITableViewDataSource, UITableViewDelegate,
-    UITableViewStyle, UITextField, UITextFieldViewMode, UIUserInterfaceStyle, UIViewController,
+    NSIndexPathUIKitAdditions, UIActivityViewController, UIAlertAction, UIAlertActionStyle,
+    UIAlertController, UIAlertControllerStyle, UIColor, UIControlEvents, UIImage,
+    UIModalPresentationStyle, UINavigationController, UIResponder, UIScrollViewDelegate, UIStepper,
+    UISwitch, UITableView, UITableViewCell, UITableViewCellAccessoryType,
+    UITableViewCellEditingStyle, UITableViewCellStyle, UITableViewController,
+    UITableViewDataSource, UITableViewDelegate, UITableViewStyle, UITextField, UITextFieldViewMode,
+    UIUserInterfaceStyle, UIViewController,
 };
 
 use herdr_frontend_mobile::settings::{
-    Accessory, Act, Dot, Kind, Page, Row, SIZE_MAX, SIZE_MIN, SIZE_STEP, Section, sections,
+    Accessory, Act, Dot, Kind, Page, Row, SIZE_MAX, SIZE_MIN, SIZE_STEP, Section,
 };
 
 thread_local! {
@@ -166,7 +167,7 @@ define_class!(
 
 impl Page_ {
     pub fn new(mtm: MainThreadMarker, page: Page) -> Retained<Page_> {
-        let title = page.title();
+        let title = page.title().to_owned();
         let save = page.save_label();
         let adding = matches!(page, Page::Form(None));
         let settings = matches!(page, Page::Settings);
@@ -178,7 +179,7 @@ impl Page_ {
         let this: Retained<Page_> =
             unsafe { msg_send![super(this), initWithStyle: UITableViewStyle::InsetGrouped] };
         let item = this.navigationItem();
-        item.setTitle(Some(&NSString::from_str(title)));
+        item.setTitle(Some(&NSString::from_str(&title)));
         let button = |title: &str, action, done: bool| -> Retained<objc2_ui_kit::UIBarButtonItem> {
             unsafe {
                 msg_send![
@@ -228,10 +229,13 @@ impl Page_ {
         if form && !self.ivars().sections.borrow().is_empty() {
             return;
         }
-        let Some(settings) = super::ask_host(|host| host.settings()).flatten() else {
+        let page = self.ivars().page.borrow().clone();
+        let Some(sections) = super::ask_host(|host| host.settings_sections(&page)).flatten() else {
             return;
         };
-        let sections = sections(&self.ivars().page.borrow(), &settings);
+        if sections == *self.ivars().sections.borrow() {
+            return;
+        }
         *self.ivars().sections.borrow_mut() = sections;
         if let Some(table) = self.tableView() {
             table.reloadData();
@@ -288,6 +292,19 @@ impl Page_ {
                 cell.setSelectionStyle(objc2_ui_kit::UITableViewCellSelectionStyle::None);
             }
             Kind::Plain => {}
+        }
+        if row.select.is_none() && matches!(*self.ivars().page.borrow(), Page::Logs | Page::Log(_))
+        {
+            cell.setSelectionStyle(objc2_ui_kit::UITableViewCellSelectionStyle::None);
+            for label in [cell.textLabel(), cell.detailTextLabel()]
+                .into_iter()
+                .flatten()
+            {
+                label.setNumberOfLines(0);
+            }
+            if let Some(detail) = cell.detailTextLabel() {
+                unsafe { detail.setTextColor(Some(&UIColor::secondaryLabelColor())) };
+            }
         }
         match &row.accessory {
             Accessory::None => {}
@@ -372,9 +389,21 @@ impl Page_ {
 
     fn perform(&self, act: Act) {
         match act {
-            Act::OpenFont | Act::OpenMachines | Act::Add | Act::Edit(_) => {
+            Act::OpenFont
+            | Act::OpenMachines
+            | Act::OpenLogs
+            | Act::OpenLog(_)
+            | Act::Add
+            | Act::Edit(_) => {
                 if let Some(page) = super::ask_host(|host| host.settings_open(&act)).flatten() {
                     self.push(page);
+                }
+            }
+            Act::ShareLog(machine) => {
+                match super::ask_host(|host| host.share_log(machine.as_deref())) {
+                    Some(Ok(file)) => self.share(&file),
+                    Some(Err(why)) => self.alert("Can't share the log", &why),
+                    None => {}
                 }
             }
             Act::AddFontFiles => {
@@ -394,6 +423,28 @@ impl Page_ {
                 refresh();
             }
         }
+    }
+
+    fn share(&self, file: &std::path::Path) {
+        let Some(url) = NSURL::from_file_path(file) else {
+            return;
+        };
+        let items = NSArray::<AnyObject>::from_retained_slice(&[url.into()]);
+        let sheet = unsafe {
+            UIActivityViewController::initWithActivityItems_applicationActivities(
+                UIActivityViewController::alloc(self.mtm()),
+                &items,
+                None,
+            )
+        };
+        if let (Some(popover), Some(table)) =
+            (sheet.popoverPresentationController(), self.tableView())
+        {
+            let row = NSIndexPath::indexPathForRow_inSection(0, 0);
+            popover.setSourceRect(table.rectForRowAtIndexPath(&row));
+            popover.setSourceView(Some(&table));
+        }
+        self.presentViewController_animated_completion(&sheet, true, None);
     }
 
     fn alert(&self, title: &str, message: &str) {
