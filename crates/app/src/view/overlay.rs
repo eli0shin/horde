@@ -41,7 +41,7 @@ pub fn frame(s: &State, key: &str, place: Place, body: El) -> El {
 }
 
 pub fn frame_closing(s: &State, key: &str, place: Place, body: El, close: Action) -> El {
-    frame_beside(s, key, place, body, close, [0.0; 3])
+    frame_beside(s, key, place, body, close, [0.0; 3], false)
 }
 
 /// `clear` is what the scrim leaves uncovered, `[right, bottom, left]`.
@@ -52,6 +52,7 @@ pub fn frame_beside(
     body: El,
     close: Action,
     [right, bottom, left]: [f32; 3],
+    keeps_focus: bool,
 ) -> El {
     let c = &s.chrome;
     let (vw, vh) = s.view_size();
@@ -72,6 +73,7 @@ pub fn frame_beside(
         .shadow(8.0, 28.0, Color::BLACK.alpha(0.45))
         .clip_soft(8.0)
         .focusable(true)
+        .preserve_focus_on_press(keeps_focus)
         .on_press(|_: &mut State| {})
         .child(body);
     let again = close.clone();

@@ -180,7 +180,9 @@ pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                 let keys = crate::mobile::view::keys_clear(s, cx);
                 let body = questions::view(s, cx);
                 let close = model::Action::Popup(model::PopupAction::Close);
-                return Some(overlay::frame_beside(s, key, place, body, close, keys));
+                return Some(overlay::frame_beside(
+                    s, key, place, body, close, keys, true,
+                ));
             }
             _ => return None,
         },

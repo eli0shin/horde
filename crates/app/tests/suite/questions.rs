@@ -5,7 +5,7 @@ use herdr_frontend::link::Fake;
 use herdr_frontend::{SIZE, State, app};
 use model::{Mode, Popup, PopupState, Request};
 use rune::clipboard::memory;
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
 const CONTEXT: &str =
     "Worker 047 found that **#21** needs a rebase.\n\n- CI is green\n- the release is cut tomorrow";
@@ -1041,4 +1041,157 @@ fn copy_mode_scrolls_the_context_to_its_cursor() {
     );
     shifted(&mut rt, 'M');
     assert!(row(&rt) > top && row(&rt) < bottom, "M its middle");
+}
+
+fn press_at(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
+    rt.pointer_move(x, y);
+    frames(rt, 1);
+    rt.pointer_down(x, y);
+    frames(rt, 1);
+    rt.pointer_up(x, y);
+    rt.state.settle();
+    frames(rt, 2);
+}
+
+fn draft(rt: &Runtime<State>, id: &str) -> String {
+    rt.state.model.questions().draft(&key_of(id)).to_owned()
+}
+
+#[test]
+fn clicking_a_question_types_on_in_its_own_draft() {
+    let (mut rt, fake) = runtime();
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
+    );
+    open(&mut rt);
+    type_text(&mut rt, "may");
+
+    click(&mut rt, &row("q2"));
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    type_text(&mut rt, "keep");
+    assert_eq!(draft(&rt, "q2"), "keep");
+
+    click(&mut rt, &format!("{}/question", row("q1")));
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
+    assert_eq!(rt.state.answer.text, "may", "q1's own draft");
+    type_text(&mut rt, "be");
+    assert_eq!(draft(&rt, "q1"), "maybe");
+
+    click(&mut rt, &row("q1"));
+    type_text(&mut rt, "!");
+    assert_eq!(draft(&rt, "q1"), "maybe!", "the row already shown");
+
+    click(&mut rt, &format!("{}/draft", row("q2")));
+    type_text(&mut rt, " it");
+    assert_eq!(draft(&rt, "q2"), "keep it");
+    assert_eq!(draft(&rt, "q1"), "maybe!");
+
+    plain(&mut rt, Key::Enter);
+    assert_eq!(answers(&fake), [("q2".into(), "keep it".into())]);
+}
+
+#[test]
+fn clicking_anything_else_in_the_popup_leaves_the_keyboard_in_the_answer() {
+    let (mut rt, fake) = runtime();
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
+    );
+    open(&mut rt);
+    rt.state.toasts.shown.clear();
+    frames(&mut rt, 10);
+    let rect = |key: &str| element(&rt, key).unwrap_or_else(|| panic!("no {key}")).rect;
+    let middle = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
+    let popup = rect("questions-popup");
+    let list = rect("question-rows");
+    let context = rect("question-context");
+    let answer = rect("answer");
+    let group = rt.find("qg-t12/name").expect("the group's name");
+    let line = context_line(&rt, "CI is green");
+    let places = [
+        ("the title", middle(rect("questions-title"))),
+        ("the count", middle(rect("questions-count"))),
+        ("above the title", (popup[0] + 200.0, popup[1] + 6.0)),
+        ("the session's name", group),
+        ("beside the rows", (list[0] + 2.0, list[1] + list[3] - 10.0)),
+        (
+            "the line under the list",
+            (popup[0] + 200.0, list[1] + list[3] + 6.5),
+        ),
+        ("the context's text", (line[0] + 5.0, line[1] + 5.0)),
+        ("the context's edge", (context[0] + 4.0, context[1] + 4.0)),
+        ("the answer box's edge", (answer[0] + 3.0, answer[1] + 3.0)),
+        (
+            "under the answer",
+            (popup[0] + 200.0, answer[1] + answer[3] + 6.0),
+        ),
+        (
+            "the popup's border",
+            (popup[0] + 0.4, popup[1] + popup[3] / 2.0),
+        ),
+    ];
+    let mut typed = String::new();
+    for (i, (place, at)) in places.into_iter().enumerate() {
+        press_at(&mut rt, at);
+        assert!(showing(&rt), "{place} leaves the popup open");
+        assert_eq!(shown(&rt).as_deref(), Some("q1"), "{place}");
+        let letter = char::from(b'a' + i as u8);
+        type_text(&mut rt, &letter.to_string());
+        typed.push(letter);
+        assert_eq!(draft(&rt, "q1"), typed, "typed after clicking {place}");
+    }
+}
+
+#[test]
+fn scrolling_the_questions_and_clicking_one_types_in_it() {
+    let (mut rt, fake) = runtime();
+    let ids: Vec<String> = (1..=12).map(|i| format!("q{i}")).collect();
+    let questions: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "Merge it?")).collect();
+    ask(&mut rt, &fake, &questions);
+    open(&mut rt);
+    let list = element(&rt, "question-rows").unwrap().rect;
+    let (x, y) = (list[0] + list[2] / 2.0, list[1] + list[3] / 2.0);
+    let top = element(&rt, &row("q1")).unwrap().rect[1];
+    rt.pointer_move(x, y);
+    rt.wheel_event(WheelEvent::new(0.0, -200.0).at(x, y).precise(true));
+    frames(&mut rt, 10);
+    assert!(
+        element(&rt, &row("q1")).unwrap().rect[1] < top - 50.0,
+        "the list scrolled"
+    );
+    press_at(&mut rt, (x, y));
+    let picked = shown(&rt).expect("a question");
+    assert_ne!(picked, "q1");
+    type_text(&mut rt, "yes");
+    assert_eq!(draft(&rt, &picked), "yes");
+}
+
+#[test]
+fn clicking_another_questions_toast_over_the_popup_types_in_that_question() {
+    let (mut rt, fake) = runtime();
+    ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+    open(&mut rt);
+    type_text(&mut rt, "maybe");
+    ask(
+        &mut rt,
+        &fake,
+        &[("q1", "Merge #21?"), ("q2", "Drop the job?")],
+    );
+    let id = rt
+        .state
+        .toasts
+        .shown
+        .iter()
+        .find(|t| t.toast.body == "Drop the job?")
+        .expect("a toast for q2")
+        .id;
+    click(&mut rt, &format!("toast-{id}"));
+    assert!(showing(&rt));
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    type_text(&mut rt, "yes");
+    assert_eq!(draft(&rt, "q2"), "yes");
+    assert_eq!(draft(&rt, "q1"), "maybe");
 }
