@@ -513,7 +513,7 @@ fn what_goes_with_a_key_is_in_the_keys_own_write() {
     terminal.key_with(key(GHOSTTY_KEY_ESCAPE, Mods::NONE), "?");
     assert_eq!(next_output(&terminal), Output::Input(b"?\x1b".to_vec()));
     terminal.key_with(key(GHOSTTY_KEY_CONTROL_LEFT, Mods::CTRL), "?");
-    assert_eq!(next_output(&terminal), Output::Reply(b"?".to_vec()));
+    assert_eq!(next_output(&terminal), Output::Automatic(b"?".to_vec()));
 }
 
 fn spawn_urgent(config: Config) -> (Terminal, Receiver<bool>) {

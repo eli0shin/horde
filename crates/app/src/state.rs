@@ -1940,7 +1940,7 @@ impl State {
         changed |= self.keep_viewers();
         changed |= self.fit(now);
         changed |= self.drain_terminals();
-        self.wake_to_ask();
+        self.ask_owed();
         changed |= self.place_grids();
         changed |= self.refresh_agents(now);
         if crate::spinners::became_ready() {
@@ -2187,6 +2187,7 @@ impl State {
                     Ok(attachment) => {
                         viewer.attach = Attach::Attached;
                         viewer.runs(attachment.terminal.pid);
+                        viewer.asking.attached(&viewer.held);
                         viewer.automatic_input = attachment.caps.automatic_input;
                         viewer.refusals = 0;
                     }
@@ -2199,7 +2200,6 @@ impl State {
                 viewer.told_grid = None;
                 viewer.taken.clear();
                 viewer.focus_sent = false;
-                viewer.asking.forget();
                 if self.in_use.as_deref() == Some(address.as_str()) {
                     self.in_use = None;
                 }
@@ -2546,11 +2546,8 @@ impl State {
         {
             self.link.send(&address, Out::Focus(true));
             viewer.focus_sent = true;
-            let may_ask = viewer.asking.may_ask(now);
+            viewer.asking.owe();
             self.own(&address);
-            if may_ask {
-                self.ask_prompt_of(&address);
-            }
         }
         false
     }
@@ -2603,7 +2600,8 @@ impl State {
             .filter(|(_, v)| v.attach == Attach::Attached && !waiting && !v.held.is_empty())
             .map(|(a, v)| (a.clone(), std::mem::take(&mut v.held)))
             .collect();
-        for (address, inputs) in ready {
+        for (address, mut inputs) in ready {
+            self.release_questions(&address, &mut inputs);
             for bytes in inputs {
                 self.send_data(&address, bytes);
             }
@@ -2645,8 +2643,13 @@ impl State {
                         Output::Reply(_) if attached => {
                             outputs.push((viewer.address.clone(), output))
                         }
-                        Output::Input(_) | Output::Mouse { .. } if attached && !waiting => {
+                        Output::Input(_) | Output::Automatic(_) | Output::Mouse { .. }
+                            if attached && !waiting =>
+                        {
                             outputs.push((viewer.address.clone(), output))
+                        }
+                        Output::Automatic(bytes) if attached => {
+                            holds.push((viewer.address.clone(), bytes, None));
                         }
                         Output::Input(bytes) if attached || viewer.unattached() => {
                             holds.push((viewer.address.clone(), bytes, None));
@@ -2668,10 +2671,14 @@ impl State {
                     viewer.pressed.retain(|b| Some(*b) != lifted);
                 }
             }
-            let sent = outputs.iter().any(|(_, o)| !matches!(o, Output::Reply(_)));
+            let sent = outputs
+                .iter()
+                .any(|(_, o)| !matches!(o, Output::Reply(_) | Output::Automatic(_)));
             for (address, output) in outputs {
                 match output {
-                    Output::Reply(bytes) => self.send_reply(&address, bytes),
+                    Output::Reply(bytes) | Output::Automatic(bytes) => {
+                        self.send_reply(&address, bytes);
+                    }
                     Output::Input(bytes) => {
                         self.send_data(&address, bytes);
                         typed_into.push(address);

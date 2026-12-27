@@ -41,6 +41,8 @@ pub const ANSWER_WITHIN: Duration = Duration::from_millis(100);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     Reply(Vec<u8>),
+    /// From [`Terminal::automatic`]: unlike a reply, it goes behind the input before it.
+    Automatic(Vec<u8>),
     Input(Vec<u8>),
     Mouse {
         action: MouseAction,
@@ -601,7 +603,7 @@ impl Worker {
             Request::KeyWith(event, automatic) => {
                 let bytes = self.encode(&event);
                 if bytes.is_empty() {
-                    self.out(Output::Reply(automatic));
+                    self.out(Output::Automatic(automatic));
                     false
                 } else if bytes == b"\x1b" {
                     // Behind a bare escape, the sequence would read as alt and a key.
@@ -636,7 +638,7 @@ impl Worker {
             }
             Request::Automatic(bytes) => {
                 self.flush();
-                self.out(Output::Reply(bytes));
+                self.out(Output::Automatic(bytes));
                 false
             }
             Request::Select(event) => {

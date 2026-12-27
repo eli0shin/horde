@@ -1,7 +1,7 @@
 use rune::{Key, KeyEvent};
 use terminal::Prompt;
 
-use super::{State, wall_ms};
+use super::{Attach, State, Viewer, wall_ms};
 
 pub(super) struct Prompts {
     question: u32,
@@ -19,12 +19,19 @@ struct Asked {
 /// Any key but a plain letter may hand the terminal to a shell or an editor, which takes a question
 /// as typing. So a question goes in that key's own write, where the program still reads it, and no
 /// other goes until it's answered. A key sent before then has none, and nothing is asked until the
-/// program has had time to say it's gone.
+/// program has had time to say it's gone. While what's typed is held for a connection that isn't
+/// answering, that time hasn't started.
 #[derive(Default)]
 pub(super) struct Asking {
     asked: Option<Asked>,
     /// When the last key that went without a question did.
     unasked: Option<f64>,
+    /// When a repaint may have left out the answer to `asked`.
+    doubted: Option<f64>,
+    /// The program's text has to be asked for: nothing it said still counts.
+    owed: bool,
+    /// Goes up whenever what the program said before stops counting.
+    era: u64,
     /// The last question sent, timed even once `asked` is forgotten.
     timed: Option<(u32, f64)>,
     trip: Option<Trip>,
@@ -42,27 +49,78 @@ const MARGIN: f64 = 0.5;
 const SLOWEST: f64 = 2.0;
 
 impl Asking {
-    pub(super) fn forget(&mut self) {
-        self.asked = None;
-        self.unasked = None;
-        self.timed = None;
+    pub(super) fn owe(&mut self) {
+        self.owed = true;
+    }
+
+    /// Nothing sent on the connection before is still on its way. `held` hasn't been sent.
+    pub(super) fn attached(&mut self, held: &[Vec<u8>]) {
+        if !self.asked_in(held) {
+            self.asked = None;
+            self.timed = None;
+        }
+        if held.is_empty() {
+            self.unasked = None;
+        }
+        self.doubted = None;
+        self.owed = true;
+        self.era += 1;
+    }
+
+    fn released(&mut self, held: &[Vec<u8>], now: f64) {
+        self.unasked = self.unasked.map(|_| now);
+        if self.asked_in(held) {
+            self.doubted = None;
+            self.timed = self.timed.map(|(question, _)| (question, now));
+        }
+    }
+
+    fn repainted(&mut self, now: f64) {
+        if self.asked.as_ref().is_some_and(|asked| !asked.answered) {
+            self.doubted = Some(now);
+        } else {
+            self.asked = None;
+        }
+        self.owed = true;
+        self.era += 1;
+    }
+
+    fn asked_in(&self, held: &[Vec<u8>]) -> bool {
+        self.asked.as_ref().is_some_and(|asked| {
+            let question = Prompt::question(asked.question);
+            held.iter()
+                .any(|bytes| bytes.windows(question.len()).any(|part| part == question))
+        })
+    }
+
+    fn unanswered(&self) -> bool {
+        self.asked.as_ref().is_some_and(|asked| !asked.answered)
     }
 
     fn waits_until(&self) -> Option<f64> {
-        let at = self.unasked?;
+        let doubted = self.doubted.map(|at| self.settles(at));
+        let unasked = self.unasked.map(|at| self.settles(at));
+        doubted.into_iter().chain(unasked).reduce(f64::max)
+    }
+
+    /// When what a key sent at `at` did has shown.
+    fn settles(&self, at: f64) -> f64 {
         let trip = self.trip.map_or(UNMEASURED, |t| t.answered - t.asked);
         let until = at + trip.min(SLOWEST) + trip.clamp(MARGIN, SLOWEST);
-        // What a key did shows as long after the answer as the key went after the question.
+        // It shows as long after the answer as the key went after the question.
         let shows = self
             .trip
             .filter(|t| at < t.answered)
             .map(|t| t.answered + (at - t.asked).clamp(0.0, 2.0 * SLOWEST) + MARGIN);
-        Some(shows.map_or(until, |shows| until.max(shows)))
+        shows.map_or(until, |shows| until.max(shows))
     }
 
-    pub(super) fn may_ask(&self, now: f64) -> bool {
-        self.asked.as_ref().is_none_or(|asked| asked.answered)
-            && self.waits_until().is_none_or(|until| now >= until)
+    fn may_ask(&self, now: f64, holding: bool) -> bool {
+        if self.unanswered() && self.doubted.is_none() {
+            return false;
+        }
+        self.waits_until()
+            .is_none_or(|until| !holding && now >= until)
     }
 
     fn hear(&mut self, ack: u32, now: f64) {
@@ -74,13 +132,14 @@ impl Asking {
         }
         if let Some(asked) = self.asked.as_mut().filter(|a| a.question == ack) {
             asked.answered = true;
+            self.doubted = None;
         }
     }
 
-    fn answer(&self, keyed: u64, now: f64) -> Answer {
+    fn answer(&self, keyed: u64, now: f64, holding: bool) -> Answer {
         match &self.asked {
             Some(asked) if asked.answered && asked.keyed == keyed => Answer::Current,
-            _ if self.may_ask(now) => Answer::Stale,
+            _ if self.may_ask(now, holding) => Answer::Stale,
             _ => Answer::Awaited,
         }
     }
@@ -100,6 +159,8 @@ impl Default for Prompts {
 pub struct Seen<'a> {
     pub address: &'a str,
     pub prompt: &'a Prompt,
+    /// Another one means letters sent before may never have arrived.
+    pub era: u64,
     pub answer: Answer,
 }
 
@@ -125,17 +186,40 @@ impl State {
         if !self.prompting(address) {
             return None;
         }
-        let answer = viewer.asking.answer(self.prompts.keyed, self.now);
+        let holding = self.holding(viewer);
+        let answer = viewer.asking.answer(self.prompts.keyed, self.now, holding);
         Some(Seen {
             address,
             prompt,
+            era: viewer.asking.era,
             answer,
         })
     }
 
     pub fn ask_prompt(&mut self) {
-        if let Some(address) = self.in_use.clone() {
-            self.ask_prompt_of(&address);
+        let address = self.in_use.as_deref();
+        if let Some(viewer) = address.and_then(|a| self.viewers.get_mut(a)) {
+            viewer.asking.owe();
+        }
+        self.ask_owed();
+    }
+
+    /// `held` is about to be sent. The program it was typed for may be gone by now.
+    pub(super) fn release_questions(&mut self, address: &str, held: &mut Vec<Vec<u8>>) {
+        let prompting = self.prompting(address);
+        let Some(viewer) = self.viewers.get_mut(address) else {
+            return;
+        };
+        viewer.asking.released(held, self.now);
+        if !prompting && let Some(asked) = viewer.asking.asked.take() {
+            let question = Prompt::question(asked.question);
+            for bytes in held.iter_mut() {
+                let at = bytes.windows(question.len()).position(|w| w == question);
+                if let Some(at) = at {
+                    bytes.drain(at..at + question.len());
+                }
+            }
+            held.retain(|bytes| !bytes.is_empty());
         }
     }
 
@@ -148,23 +232,25 @@ impl State {
         let Some(viewer) = self.viewers.get_mut(address) else {
             return;
         };
-        let forgotten =
-            prompt.is_none() && (viewer.prompt.is_some() || viewer.asking.asked.is_some());
         match &prompt {
-            None => viewer.asking.forget(),
+            None => viewer.asking.repainted(self.now),
             Some(prompt) => {
                 let prompting = prompt.focus.then_some(prompt.pid);
                 if prompting.is_none() || viewer.prompting != prompting {
                     viewer.asking.asked = None;
+                    viewer.asking.doubted = None;
                 }
+                viewer.asking.owed = false;
                 viewer.prompting = prompting;
                 viewer.asking.hear(prompt.ack, self.now);
             }
         }
         viewer.prompt = prompt;
-        if forgotten && self.in_use.as_deref() == Some(address) {
-            self.ask_prompt_of(address);
-        }
+    }
+
+    /// Whether what's typed now waits here rather than going to the program.
+    fn holding(&self, viewer: &Viewer) -> bool {
+        self.waiting || viewer.attach != Attach::Attached || !viewer.held.is_empty()
     }
 
     /// Asked without its prompt focused, a program may have given the terminal to an editor, which
@@ -191,21 +277,26 @@ impl State {
             return None;
         }
         let now = self.now;
-        let may_ask = self.viewers.get(address)?.asking.may_ask(now);
+        let viewer = self.viewers.get(address)?;
+        let may_ask = viewer.asking.may_ask(now, self.holding(viewer));
         let question = may_ask.then(|| self.question(address)).flatten();
         self.viewers.get_mut(address)?.asking.unasked = question.is_none().then_some(now);
         question
     }
 
-    pub(super) fn wake_to_ask(&mut self) {
-        let Some(address) = self.in_use.as_deref().filter(|a| self.prompting(a)) else {
+    /// Asks for text that's owed, and wakes when there's something to wait for first.
+    pub(super) fn ask_owed(&mut self) {
+        let Some(address) = self.in_use.clone().filter(|a| self.prompting(a)) else {
             return;
         };
-        let until = self
-            .viewers
-            .get(address)
-            .and_then(|v| v.asking.waits_until());
-        if let Some(until) = until.filter(|&until| self.now < until) {
+        let Some(viewer) = self.viewers.get(&address) else {
+            return;
+        };
+        let holding = self.holding(viewer);
+        let until = viewer.asking.waits_until().filter(|&at| self.now < at);
+        if viewer.asking.owed && !holding && viewer.asking.may_ask(self.now, holding) {
+            self.ask_prompt_of(&address);
+        } else if let Some(until) = until.filter(|_| !holding) {
             self.wake_at(until);
         }
     }
@@ -221,6 +312,8 @@ impl State {
             keyed: self.prompts.keyed,
             answered: false,
         });
+        viewer.asking.doubted = None;
+        viewer.asking.owed = false;
         viewer.asking.timed = Some((self.prompts.question, self.now));
         Some(Prompt::question(self.prompts.question))
     }

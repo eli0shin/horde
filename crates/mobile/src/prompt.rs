@@ -46,6 +46,7 @@ pub struct News {
 
 struct Open {
     address: String,
+    era: u64,
     heard: Prompt,
     /// `None` while Pi's text isn't what was expected.
     known: Option<Known>,
@@ -299,7 +300,7 @@ impl Field {
         let mut ask = false;
         let old = self.prompt.take();
         if let Some(seen) = seen {
-            let old = old.filter(|o| o.address == seen.address);
+            let old = old.filter(|o| o.address == seen.address && o.era == seen.era);
             let changed = old.as_ref().is_none_or(|o| o.heard != *seen.prompt);
             let mut known = old.and_then(|o| o.known);
             if let Some(expected) = &mut known {
@@ -316,6 +317,7 @@ impl Field {
             }
             self.prompt = Some(Open {
                 address: seen.address.to_owned(),
+                era: seen.era,
                 heard: seen.prompt.clone(),
                 known,
             });
@@ -661,6 +663,19 @@ mod tests {
                     self.text() != text
                 })
                 .count()
+        }
+
+        /// What's typed is held from here on.
+        fn stops_answering(&mut self) {
+            self.fake.wait(true);
+            self.frame();
+        }
+
+        /// The connection is replaced, and what was on its way is lost.
+        fn reconnects(&mut self) {
+            self.up.clear();
+            self.down.clear();
+            self.fake.drop_connection();
         }
 
         fn pause(&mut self) {
@@ -1031,6 +1046,111 @@ mod tests {
             );
             phone.wait();
             assert_eq!(phone.text(), "draft", "lag {lag}");
+        }
+    }
+
+    #[test]
+    fn corrections_held_for_a_connection_that_comes_back_change_the_right_letters() {
+        for lag in [2, 60] {
+            let mut phone = Phone::new(lag);
+            phone.types("fix teh");
+            phone.stops_answering();
+            phone.corrects("teh", "the");
+            phone.types(" bug adn");
+            phone.wait();
+            assert_eq!(phone.before, "fix teh", "lag {lag}");
+            phone.corrects("adn", "and");
+            assert_eq!(phone.text(), "fix the bug and", "lag {lag}");
+            phone.fake.wait(false);
+            phone.types(" teh");
+            phone.corrects("teh", "the");
+            phone.wait();
+            assert_eq!(phone.before, "fix the bug and the", "lag {lag}");
+            assert_eq!(phone.text(), phone.before, "lag {lag}");
+            assert_eq!(phone.news, [], "lag {lag}");
+        }
+    }
+
+    #[test]
+    fn letters_held_through_a_reconnect_are_shown_once_pi_has_them() {
+        for fullscreen in [true, false] {
+            for ctrl in ["", "e", "ee"] {
+                let mut phone = Phone::new(20);
+                phone.fullscreen = fullscreen;
+                phone.pi_has("draft", "");
+                phone.types(" lost");
+                phone.stops_answering();
+                phone.up.clear();
+                phone.types(" kept");
+                ctrl.chars().for_each(|key| phone.ctrl(key));
+                phone.wait();
+                phone.reconnects();
+                let case = format!("fullscreen {fullscreen}, ctrl {ctrl:?}");
+                (0..3).for_each(|_| phone.frame());
+                for _ in 0..600 {
+                    phone.frame();
+                    let text = phone.text();
+                    assert!(
+                        ["", "draft kept"].contains(&text.as_str()),
+                        "{case}: {text:?}"
+                    );
+                }
+                assert_eq!(phone.before, "draft kept", "{case}");
+                let shown = (phone.traits(), phone.text());
+                assert_eq!(shown, (CORRECTS, "draft kept".into()), "{case}");
+                phone.types(" teh");
+                phone.corrects("teh", "the");
+                phone.wait();
+                assert_eq!(phone.before, "draft kept the", "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn ctrl_z_held_for_the_connection_leaves_the_shell_only_whats_typed() {
+        for lag in [2, 60] {
+            for reconnects in [false, true] {
+                for (before, held) in [("", "z"), ("", "aez"), ("a", "z"), ("a", "ez")] {
+                    let mut phone = Phone::new(lag);
+                    phone.pi_has("draft", "");
+                    before.chars().for_each(|key| phone.ctrl(key));
+                    phone.stops_answering();
+                    held.chars().for_each(|key| phone.ctrl(key));
+                    phone.types("ls\n");
+                    phone.wait();
+                    assert!(!phone.suspended);
+                    if reconnects {
+                        phone.reconnects();
+                    } else {
+                        phone.fake.wait(false);
+                    }
+                    phone.types("pwd\n");
+                    phone.wait();
+                    let case = format!("lag {lag}, {reconnects}, {before:?} {held:?}");
+                    assert_eq!(phone.left, "ls\rpwd\r", "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_question_held_for_a_pi_that_crashed_meanwhile_never_reaches_its_shell() {
+        for reconnects in [false, true] {
+            let mut phone = Phone::new(2);
+            phone.pi_has("draft", "");
+            phone.stops_answering();
+            phone.ctrl('a');
+            phone.types("ls\n");
+            phone.suspended = true;
+            phone.fake.update(running(PI, 7));
+            phone.wait();
+            if reconnects {
+                phone.reconnects();
+            } else {
+                phone.fake.wait(false);
+            }
+            phone.wait();
+            assert_eq!(phone.left, "\u{1}ls\r", "{reconnects}");
         }
     }
 
