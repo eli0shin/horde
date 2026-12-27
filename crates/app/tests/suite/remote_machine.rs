@@ -199,7 +199,7 @@ fn the_top_bar_says_reconnecting_until_the_core_reaches_the_tabs_machine_again()
         let folder = there.folder();
         std::fs::write(folder.join("up"), "").unwrap();
         let script = format!(
-            "#!/bin/sh\ncd '{}' && [ -e up ] || exit 1\necho $$ > pid\nexec {} \"$@\"\n",
+            "#!/bin/sh\ncd '{}' && [ -e up ] || exit 1\necho $$ > pid\nexec {} \"exec $*\"\n",
             folder.display(),
             there.via()
         );
