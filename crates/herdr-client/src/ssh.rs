@@ -1,5 +1,6 @@
 use std::fmt;
 use std::io::{self, Write};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -161,6 +162,7 @@ impl Target {
         };
         let socket = tokio::net::TcpStream::connect((self.host.as_str(), self.port)).await?;
         socket.set_nodelay(config.nodelay)?;
+        let tcp = socket.as_fd().try_clone_to_owned()?;
         let route = socket
             .local_addr()
             .and_then(|local| {
@@ -204,7 +206,7 @@ impl Target {
         Ok(Opened {
             read: Box::new(read),
             write: Box::new(write),
-            closer: Box::new(SocketCloser(ours)),
+            closer: Box::new(SshCloser { bridge: ours, tcp }),
             stderr: Some(stderr),
             route,
         })
@@ -267,11 +269,34 @@ async fn bridge(
         .await;
 }
 
-struct SocketCloser(UnixStream);
+struct SshCloser {
+    bridge: UnixStream,
+    tcp: OwnedFd,
+}
 
-impl Closer for SocketCloser {
+impl Closer for SshCloser {
     fn close(&mut self) {
-        let _ = self.0.shutdown(std::net::Shutdown::Both);
+        let _ = self.bridge.shutdown(std::net::Shutdown::Both);
+    }
+
+    // Input the machine never got must not reach it once the network is back, behind what was
+    // typed on the connection that took over: closing now drops what TCP would still send.
+    fn abandon(&mut self) {
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        unsafe {
+            libc::setsockopt(
+                self.tcp.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&raw const linger).cast(),
+                size_of::<libc::linger>() as libc::socklen_t,
+            );
+            libc::shutdown(self.tcp.as_raw_fd(), libc::SHUT_RDWR);
+        }
+        self.close();
     }
 }
 
@@ -548,6 +573,66 @@ mod tests {
             connection.close();
         }
         assert_eq!(config().preferred.compression[0], compression::ZLIB_LEGACY);
+    }
+
+    #[test]
+    fn an_abandoned_connection_takes_what_it_hadnt_delivered_with_it() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const TYPED: usize = 16 << 20;
+        let ending = |abandon: bool| {
+            let core = crate::test_core::FakeCore::serve(|mut peer| {
+                peer.answer_hello();
+                while let Some(message) = peer.message() {
+                    peer.attached(&message["id"], 1);
+                }
+            });
+            let app = Identity::generate("app").unwrap();
+            let (port, _, _) = serve(&app, core.path().to_owned());
+            let front = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let target = Target::new("127.0.0.1", front.local_addr().unwrap().port(), "eli", app);
+            let stalled = Arc::new(AtomicBool::new(false));
+            let stall = stalled.clone();
+            let proxy = std::thread::spawn(move || {
+                let (mut near, _) = front.accept().unwrap();
+                let mut far = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let (mut down, mut down_to) = (far.try_clone().unwrap(), near.try_clone().unwrap());
+                std::thread::spawn(move || io::copy(&mut down, &mut down_to));
+                let mut buf = vec![0; 64 << 10];
+                loop {
+                    while stall.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    match io::Read::read(&mut near, &mut buf) {
+                        Ok(0) => return Ok(()),
+                        Ok(n) => far.write_all(&buf[..n]).unwrap(),
+                        Err(e) => return Err(e.kind()),
+                    }
+                }
+            });
+            let connection = crate::Connection::open(
+                &crate::Transport::Ssh(target),
+                &crate::ConnectOptions::default(),
+            )
+            .unwrap();
+            let attach = herdr_proto::methods::TerminalAttach {
+                terminal: "t1".into(),
+                ..Default::default()
+            };
+            let stream = connection.attach(attach).wait().unwrap();
+            stalled.store(true, Ordering::SeqCst);
+            stream.input(&vec![b'x'; TYPED]);
+            std::thread::sleep(Duration::from_millis(500));
+            if abandon {
+                connection.abandon();
+            } else {
+                connection.close();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            stalled.store(false, Ordering::SeqCst);
+            proxy.join().unwrap()
+        };
+        assert_eq!(ending(true), Err(io::ErrorKind::ConnectionReset));
+        assert_eq!(ending(false), Ok(()));
     }
 
     #[test]

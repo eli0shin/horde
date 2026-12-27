@@ -1,20 +1,20 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use herdr_proto::methods::{EventsSubscribe, ServerStatus};
-use herdr_proto::{Changes, Hello, TerminalSet};
+use herdr_proto::methods::EventsSubscribe;
+use herdr_proto::{Changes, Hello, Snapshot, TerminalSet};
 
 use crate::connection::{Canceller, ConnectOptions, Connection};
 use crate::error::Error;
+use crate::flow::Health;
 use crate::stream::{EventItem, EventStream};
 use crate::transport::Transport;
 use crate::{Wake, no_wake};
 
 const PUMP_TICK: Duration = Duration::from_millis(250);
-
-pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Backoff {
@@ -43,7 +43,6 @@ pub struct SupervisorOptions {
     pub transport: Transport,
     pub connect: ConnectOptions,
     pub backoff: Backoff,
-    pub probe_timeout: Duration,
 }
 
 impl SupervisorOptions {
@@ -52,7 +51,6 @@ impl SupervisorOptions {
             transport,
             connect: ConnectOptions::default(),
             backoff: Backoff::default(),
-            probe_timeout: PROBE_TIMEOUT,
         }
     }
 }
@@ -61,6 +59,7 @@ impl SupervisorOptions {
 pub enum Update {
     Connected { generation: u64, hello: Box<Hello> },
     Changed { generation: u64, changes: Changes },
+    Waiting { generation: u64, waiting: bool },
     Lost { generation: u64, error: Error },
     Unavailable { error: Error, retry_in: Duration },
 }
@@ -83,7 +82,6 @@ struct Shared {
     changed: Condvar,
     wake: Wake,
     pokes: Mutex<Vec<Weak<dyn Fn() + Send + Sync>>>,
-    probe_timeout: Duration,
 }
 
 #[derive(Default)]
@@ -91,9 +89,81 @@ struct State {
     stop: bool,
     generation: u64,
     connection: Option<Connection>,
-    opening: Option<Canceller>,
+    dialing: Option<Arc<Dial>>,
     renew: bool,
     terminals: TerminalSet,
+}
+
+#[derive(Default)]
+struct Dial {
+    cancelled: AtomicBool,
+    opening: Mutex<Option<Canceller>>,
+}
+
+impl Dial {
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Some(opening) = lock(&self.opening).take() {
+            opening.cancel();
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn opening(&self, canceller: Canceller) -> bool {
+        *lock(&self.opening) = Some(canceller);
+        !self.cancelled()
+    }
+}
+
+struct Dialed {
+    connection: Connection,
+    snapshot: Snapshot,
+    events: EventStream,
+}
+
+struct Beside {
+    dial: Arc<Dial>,
+    answer: mpsc::Receiver<Result<Dialed, Error>>,
+    ready: Option<Result<Dialed, Error>>,
+}
+
+impl Beside {
+    fn start(shared: &Arc<Shared>, options: &SupervisorOptions) -> Option<Beside> {
+        let dial = shared.dial()?;
+        let (tx, answer) = mpsc::channel();
+        let (shared, options, dialing) = (shared.clone(), options.clone(), dial.clone());
+        std::thread::Builder::new()
+            .name("hc-beside".into())
+            .spawn(move || {
+                let _ = tx.send(connect(&shared, &options, &dialing));
+            })
+            .ok()?;
+        Some(Beside {
+            dial,
+            answer,
+            ready: None,
+        })
+    }
+
+    fn poll(&mut self) -> Option<&Result<Dialed, Error>> {
+        if self.ready.is_none() {
+            self.ready = match self.answer.try_recv() {
+                Ok(answer) => Some(answer),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(Error::Closed)),
+            };
+        }
+        self.ready.as_ref()
+    }
+
+    fn finish(mut self) -> Result<Dialed, Error> {
+        self.ready
+            .take()
+            .unwrap_or_else(|| self.answer.recv().unwrap_or(Err(Error::Closed)))
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -107,7 +177,6 @@ impl Supervisor {
             changed: Condvar::new(),
             wake,
             pokes: Mutex::new(Vec::new()),
-            probe_timeout: options.probe_timeout,
         });
         let (tx, updates) = mpsc::channel();
         let thread = {
@@ -159,14 +228,14 @@ impl Supervisor {
     }
 
     fn shutdown(&mut self) {
-        let (connection, opening) = {
+        let (connection, dialing) = {
             let mut state = lock(&self.shared.state);
             state.stop = true;
-            (state.connection.take(), state.opening.take())
+            (state.connection.take(), state.dialing.take())
         };
         self.shared.changed.notify_all();
-        if let Some(opening) = opening {
-            opening.cancel();
+        if let Some(dialing) = dialing {
+            dialing.cancel();
         }
         if let Some(connection) = connection {
             connection.close();
@@ -205,21 +274,10 @@ impl SupervisorHandle {
             self.shared.renew(Some(connection.generation()));
             return;
         }
-        let (shared, generation) = (self.shared.clone(), connection.generation());
-        let timeout = shared.probe_timeout;
-        let spawned = std::thread::Builder::new()
-            .name("hc-probe".into())
-            .spawn(move || {
-                let answer = connection
-                    .call_timeout(ServerStatus::default(), Some(timeout))
-                    .wait();
-                if !matches!(answer, Ok(_) | Err(Error::Rpc(_))) {
-                    shared.renew(Some(generation));
-                }
-            });
-        if spawned.is_err() {
-            self.shared.renew(Some(generation));
+        if let Some(dialing) = &lock(&self.shared.state).dialing {
+            dialing.cancel();
         }
+        connection.ask();
     }
 
     pub(crate) fn on_poke(&self, poke: &Poke) {
@@ -235,22 +293,32 @@ impl Shared {
     }
 
     fn renew(&self, only: Option<u64>) {
-        let (connection, opening) = {
+        let (connection, dialing) = {
             let mut state = lock(&self.state);
             let current = state.connection.as_ref().map(Connection::generation);
             if state.stop || only.is_some_and(|g| current != Some(g)) {
                 return;
             }
             state.renew = true;
-            (state.connection.clone(), state.opening.clone())
+            (state.connection.clone(), state.dialing.clone())
         };
         self.changed.notify_all();
-        if let Some(opening) = opening {
-            opening.cancel();
+        if let Some(dialing) = dialing {
+            dialing.cancel();
         }
         if let Some(connection) = connection {
-            connection.close();
+            connection.abandon();
         }
+    }
+
+    fn dial(&self) -> Option<Arc<Dial>> {
+        let mut state = lock(&self.state);
+        if state.stop {
+            return None;
+        }
+        let dial = Arc::new(Dial::default());
+        state.dialing = Some(dial.clone());
+        Some(dial)
     }
 
     fn poke(&self) {
@@ -270,23 +338,34 @@ impl Shared {
     }
 }
 
-fn run(shared: &Shared, options: &SupervisorOptions, updates: &mpsc::Sender<Update>) {
+fn run(shared: &Arc<Shared>, options: &SupervisorOptions, updates: &mpsc::Sender<Update>) {
     let post = |update: Update| {
         let _ = updates.send(update);
         (shared.wake)();
     };
     let mut failures = 0u32;
+    let mut beside: Option<Beside> = None;
+    let mut slowest = Duration::ZERO;
     while !shared.stopped() {
-        match connect(shared, options) {
+        let dialed = match beside.take() {
+            Some(beside) => beside.finish(),
+            None => {
+                lock(&shared.state).renew = false;
+                let Some(dial) = shared.dial() else { return };
+                connect(shared, options, &dial)
+            }
+        };
+        match dialed.and_then(|dialed| publish(shared, dialed)) {
             Ok((connection, events)) => {
                 failures = 0;
+                connection.expect_slow(slowest);
                 let generation = connection.generation();
                 post(Update::Connected {
                     generation,
                     hello: Box::new(connection.hello().clone()),
                 });
                 shared.poke();
-                let error = pump(shared, events, generation, &post);
+                let ended = pump(shared, options, &connection, events, &post);
                 let renewed = {
                     let mut state = lock(&shared.state);
                     if state
@@ -298,11 +377,18 @@ fn run(shared: &Shared, options: &SupervisorOptions, updates: &mpsc::Sender<Upda
                     }
                     state.renew
                 };
-                connection.close();
                 if shared.stopped() {
+                    connection.close();
                     return;
                 }
-                let error = if renewed { network_changed() } else { error };
+                slowest = connection.slowest();
+                connection.abandon();
+                let error = if renewed {
+                    network_changed()
+                } else {
+                    beside = ended.beside;
+                    ended.error
+                };
                 post(Update::Lost { generation, error });
             }
             Err(_) if lock(&shared.state).renew => failures = 0,
@@ -321,46 +407,49 @@ fn run(shared: &Shared, options: &SupervisorOptions, updates: &mpsc::Sender<Upda
     }
 }
 
-fn connect(
-    shared: &Shared,
-    options: &SupervisorOptions,
-) -> Result<(Connection, EventStream), Error> {
-    let generation = {
-        let mut state = lock(&shared.state);
-        state.renew = false;
-        state.generation + 1
-    };
+fn connect(shared: &Shared, options: &SupervisorOptions, dial: &Dial) -> Result<Dialed, Error> {
     let connect = ConnectOptions {
-        generation,
+        generation: lock(&shared.state).generation + 1,
         wake: shared.wake.clone(),
         ..options.connect.clone()
     };
-    let opening = |canceller: Canceller| {
-        let mut state = lock(&shared.state);
-        state.opening = Some(canceller);
-        !state.stop && !state.renew
-    };
-    let stopped = || {
-        let state = lock(&shared.state);
-        state.stop || state.renew
-    };
-    let subscribed = Connection::open_cancellable(&options.transport, &connect, &opening, &stopped)
-        .and_then(|connection| {
-            connection
-                .subscribe_with(EventsSubscribe::default(), no_wake())
-                .wait()
-                .map(|subscribed| (connection.clone(), subscribed))
-                .inspect_err(|_| connection.close())
-        });
+    let connection = Connection::open_cancellable(
+        &options.transport,
+        &connect,
+        &|canceller| dial.opening(canceller),
+        &|| dial.cancelled(),
+    )?;
+    let subscribed = connection
+        .subscribe_with(EventsSubscribe::default(), no_wake())
+        .wait();
+    match subscribed {
+        Ok((snapshot, events)) if !dial.cancelled() => Ok(Dialed {
+            connection,
+            snapshot,
+            events,
+        }),
+        Ok(_) => Err(Error::Closed),
+        Err(error) => {
+            connection.close();
+            Err(error)
+        }
+    }
+}
+
+fn publish(shared: &Shared, dialed: Dialed) -> Result<(Connection, EventStream), Error> {
+    let Dialed {
+        connection,
+        snapshot,
+        events,
+    } = dialed;
     let mut state = lock(&shared.state);
-    state.opening = None;
-    let (connection, (snapshot, events)) = subscribed?;
+    state.dialing = None;
     if state.stop || state.renew {
         drop(state);
         connection.close();
         return Err(Error::Closed);
     }
-    state.generation = generation;
+    state.generation = connection.generation();
     state.terminals = TerminalSet::new(snapshot.seq, snapshot.terminals);
     state.connection = Some(connection.clone());
     Ok((connection, events))
@@ -370,11 +459,87 @@ fn network_changed() -> Error {
     Error::from(std::io::Error::other("the network changed"))
 }
 
-fn pump(shared: &Shared, mut events: EventStream, generation: u64, post: &dyn Fn(Update)) -> Error {
+struct Ended {
+    error: Error,
+    beside: Option<Beside>,
+}
+
+struct Watch<'a> {
+    shared: &'a Arc<Shared>,
+    options: &'a SupervisorOptions,
+    connection: &'a Connection,
+    waiting: bool,
+    beside: Option<Beside>,
+    failures: u32,
+    retry_at: Option<Instant>,
+}
+
+impl Watch<'_> {
+    fn check(&mut self, post: &dyn Fn(Update)) -> bool {
+        let health = self.connection.check();
+        let waiting = health != Health::Answering;
+        if waiting != self.waiting {
+            self.waiting = waiting;
+            post(Update::Waiting {
+                generation: self.connection.generation(),
+                waiting,
+            });
+        }
+        if health != Health::Gone {
+            if let Some(beside) = self.beside.take() {
+                beside.dial.cancel();
+            }
+            self.failures = 0;
+            self.retry_at = None;
+            return false;
+        }
+        match self.beside.as_mut().map(Beside::poll) {
+            Some(Some(Ok(_))) => return true,
+            Some(Some(Err(_))) => {
+                self.beside = None;
+                self.retry_at = Some(Instant::now() + self.options.backoff.delay(self.failures));
+                self.failures = self.failures.saturating_add(1);
+            }
+            Some(None) => {}
+            None if self.retry_at.is_none_or(|at| Instant::now() >= at) => {
+                self.beside = Beside::start(self.shared, self.options);
+            }
+            None => {}
+        }
+        false
+    }
+}
+
+fn pump(
+    shared: &Arc<Shared>,
+    options: &SupervisorOptions,
+    connection: &Connection,
+    mut events: EventStream,
+    post: &dyn Fn(Update),
+) -> Ended {
+    let generation = connection.generation();
+    let mut watch = Watch {
+        shared,
+        options,
+        connection,
+        waiting: false,
+        beside: None,
+        failures: 0,
+        retry_at: None,
+    };
     loop {
+        if watch.check(post) {
+            return Ended {
+                error: Error::Lost,
+                beside: watch.beside,
+            };
+        }
         let Some(first) = events.next_timeout(PUMP_TICK) else {
             if shared.stopped() {
-                return Error::Closed;
+                return Ended {
+                    error: Error::Closed,
+                    beside: None,
+                };
             }
             continue;
         };
@@ -414,8 +579,11 @@ fn pump(shared: &Shared, mut events: EventStream, generation: u64, post: &dyn Fn
         if membership {
             shared.poke();
         }
-        if let Some(end) = end {
-            return end;
+        if let Some(error) = end {
+            return Ended {
+                error,
+                beside: watch.beside,
+            };
         }
     }
 }
@@ -423,6 +591,8 @@ fn pump(shared: &Shared, mut events: EventStream, generation: u64, post: &dyn Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::Patience;
+    use herdr_proto::methods::TerminalAttach;
 
     #[test]
     fn backoff_doubles_up_to_its_cap() {
@@ -498,11 +668,14 @@ mod tests {
         (core, connections)
     }
 
-    fn quick_probe(transport: Transport) -> SupervisorOptions {
-        SupervisorOptions {
-            probe_timeout: Duration::from_millis(300),
-            ..SupervisorOptions::new(transport)
-        }
+    fn quick(transport: Transport) -> SupervisorOptions {
+        let mut options = SupervisorOptions::new(transport);
+        options.connect.patience = Patience {
+            ask_after: Duration::from_millis(100),
+            waiting_after: Duration::from_millis(100),
+            gone_after: Duration::from_millis(300),
+        };
+        options
     }
 
     fn next_connected(supervisor: &Supervisor) -> u64 {
@@ -515,11 +688,116 @@ mod tests {
         }
     }
 
+    fn waits(supervisor: &Supervisor, expected: bool) {
+        match supervisor.recv_timeout(Duration::from_secs(5)) {
+            Some(Update::Waiting { waiting, .. }) => assert_eq!(waiting, expected),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn type_into(supervisor: &Supervisor) -> crate::AttachStream {
+        let connection = supervisor.connection().expect("connected");
+        let stream = connection
+            .attach(TerminalAttach {
+                terminal: "t1".into(),
+                ..Default::default()
+            })
+            .wait()
+            .expect("attached");
+        stream.input(b"a");
+        stream
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_a_dead_connection_never_answers_gets_it_replaced_in_seconds() {
+        let core = crate::test_core::FakeCore::serve(|mut peer| {
+            peer.answer_hello();
+            while let Some(message) = peer.message() {
+                match message["method"].as_str() {
+                    Some("events.subscribe") => peer.reply(
+                        &message["id"],
+                        serde_json::json!({"seq": 0, "terminals": [], "channel": 1}),
+                    ),
+                    Some("terminal.attach") => {
+                        peer.attached(&message["id"], 2);
+                        return peer.ignore();
+                    }
+                    _ => None,
+                };
+            }
+        });
+        let supervisor = Supervisor::start(SupervisorOptions::new(core.transport()), no_wake());
+        assert_eq!(next_connected(&supervisor), 1);
+        let _stream = type_into(&supervisor);
+        let typed = Instant::now();
+        waits(&supervisor, true);
+        assert!(typed.elapsed() < Duration::from_secs(4));
+        assert!(matches!(
+            supervisor.recv_timeout(Duration::from_secs(5)),
+            Some(Update::Lost { generation: 1, .. })
+        ));
+        assert_eq!(next_connected(&supervisor), 2);
+        assert!(
+            typed.elapsed() < Duration::from_secs(8),
+            "took {:?}",
+            typed.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_connection_that_answers_first_is_kept_time_after_time() {
+        const SLOW: Duration = Duration::from_millis(1200);
+        let dials = Arc::new(Mutex::new(0));
+        let counted = dials.clone();
+        let core = crate::test_core::FakeCore::serve(move |mut peer| {
+            let first = {
+                let mut dials = lock(&counted);
+                *dials += 1;
+                *dials == 1
+            };
+            if !first {
+                std::thread::sleep(SLOW * 2);
+            }
+            peer.answer_hello();
+            while let Some(message) = peer.message() {
+                let id = &message["id"];
+                match message["method"].as_str() {
+                    Some("events.subscribe") => peer.reply(
+                        id,
+                        serde_json::json!({"seq": 0, "terminals": [], "channel": 1}),
+                    ),
+                    Some("terminal.attach") => peer.attached(id, 2),
+                    Some("server.status") => {
+                        std::thread::sleep(SLOW);
+                        peer.reply(id, serde_json::json!({"version": "0.1.22"}))
+                    }
+                    _ => None,
+                };
+            }
+        });
+        let supervisor = Supervisor::start(quick(core.transport()), no_wake());
+        assert_eq!(next_connected(&supervisor), 1);
+        let stream = type_into(&supervisor);
+        waits(&supervisor, true);
+        waits(&supervisor, false);
+        for _ in 0..3 {
+            stream.input(b"b");
+            assert!(
+                supervisor.recv_timeout(SLOW * 3 / 2).is_none(),
+                "a link known to be slow isn't suspected again"
+            );
+        }
+        assert_eq!(supervisor.generation(), 1);
+        assert_eq!(*lock(&dials), 2);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_network_change_keeps_a_connection_that_answers() {
         let (core, connections) = probed_core(true);
-        let supervisor = Supervisor::start(quick_probe(core.transport()), no_wake());
+        let supervisor = Supervisor::start(quick(core.transport()), no_wake());
         assert_eq!(next_connected(&supervisor), 1);
         supervisor.network_changed();
         assert!(
@@ -534,16 +812,17 @@ mod tests {
     #[test]
     fn a_network_change_replaces_a_connection_that_doesnt_answer() {
         let (core, connections) = probed_core(false);
-        let supervisor = Supervisor::start(quick_probe(core.transport()), no_wake());
+        let supervisor = Supervisor::start(quick(core.transport()), no_wake());
         assert_eq!(next_connected(&supervisor), 1);
         let started = std::time::Instant::now();
         supervisor.network_changed();
+        waits(&supervisor, true);
         match supervisor.recv_timeout(Duration::from_secs(5)) {
             Some(Update::Lost {
                 generation: 1,
                 error,
             }) => {
-                assert_eq!(error.to_string(), "the network changed");
+                assert_eq!(error.to_string(), "lost the core");
             }
             other => panic!("{other:?}"),
         }

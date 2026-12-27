@@ -164,6 +164,10 @@ pub(crate) struct Opened {
 
 pub(crate) trait Closer: Send {
     fn close(&mut self);
+
+    fn abandon(&mut self) {
+        self.close();
+    }
 }
 
 struct ChildCloser(Option<Child>);

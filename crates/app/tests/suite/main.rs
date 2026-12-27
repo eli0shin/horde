@@ -36,6 +36,7 @@ mod panes;
 mod peek;
 mod popups;
 mod questions;
+mod recovery;
 mod remote_machine;
 mod resize_redraw;
 mod scrollback;

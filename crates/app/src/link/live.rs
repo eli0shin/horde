@@ -188,6 +188,11 @@ impl Link for Live {
                     }
                 }
                 Update::Changed { .. } => {}
+                Update::Waiting {
+                    generation,
+                    waiting,
+                } if generation == self.generation => news.push(News::Waiting(waiting)),
+                Update::Waiting { .. } => {}
                 Update::Lost { generation, error } if generation == self.generation => {
                     self.controls.clear();
                     news.push(News::Lost(error.to_string()));
@@ -265,20 +270,23 @@ impl Link for Live {
         });
         if let Some(streams) = &self.streams {
             while let Ok(item) = streams.news.try_recv() {
+                if item.generation() != self.generation {
+                    continue;
+                }
                 match item {
-                    StreamNews::Attached { address, result } => {
-                        let result = match result {
-                            Ok((terminal, control)) if control.generation() == self.generation => {
-                                let caps = control.caps();
-                                self.controls.insert(address.clone(), control);
-                                Ok(Attachment { terminal, caps })
-                            }
-                            Ok(_) => Err("attached on an older connection".into()),
-                            Err(error) => Err(error),
-                        };
+                    StreamNews::Attached {
+                        address, result, ..
+                    } => {
+                        let result = result.map(|(terminal, control)| {
+                            let caps = control.caps();
+                            self.controls.insert(address.clone(), control);
+                            Attachment { terminal, caps }
+                        });
                         news.push(News::Attached { address, result });
                     }
-                    StreamNews::Ended { address, reason } => {
+                    StreamNews::Ended {
+                        address, reason, ..
+                    } => {
                         self.controls.remove(&address);
                         news.push(News::Ended { address, reason });
                     }
@@ -408,6 +416,7 @@ impl Link for Live {
         let pending = connection.attach_with(params, streams.wake());
         streams.command(Command::Attach {
             address,
+            generation: self.generation,
             pending,
             writer,
             fresh,
@@ -497,6 +506,7 @@ impl Wake for Signal {
 enum Command {
     Attach {
         address: String,
+        generation: u64,
         pending: Pending<AttachStream>,
         writer: terminal::Writer,
         fresh: bool,
@@ -508,12 +518,24 @@ enum Command {
 enum StreamNews {
     Attached {
         address: String,
+        generation: u64,
         result: Result<(Box<Terminal>, StreamControl), String>,
     },
     Ended {
         address: String,
+        generation: u64,
         reason: Option<CloseReason>,
     },
+}
+
+impl StreamNews {
+    fn generation(&self) -> u64 {
+        match self {
+            StreamNews::Attached { generation, .. } | StreamNews::Ended { generation, .. } => {
+                *generation
+            }
+        }
+    }
 }
 
 struct Streams {
@@ -563,6 +585,14 @@ impl Drop for Streams {
     }
 }
 
+struct Attaching {
+    address: String,
+    generation: u64,
+    pending: Pending<AttachStream>,
+    writer: terminal::Writer,
+    fresh: bool,
+}
+
 struct Reading {
     stream: AttachStream,
     writer: terminal::Writer,
@@ -580,7 +610,7 @@ fn read_streams(
     };
     let waker = std::task::Waker::from(signal.clone());
     let mut cx = Context::from_waker(&waker);
-    let mut attaching: Vec<(String, Pending<AttachStream>, terminal::Writer, bool)> = Vec::new();
+    let mut attaching: Vec<Attaching> = Vec::new();
     let mut reading: HashMap<String, Reading> = HashMap::new();
     let mut more = false;
     loop {
@@ -592,45 +622,55 @@ fn read_streams(
             match command {
                 Command::Attach {
                     address,
+                    generation,
                     pending,
                     writer,
                     fresh,
                 } => {
                     reading.remove(&address);
-                    attaching.retain(|(a, ..)| *a != address);
-                    attaching.push((address, pending, writer, fresh));
+                    attaching.retain(|a| a.address != address);
+                    attaching.push(Attaching {
+                        address,
+                        generation,
+                        pending,
+                        writer,
+                        fresh,
+                    });
                 }
                 Command::Detach(address) => {
                     reading.remove(&address);
-                    attaching.retain(|(a, ..)| *a != address);
+                    attaching.retain(|a| a.address != address);
                 }
                 Command::Stop => return,
             }
         }
-        attaching.retain_mut(|(address, pending, writer, fresh)| {
-            let Poll::Ready(result) = Pin::new(&mut *pending).poll(&mut cx) else {
+        attaching.retain_mut(|a| {
+            let Poll::Ready(result) = Pin::new(&mut a.pending).poll(&mut cx) else {
                 return true;
             };
+            let (address, generation) = (&a.address, a.generation);
             match result {
                 Ok(stream) => {
-                    if *fresh {
-                        writer.reset();
+                    if a.fresh {
+                        a.writer.reset();
                     }
                     post(StreamNews::Attached {
                         address: address.clone(),
+                        generation,
                         result: Ok((Box::new(stream.terminal().clone()), stream.control())),
                     });
                     reading.insert(
                         address.clone(),
                         Reading {
                             stream,
-                            writer: writer.clone(),
+                            writer: a.writer.clone(),
                         },
                     );
                     more = true;
                 }
                 Err(error) => post(StreamNews::Attached {
                     address: address.clone(),
+                    generation,
                     result: Err(error.to_string()),
                 }),
             }
@@ -651,6 +691,7 @@ fn read_streams(
                     Some(StreamItem::Closed(reason)) => {
                         post(StreamNews::Ended {
                             address: address.clone(),
+                            generation: r.stream.generation(),
                             reason: Some(reason),
                         });
                         return false;
@@ -658,6 +699,7 @@ fn read_streams(
                     Some(StreamItem::Lost) => {
                         post(StreamNews::Ended {
                             address: address.clone(),
+                            generation: r.stream.generation(),
                             reason: None,
                         });
                         return false;

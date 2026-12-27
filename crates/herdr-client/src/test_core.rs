@@ -103,6 +103,13 @@ impl Peer {
         self.stream.write_all(&frame.encode().unwrap()).ok()
     }
 
+    pub fn attached(&mut self, id: &Value, channel: u32) -> Option<()> {
+        self.reply(
+            id,
+            json!({"channel": channel, "terminal": {"address": "t1"}}),
+        )
+    }
+
     pub fn hold(mut self) {
         let mut buf = [0u8; 4096];
         while self.stream.read(&mut buf).is_ok_and(|n| n > 0) {}

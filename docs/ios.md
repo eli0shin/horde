@@ -200,8 +200,9 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   by MacBook), as on the desktop. A machine added here is reached directly, so it stays
   reachable while the machine that relays it sleeps: connect to its core instead. The app is
   connected to one core at a time, the last one picked, and reconnects to it at launch.
-- **Durable.** herdr-client's supervisor reconnects with backoff after any drop, and SSH
-  keepalives (every 15 s, gone after 3 unanswered) find a connection that went quiet.
+- **Durable.** herdr-client's supervisor reconnects with backoff after any drop. A connection that
+  stops answering is noticed in seconds: Horde keeps what's typed and connects
+  again beside it; whichever answers first is kept. A link that has just been slow gets longer.
   `docs/research/durable-transport.md` measures what a reconnect costs and weighs mosh, QUIC and
   other transports against tuning this one; the app has that doc's three in-app changes:
   - **Compressed.** The SSH session asks for `zlib@openssh.com`, then `zlib`, then none
@@ -211,8 +212,7 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   - **The network changing.** The app follows the device's network path with
     Network.framework's path monitor. When it goes over other interfaces (Wi-Fi to cellular,
     another Wi-Fi) or comes back after none, the connection is replaced at once if the device no longer has the
-    address it left from, and otherwise tested with a `server.status` call and replaced if that
-    doesn't answer within 5 s. Over Tailscale the session
+    address it left from, and otherwise tested at once. Over Tailscale the session
     doesn't survive a handoff on iOS: moving to Wi-Fi, Tailscale rebuilds its tunnel and the
     phone's tailnet address goes for a moment, and moving to cellular, the connection stops
     answering. The app is back in about 2 s and 6 s, against 45 to 60 s of keepalives

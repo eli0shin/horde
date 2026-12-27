@@ -55,6 +55,8 @@ pub const RESIZE_EVERY: f64 = 0.025;
 
 pub const REASSERT_AFTER: [f64; 2] = [0.1, 1.0];
 
+pub const RETRY_ATTACH: [f64; 2] = [0.5, 5.0];
+
 pub const SPLIT_GAP: f32 = 1.0;
 
 const SETTLE: Duration = Duration::from_secs(5);
@@ -81,7 +83,6 @@ pub enum Attach {
     Attaching,
     Attached,
     Ended,
-    Failed,
 }
 
 pub struct Viewer {
@@ -91,6 +92,8 @@ pub struct Viewer {
     key: String,
     focused: bool,
     pub attach: Attach,
+    refusals: i32,
+    retry_at: f64,
     vt: (u16, u16, u32, u32),
     core: (u16, u16),
     taken: Vec<(u16, u16)>,
@@ -108,7 +111,6 @@ pub struct Viewer {
     wheel: f32,
     scrolls: VecDeque<(u64, f32)>,
     hovering_link: bool,
-    pastes_due: usize,
     held: Vec<Vec<u8>>,
 }
 
@@ -181,6 +183,23 @@ impl Viewer {
             self.vt = vt;
             self.terminal.resize(cols, rows, cell.width, cell.height);
         }
+    }
+
+    fn want(&mut self) {
+        self.attach = Attach::Want { fresh: true };
+        self.refusals = 0;
+        self.retry_at = 0.0;
+    }
+
+    fn refused(&mut self, now: f64) {
+        let [first, most] = RETRY_ATTACH;
+        self.attach = Attach::Want { fresh: true };
+        self.retry_at = now + (first * f64::from(self.refusals).exp2()).min(most);
+        self.refusals = (self.refusals + 1).min(8);
+    }
+
+    fn unattached(&self) -> bool {
+        matches!(self.attach, Attach::Want { .. } | Attach::Attaching)
     }
 
     fn set_preedit(&mut self, preedit: Option<String>) {
@@ -340,6 +359,7 @@ pub struct State {
     pub urgent_waker: Option<rune::Waker>,
     echo_waited: (f64, Duration),
     pub status: Status,
+    pub waiting: bool,
     paused: bool,
     pub viewers: BTreeMap<String, Viewer>,
     pub panes: Vec<TerminalPane>,
@@ -524,6 +544,7 @@ impl State {
             urgent_waker: None,
             echo_waited: (f64::NEG_INFINITY, Duration::ZERO),
             status: Status::Offline,
+            waiting: false,
             paused: false,
             viewers: BTreeMap::new(),
             panes: Vec::new(),
@@ -905,8 +926,9 @@ impl State {
 
     fn lost(&mut self, why: String) {
         self.status = Status::Down(why);
+        self.waiting = false;
         for viewer in self.viewers.values_mut() {
-            viewer.attach = Attach::Want { fresh: true };
+            viewer.want();
             viewer.told_grid = None;
             viewer.taken.clear();
             viewer.told_facts = None;
@@ -914,6 +936,16 @@ impl State {
         }
         self.in_use = None;
         self.step(self.now, Event::Lost);
+    }
+
+    fn forget_typing_for_another_core(&mut self, now: Option<&herdr_proto::Hello>) {
+        if let (Some(before), Some(now)) = (self.hello.as_deref(), now)
+            && before.core.id != now.core.id
+        {
+            for viewer in self.viewers.values_mut() {
+                viewer.held.clear();
+            }
+        }
     }
 
     pub fn connect(&mut self, link: Box<dyn Link>) {
@@ -2072,9 +2104,11 @@ impl State {
         match news {
             News::Connected(hello) => {
                 self.status = Status::Connected;
+                self.waiting = false;
                 for viewer in self.viewers.values_mut() {
-                    viewer.attach = Attach::Want { fresh: true };
+                    viewer.want();
                 }
+                self.forget_typing_for_another_core(hello.as_deref());
                 self.step(now, Event::Connected);
                 if let Some(hello) = &hello {
                     self.step(now, Event::Core(hello.core.clone()));
@@ -2082,6 +2116,7 @@ impl State {
                 self.hello = hello;
             }
             News::Machine { call, result } => self.machine_answered(call, result),
+            News::Waiting(waiting) => self.waiting = waiting,
             News::Lost(why) => self.lost(why),
             News::Unavailable(why) => self.status = Status::Down(why),
             News::Sending { id, sent, total } => self.sending(id, sent, total),
@@ -2104,7 +2139,8 @@ impl State {
             News::Restarted(addresses) => {
                 for address in addresses {
                     if let Some(viewer) = self.viewers.get_mut(&address) {
-                        viewer.attach = Attach::Want { fresh: true };
+                        viewer.want();
+                        viewer.held.clear();
                     }
                 }
             }
@@ -2115,10 +2151,17 @@ impl State {
                 if viewer.attach != Attach::Attaching {
                     return;
                 }
-                (viewer.attach, viewer.automatic_input) = match result {
-                    Ok(attachment) => (Attach::Attached, attachment.caps.automatic_input),
-                    Err(_) => (Attach::Failed, false),
-                };
+                match result {
+                    Ok(attachment) => {
+                        viewer.attach = Attach::Attached;
+                        viewer.automatic_input = attachment.caps.automatic_input;
+                        viewer.refusals = 0;
+                    }
+                    Err(_) => {
+                        viewer.refused(now);
+                        viewer.automatic_input = false;
+                    }
+                }
                 viewer.told_facts = None;
                 viewer.told_grid = None;
                 viewer.taken.clear();
@@ -2129,10 +2172,13 @@ impl State {
             }
             News::Ended { address, reason } => {
                 if let Some(viewer) = self.viewers.get_mut(&address) {
-                    viewer.attach = match reason {
-                        Some(_) => Attach::Ended,
-                        None => Attach::Want { fresh: true },
-                    };
+                    match reason {
+                        Some(_) => {
+                            viewer.attach = Attach::Ended;
+                            viewer.held.clear();
+                        }
+                        None => viewer.want(),
+                    }
                     viewer.focus_sent = false;
                     viewer.told_grid = None;
                     viewer.taken.clear();
@@ -2226,10 +2272,15 @@ impl State {
         }
         if self.status == Status::Connected && !self.paused {
             let display = self.display();
+            let mut retry_at = f64::INFINITY;
             for viewer in self.viewers.values_mut() {
                 let Attach::Want { fresh } = viewer.attach else {
                     continue;
                 };
+                if viewer.retry_at > self.now {
+                    retry_at = retry_at.min(viewer.retry_at);
+                    continue;
+                }
                 let (cols, rows, ..) = viewer.vt;
                 viewer.attach = Attach::Attaching;
                 self.link.attach(
@@ -2245,6 +2296,9 @@ impl State {
                     viewer.terminal.writer(),
                     fresh,
                 );
+            }
+            if retry_at.is_finite() {
+                self.wake_at(retry_at);
             }
         }
         changed
@@ -2277,6 +2331,8 @@ impl State {
             key: String::new(),
             focused: false,
             attach: Attach::Want { fresh: false },
+            refusals: 0,
+            retry_at: 0.0,
             vt: (cols, rows, cell.width, cell.height),
             core: (cols, rows),
             taken: Vec::new(),
@@ -2294,7 +2350,6 @@ impl State {
             wheel: 0.0,
             scrolls: VecDeque::new(),
             hovering_link: false,
-            pastes_due: 0,
             held: Vec::new(),
         }
     }
@@ -2497,10 +2552,11 @@ impl State {
         let mut yanked = Vec::new();
         let mut reports_on = Vec::new();
         let mut typed_into = Vec::new();
+        let waiting = self.waiting;
         let ready: Vec<(String, Vec<Vec<u8>>)> = self
             .viewers
             .iter_mut()
-            .filter(|(_, v)| v.attach == Attach::Attached && !v.held.is_empty())
+            .filter(|(_, v)| v.attach == Attach::Attached && !waiting && !v.held.is_empty())
             .map(|(a, v)| (a.clone(), std::mem::take(&mut v.held)))
             .collect();
         for (address, inputs) in ready {
@@ -2522,15 +2578,9 @@ impl State {
             }
             let mut outputs = Vec::new();
             let mut holds = Vec::new();
-            let mut encoded = Vec::new();
             for viewer in self.viewers.values() {
-                let mut due = viewer.pastes_due;
+                let attached = viewer.attach == Attach::Attached;
                 while let Ok(output) = viewer.terminal.output().try_recv() {
-                    let paste = matches!(output, Output::Input(_)) && due > 0;
-                    if paste {
-                        due -= 1;
-                        encoded.push(viewer.address.clone());
-                    }
                     match output {
                         Output::Selection(text) => self.ui.copy = Some(text),
                         Output::Yanked(text) => {
@@ -2545,21 +2595,17 @@ impl State {
                         Output::Event(terminal::Event::SizeReportsOn) => {
                             reports_on.push(viewer.address.clone());
                         }
-                        Output::Reply(_) | Output::Input(_)
-                            if viewer.attach == Attach::Attached =>
-                        {
+                        Output::Reply(_) if attached => {
                             outputs.push((viewer.address.clone(), output))
                         }
-                        Output::Input(bytes) if paste => {
+                        Output::Input(_) | Output::Mouse(_) if attached && !waiting => {
+                            outputs.push((viewer.address.clone(), output))
+                        }
+                        Output::Input(bytes) if attached || viewer.unattached() => {
                             holds.push((viewer.address.clone(), bytes));
                         }
                         _ => {}
                     }
-                }
-            }
-            for address in encoded {
-                if let Some(viewer) = self.viewers.get_mut(&address) {
-                    viewer.pastes_due = viewer.pastes_due.saturating_sub(1);
                 }
             }
             for (address, bytes) in holds {
@@ -2567,11 +2613,11 @@ impl State {
                     viewer.held.push(bytes);
                 }
             }
-            let sent = outputs.iter().any(|(_, o)| matches!(o, Output::Input(_)));
+            let sent = outputs.iter().any(|(_, o)| !matches!(o, Output::Reply(_)));
             for (address, output) in outputs {
                 match output {
                     Output::Reply(bytes) => self.send_reply(&address, bytes),
-                    Output::Input(bytes) => {
+                    Output::Input(bytes) | Output::Mouse(bytes) => {
                         self.send_data(&address, bytes);
                         typed_into.push(address);
                     }
@@ -3024,6 +3070,7 @@ impl State {
             return false;
         };
         let in_use = s.in_use() == Some(address.as_str());
+        let active = s.window_active;
         let viewer = s.viewers.get_mut(&address).expect("typing into a viewer");
         match ime {
             Ime::Preedit(text, ..) => {
@@ -3032,7 +3079,7 @@ impl State {
             }
             Ime::Commit(text) => {
                 viewer.set_preedit(None);
-                if in_use {
+                if in_use || active && viewer.unattached() {
                     latency::begin("text", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.input(text.as_bytes());
                     viewer.terminal.handled(ENCODE_WAIT);
@@ -3809,16 +3856,6 @@ impl State {
         if let Some(viewer) = self.viewers.get(address) {
             viewer.terminal.paste(text, true);
         }
-    }
-
-    fn paste_when_attached(&mut self, address: &str, text: String) {
-        let Some(viewer) = self.viewers.get_mut(address) else {
-            return;
-        };
-        if matches!(viewer.attach, Attach::Want { .. } | Attach::Attaching) {
-            viewer.pastes_due += 1;
-        }
-        viewer.terminal.paste(&text, true);
     }
 
     pub fn on_close(s: &mut State, _tx: &mut Tx) {
