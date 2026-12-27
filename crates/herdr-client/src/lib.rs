@@ -5,6 +5,7 @@ mod error;
 mod flow;
 mod machines;
 mod net;
+mod observer;
 mod pending;
 pub mod process;
 #[cfg(all(feature = "ssh", unix))]
@@ -21,6 +22,8 @@ pub use connection::{
 pub use error::{Error, StartupError};
 pub use flow::Patience;
 pub use machines::{MachineStatus, MachineUpdate, MachineWatcher, Machines, POLL_EVERY};
+pub use net::networks;
+pub use observer::{Observer, Step};
 pub use pending::Pending;
 pub use stream::{AttachStream, EventItem, EventStream, Mark, StreamControl, StreamItem};
 pub use supervisor::{Backoff, Supervisor, SupervisorHandle, SupervisorOptions, Update};

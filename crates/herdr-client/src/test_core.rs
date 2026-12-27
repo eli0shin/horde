@@ -110,6 +110,10 @@ impl Peer {
         )
     }
 
+    pub fn say(&mut self, bytes: &[u8]) {
+        let _ = self.stream.write_all(bytes);
+    }
+
     pub fn hold(mut self) {
         let mut buf = [0u8; 4096];
         while self.stream.read(&mut buf).is_ok_and(|n| n > 0) {}

@@ -28,6 +28,8 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
     "objc2-quartz-core",
     "NSIndexPath_UIKitAdditions",
     "NSText",
+    "UIActivity",
+    "UIActivityViewController",
     "UIAlertController",
     "UIApplication",
     "UIBarButtonItem",

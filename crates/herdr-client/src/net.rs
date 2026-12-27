@@ -1,3 +1,4 @@
+use std::ffi::CStr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 
 #[derive(Clone, Copy, Debug)]
@@ -34,10 +35,11 @@ pub(crate) fn unmapped(ip: IpAddr) -> IpAddr {
 }
 
 fn has_address(ip: IpAddr) -> bool {
-    addresses().is_none_or(|all| all.contains(&ip))
+    networks().is_none_or(|all| all.iter().any(|(_, here)| *here == ip))
 }
 
-fn addresses() -> Option<Vec<IpAddr>> {
+/// This device's addresses, each with the name of the interface it's on.
+pub fn networks() -> Option<Vec<(String, IpAddr)>> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
         return None;
@@ -47,7 +49,8 @@ fn addresses() -> Option<Vec<IpAddr>> {
     while !at.is_null() {
         let node = unsafe { &*at };
         if let Some(ip) = ip_of(node.ifa_addr) {
-            found.push(ip);
+            let name = unsafe { CStr::from_ptr(node.ifa_name) };
+            found.push((name.to_string_lossy().into_owned(), ip));
         }
         at = node.ifa_next;
     }

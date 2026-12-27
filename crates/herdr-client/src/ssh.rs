@@ -12,13 +12,15 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::error::Error;
 use crate::net::{Route, unmapped};
-use crate::transport::{Closer, Opened, StderrLog};
+use crate::transport::{Closer, Ending, Opened, StderrLog};
 
 pub const HC_CONNECT: &str = r#"sh -c 'for hc in "$HOME/.local/bin/hc" /opt/homebrew/bin/hc /usr/local/bin/hc "$HOME/.local/share/herdr-core/current/Contents/MacOS/herdr-core" "$HOME/.cargo/bin/hc"; do [ -x "$hc" ] && exec "$hc" connect; done; exec "${SHELL:-/bin/sh}" -lc "exec hc connect"'"#;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 const STOP_CHECK: Duration = Duration::from_millis(50);
+
+const ENDING: Duration = Duration::from_millis(250);
 
 const KEEPALIVE: Duration = Duration::from_secs(15);
 const KEEPALIVE_MAX: usize = 3;
@@ -204,7 +206,14 @@ impl Target {
         let stderr = StderrLog::capture(stderr_ours)?;
         theirs.set_nonblocking(true)?;
         let theirs = tokio::net::UnixStream::from_std(theirs)?;
-        tokio::spawn(bridge(session, channel, theirs, stderr_theirs));
+        let ending = Ending::default();
+        tokio::spawn(bridge(
+            session,
+            channel,
+            theirs,
+            stderr_theirs,
+            ending.clone(),
+        ));
         let read = ours.try_clone()?;
         let write = ours.try_clone()?;
         Ok(Opened {
@@ -213,6 +222,7 @@ impl Target {
             closer: Box::new(SshCloser { bridge: ours, tcp }),
             stderr: Some(stderr),
             route,
+            ending,
         })
     }
 }
@@ -223,50 +233,70 @@ impl fmt::Debug for Target {
     }
 }
 
+enum Ended {
+    Here,
+    There,
+    Lost,
+}
+
 async fn bridge(
-    session: client::Handle<HostCheck>,
+    mut session: client::Handle<HostCheck>,
     channel: russh::Channel<client::Msg>,
     socket: tokio::net::UnixStream,
     mut stderr: UnixStream,
+    ending: Ending,
 ) {
     let (mut from_core, writer_half) = channel.split();
     let mut to_core = writer_half.make_writer();
     let (mut socket_read, mut socket_write) = socket.into_split();
     let up = async {
         let mut buf = vec![0u8; 64 * 1024];
-        loop {
+        let ended = loop {
             match socket_read.read(&mut buf).await {
-                Ok(0) | Err(_) => break,
+                Ok(0) | Err(_) => break Ended::Here,
                 Ok(n) => {
                     if to_core.write_all(&buf[..n]).await.is_err() {
-                        break;
+                        break Ended::Lost;
                     }
                 }
             }
-        }
+        };
         let _ = writer_half.eof().await;
+        ended
     };
     let down = async {
         while let Some(msg) = from_core.wait().await {
             match msg {
                 ChannelMsg::Data { data } => {
                     if socket_write.write_all(&data).await.is_err() {
-                        break;
+                        return Ended::Here;
                     }
                 }
                 ChannelMsg::ExtendedData { data, ext: 1 } => {
                     let _ = stderr.write_all(&data);
                 }
-                ChannelMsg::Eof | ChannelMsg::Close => break,
+                ChannelMsg::Eof | ChannelMsg::Close => {
+                    return Ended::There;
+                }
                 _ => {}
             }
         }
-        let _ = socket_write.shutdown().await;
+        Ended::Lost
     };
-    tokio::select! {
-        () = up => {}
-        () = down => {}
-    }
+    let ended = tokio::select! {
+        ended = up => ended,
+        ended = down => ended,
+    };
+    let why = match ended {
+        Ended::Here => None,
+        Ended::There => Some("hc connect ended on the machine".to_owned()),
+        Ended::Lost => match tokio::time::timeout(ENDING, &mut session).await {
+            Ok(Err(e)) => Some(e.to_string()),
+            _ => None,
+        },
+    };
+    *ending.lock().unwrap_or_else(PoisonError::into_inner) = why;
+    let _ = socket_write.shutdown().await;
     drop(stderr);
     let _ = session
         .disconnect(russh::Disconnect::ByApplication, "", "en")
@@ -637,6 +667,49 @@ mod tests {
         };
         assert_eq!(ending(true), Err(io::ErrorKind::ConnectionReset));
         assert_eq!(ending(false), Ok(()));
+    }
+
+    #[test]
+    fn a_connection_that_ends_says_whether_hc_or_the_network_ended_it() {
+        let ending = |cut: bool| {
+            let core = crate::test_core::FakeCore::serve(move |mut peer| {
+                peer.answer_hello();
+                if cut {
+                    peer.ignore();
+                }
+            });
+            let app = Identity::generate("app").unwrap();
+            let (port, _, _) = serve(&app, core.path().to_owned());
+            let front = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let target = Target::new("127.0.0.1", front.local_addr().unwrap().port(), "eli", app);
+            let (cable, plugged) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (near, _) = front.accept().unwrap();
+                let far = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                cable.send(near.try_clone().unwrap()).unwrap();
+                let (mut up, mut up_to) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+                std::thread::spawn(move || io::copy(&mut up, &mut up_to));
+                let (mut down, mut down_to) = (far, near);
+                let _ = io::copy(&mut down, &mut down_to);
+            });
+            let connection = crate::Connection::open(
+                &crate::Transport::Ssh(target),
+                &crate::ConnectOptions::default(),
+            )
+            .unwrap();
+            if cut {
+                let cable = plugged.recv().unwrap();
+                cable.shutdown(std::net::Shutdown::Both).unwrap();
+            }
+            assert!(connection.wait_lost(Duration::from_secs(5)));
+            connection.ending()
+        };
+        assert_eq!(
+            ending(false).as_deref(),
+            Some("hc connect ended on the machine")
+        );
+        let cut = ending(true).expect("the session says why it ended");
+        assert_ne!(cut, "hc connect ended on the machine");
     }
 
     #[test]

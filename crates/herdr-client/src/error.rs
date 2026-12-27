@@ -29,6 +29,15 @@ impl Error {
         }
     }
 
+    /// What a log can keep: a broken protocol's error quotes what was received.
+    pub fn for_log(&self) -> String {
+        match self {
+            Error::Protocol(_) => "it sent something Horde can't read".into(),
+            Error::Lost => "the connection ended".into(),
+            other => other.to_string(),
+        }
+    }
+
     pub fn is_lost(&self) -> bool {
         matches!(self, Error::Lost | Error::Closed)
     }

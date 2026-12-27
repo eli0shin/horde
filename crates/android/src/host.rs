@@ -78,7 +78,7 @@ pub struct Host {
     hardware_keyboard: bool,
     focused: bool,
     launched: Option<Instant>,
-    seen: (Vec<MachineRow>, Vec<bool>),
+    seen: (Vec<MachineRow>, Vec<bool>, u64),
     left: i64,
     network: Option<NetworkPath>,
     picking: Option<u64>,
@@ -321,6 +321,7 @@ impl Host {
     }
 
     pub fn network(&mut self, path: NetworkPath) {
+        self.session.networks(&path);
         let before = self.network.replace(path.clone());
         if network::matters(before.as_ref(), &path)
             && let Some(layer) = &mut self.layer

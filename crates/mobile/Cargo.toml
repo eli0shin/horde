@@ -13,6 +13,7 @@ doctest = false
 [dependencies]
 herdr-client = { path = "../herdr-client", features = ["ssh"] }
 herdr-frontend = { path = "../app" }
+libc = "0.2.191"
 model = { path = "../model" }
 rune = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }

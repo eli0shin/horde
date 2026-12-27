@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use herdr_frontend::State;
 use herdr_frontend::link::Upload;
 use herdr_frontend::mobile::{Machine, Press};
@@ -6,6 +8,8 @@ use rune::{AppSpec, Runtime, TouchPhase, Waker};
 
 use crate::boot::{Boot, Connection};
 use crate::keys;
+use crate::log::span;
+use crate::network::Path;
 use crate::reach::Reach;
 
 pub struct Session {
@@ -14,6 +18,7 @@ pub struct Session {
     pub era: u64,
     landed: Option<(u64, f32, f32)>,
     away: Option<Core>,
+    left: Option<SystemTime>,
     pub(crate) waiting: Vec<Waiting>,
     pub(crate) reach: Reach,
 }
@@ -46,6 +51,7 @@ impl Session {
             era: 0,
             landed: None,
             away: None,
+            left: None,
             waiting: Vec::new(),
             reach: Reach::default(),
         };
@@ -53,6 +59,15 @@ impl Session {
     }
 
     pub fn switch(&mut self, rt: &mut Runtime<State>, machine: Option<Machine>, waker: Waker) {
+        if let Some(Connection { machine: old, .. }) = &self.connection {
+            let why = match &machine {
+                None => "The machine was deleted".to_owned(),
+                Some(new) if new.name != old.name => format!("You picked {}", new.name),
+                Some(new) if new.destination() == old.destination() => "You picked it again".into(),
+                Some(_) => "Its address changed".into(),
+            };
+            self.boot.log.let_go(&old.name, &why);
+        }
         self.reach.stop();
         rt.state.release_link();
         let mobile = rt.state.mobile.take().map(|mobile| *mobile);
@@ -69,6 +84,8 @@ impl Session {
     }
 
     pub fn leave(&mut self, state: &mut State) -> Core {
+        self.boot.log.app("Horde went to the background", "");
+        self.left = Some(SystemTime::now());
         self.reach.stop();
         state.pause();
         self.away = Some(Core::Kept);
@@ -83,12 +100,20 @@ impl Session {
             return false;
         }
         self.away = Some(Core::LetGo);
+        if let Some(connection) = &self.connection {
+            let why = "Horde was in the background";
+            self.boot.log.let_go(&connection.machine.name, why);
+        }
         state.disconnect("in the background");
         true
     }
 
     pub fn back(&mut self, state: &mut State) -> Option<Core> {
         let core = self.away.take()?;
+        let gone = self.left.take().and_then(|left| left.elapsed().ok());
+        let gone = gone.map_or(String::new(), |gone| format!("After {}", span(gone)));
+        self.boot.log.app("Horde came back", &gone);
+        self.boot.log.network(None);
         if core == Core::LetGo
             && let Some(connection) = &self.connection
         {
@@ -96,6 +121,11 @@ impl Session {
         }
         state.resume();
         Some(core)
+    }
+
+    /// What the system says about the network, each time it says it.
+    pub fn networks(&self, path: &Path) {
+        self.boot.log.network(Some(path.satisfied));
     }
 
     pub fn wait(&mut self, waiting: Waiting) {
@@ -419,6 +449,113 @@ mod tests {
             _ => None,
         });
         assert_eq!(sent.collect::<Vec<_>>().concat(), b"abc\x7fde");
+    }
+
+    fn wait_for(log: &crate::Log, machine: &str, what: &str) {
+        let logged = || log.entries(Some(machine)).iter().any(|e| e.what == what);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !logged() {
+            assert!(std::time::Instant::now() < deadline, "never logged {what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_log_has_what_the_app_did_and_its_still_there_at_the_next_launch() {
+        const BOTH: &str = r#"{
+            "list": [
+                {"name": "omarchy", "host": "127.0.0.1", "port": 1, "user": "eli"},
+                {"name": "devbox", "host": "127.0.0.1", "port": 1, "user": "eli"}
+            ],
+            "last": "omarchy"
+        }"#;
+        let (mut session, mut rt, _) = session("log", BOTH);
+        session.leave(&mut rt.state);
+        session.let_go(&mut rt.state);
+        session.back(&mut rt.state);
+        wait_for(&session.boot.log, "omarchy", "Couldn't connect to omarchy");
+        let path = Path {
+            satisfied: false,
+            interfaces: Vec::new(),
+        };
+        session.networks(&path);
+        let devbox = rt.state.mobile().unwrap().machines.get("devbox").cloned();
+        session.switch(&mut rt, devbox, Arc::new(|| {}));
+        wait_for(&session.boot.log, "devbox", "Couldn't connect to devbox");
+        let folder = session.boot.home.state().parent().unwrap().to_owned();
+        drop((session, rt));
+
+        let boot = Boot::new(&folder, Device::Phone, "a test");
+        let entries = boot.log.entries(None);
+        let find = |what: &str| {
+            let at = entries.iter().position(|e| e.what == what);
+            at.unwrap_or_else(|| panic!("no {what}: {entries:#?}"))
+        };
+        let order = [
+            "Horde opened",
+            "Network",
+            "Horde went to the background",
+            "Let go of omarchy",
+            "Horde came back",
+            "Connecting to omarchy",
+            "Couldn't connect to omarchy",
+            "Network changed",
+            "Connecting to devbox",
+        ];
+        assert!(order.map(find).is_sorted(), "{entries:#?}");
+        let detail = |what: &str| entries[find(what)].detail.as_str();
+        assert_eq!(detail("Let go of omarchy"), "Horde was in the background");
+        assert_eq!(detail("Horde came back"), "After 0 s");
+        assert_eq!(detail("Connecting to omarchy"), "eli@127.0.0.1:1");
+        let failed = detail("Couldn't connect to omarchy");
+        assert!(failed.contains("refused"), "{failed}");
+        let picked = entries.iter().rfind(|e| e.what == "Let go of omarchy");
+        assert_eq!(picked.unwrap().detail, "You picked devbox");
+        let opened = entries.iter().filter(|e| e.what == "Horde opened");
+        assert_eq!(opened.count(), 2);
+    }
+
+    #[test]
+    fn nothing_typed_or_shown_and_no_key_reaches_the_log() {
+        const TYPED: &str = "hunter2";
+        const SHOWN: &str = "for your eyes only";
+        let (mut session, mut rt, fake) = session("private", MACHINES);
+        rt.update(|s, tx| s.mobile_sidebar(false, tx));
+        frames(&mut rt);
+        fake.output("t1", format!("\x1bc{SHOWN}").as_bytes());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let shows = |rt: &Runtime<State>| {
+            let viewer = rt.state.viewers.get("t1");
+            let pane = viewer.and_then(|v| v.pane.as_ref());
+            pane.is_some_and(|pane| pane.snapshot.text().contains(SHOWN))
+        };
+        while !shows(&rt) {
+            assert!(std::time::Instant::now() < deadline, "never shown");
+            rt.state.settle();
+            frames(&mut rt);
+        }
+        type_text(&mut rt, TYPED);
+        rt.paste(TYPED);
+        frames(&mut rt);
+        let sent = fake.core().sent.iter().any(
+            |(_, out)| matches!(out, Out::Input(bytes) if String::from_utf8_lossy(bytes).contains(TYPED)),
+        );
+        assert!(sent, "it reached the terminal");
+        session.leave(&mut rt.state);
+        session.let_go(&mut rt.state);
+        session.back(&mut rt.state);
+        wait_for(&session.boot.log, "MacBook", "Couldn't connect to MacBook");
+        let shared = session.boot.log.share(None).unwrap();
+        let text = std::fs::read_to_string(shared).unwrap();
+        assert!(text.contains("Horde came back"), "{text}");
+        assert!(!text.contains(TYPED) && !text.contains(SHOWN), "{text}");
+        let secret = session.boot.identity.to_openssh();
+        for line in secret
+            .lines()
+            .chain([session.boot.identity.public_line().as_str()])
+        {
+            assert!(!text.contains(line), "{text}");
+        }
     }
 
     #[test]

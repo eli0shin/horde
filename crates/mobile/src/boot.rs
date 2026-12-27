@@ -1,14 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use herdr_client::Transport;
 use herdr_client::ssh::{Identity, Target};
+use herdr_client::{SupervisorOptions, Transport};
 use herdr_frontend::State;
 use herdr_frontend::config::fonts::files;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::{Link, Live, Offline};
 use herdr_frontend::mobile::{AppKey, Device, Machine, Machines, Mobile, machines};
 use rune::AppSpec;
+
+use crate::log::{self, Log};
 
 const KEY_FILE: &str = "ssh/id_ed25519";
 
@@ -78,11 +80,14 @@ pub struct Connection {
     pub machine: Machine,
     pub host_key: Arc<Mutex<Option<String>>>,
     target: Target,
+    log: Log,
 }
 
 impl Connection {
     pub fn link(&self) -> Box<dyn Link> {
-        Box::new(Live::new(Transport::Ssh(self.target.clone())))
+        let mut options = SupervisorOptions::new(Transport::Ssh(self.target.clone()));
+        options.observer = self.log.observer(&self.machine);
+        Box::new(Live::with_options(options))
     }
 }
 
@@ -90,11 +95,14 @@ pub struct Boot {
     pub home: Home,
     pub identity: Identity,
     pub device: Device,
+    pub log: Log,
 }
 
 impl Boot {
     pub fn new(base: &Path, device: Device, device_name: &str) -> Boot {
         let home = home(base);
+        let log = Log::open(log::folder(home.state()), device_name);
+        log.opened();
         seed_settings(&home, device);
         herdr_frontend::mobile::fix_default_keys(home.config());
         files::add_folder(fonts(&home));
@@ -103,6 +111,7 @@ impl Boot {
             home,
             identity,
             device,
+            log,
         }
     }
 
@@ -160,6 +169,7 @@ impl Boot {
             host_key: target.host_key.clone(),
             machine,
             target,
+            log: self.log.clone(),
         }
     }
 }

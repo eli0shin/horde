@@ -85,6 +85,16 @@ final class SettingsScreens {
         }
     }
 
+    void share(File log) {
+        Uri uri = SharedLog.uri(log);
+        Intent send = new Intent(Intent.ACTION_SEND)
+            .setType(SharedLog.TYPE)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri(log.getName(), uri));
+        activity.startActivity(Intent.createChooser(send, null));
+    }
+
     void pickFonts() {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
