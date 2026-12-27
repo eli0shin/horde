@@ -21,9 +21,9 @@ use serde_json::json;
 
 const WAIT: Duration = Duration::from_secs(60);
 
-const PHONE: (f32, f32) = (402.0, 700.0);
+pub const PHONE: (f32, f32) = (402.0, 700.0);
 
-const OTHER: (u16, u16) = (77, 21);
+pub const OTHER: (u16, u16) = (77, 21);
 
 /// A frame as long as the time that went by: the app times programs that answer in real time.
 fn pass(rt: &mut Runtime<State>, last: &mut Instant) {
@@ -33,7 +33,11 @@ fn pass(rt: &mut Runtime<State>, last: &mut Instant) {
     *last = now;
 }
 
-fn until(rt: &mut Runtime<State>, what: &str, mut done: impl FnMut(&mut Runtime<State>) -> bool) {
+pub fn until(
+    rt: &mut Runtime<State>,
+    what: &str,
+    mut done: impl FnMut(&mut Runtime<State>) -> bool,
+) {
     let deadline = Instant::now() + WAIT;
     let mut last = Instant::now();
     loop {
@@ -46,7 +50,7 @@ fn until(rt: &mut Runtime<State>, what: &str, mut done: impl FnMut(&mut Runtime<
     }
 }
 
-fn idle(rt: &mut Runtime<State>) {
+pub fn idle(rt: &mut Runtime<State>) {
     let until = Instant::now() + Duration::from_millis(700);
     let mut last = Instant::now();
     while Instant::now() < until {
@@ -55,7 +59,7 @@ fn idle(rt: &mut Runtime<State>) {
     }
 }
 
-fn text_of(rt: &Runtime<State>, address: &str) -> String {
+pub fn text_of(rt: &Runtime<State>, address: &str) -> String {
     rt.state
         .viewers
         .get(address)
@@ -77,7 +81,7 @@ fn received_while_hidden(rt: &Runtime<State>, address: &str) -> String {
         .text()
 }
 
-fn show(rt: &mut Runtime<State>, tab: &str) {
+pub fn show(rt: &mut Runtime<State>, tab: &str) {
     rt.state.step(0.0, Action::ShowTab(tab.into()));
     rt.invalidate();
     rt.frame(1.0 / 60.0);
@@ -92,15 +96,15 @@ fn type_text(rt: &mut Runtime<State>, text: &str) {
     }
 }
 
-struct Rig {
-    core: IsolatedCore,
+pub struct Rig {
+    pub core: IsolatedCore,
     _there: Option<IsolatedCore>,
     conn: Connection,
     on: Option<String>,
 }
 
 impl Rig {
-    fn new(relayed: bool) -> Option<Rig> {
+    pub fn new(relayed: bool) -> Option<Rig> {
         let core = IsolatedCore::new()?;
         let there = if relayed {
             let there = IsolatedCore::new()?;
@@ -125,7 +129,7 @@ impl Rig {
         })
     }
 
-    fn run(&self, script: &str) -> String {
+    pub fn run(&self, script: &str) -> String {
         self.conn
             .call(TerminalRun {
                 argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
@@ -146,7 +150,7 @@ impl Rig {
         }
     }
 
-    fn tabs(&self, terminals: &[&str]) {
+    pub fn tabs(&self, terminals: &[&str]) {
         let tabs: Vec<_> = terminals
             .iter()
             .enumerate()
@@ -184,7 +188,7 @@ impl Rig {
         self.phone_through(self.core.transport())
     }
 
-    fn phone_through(&self, transport: Transport) -> Runtime<State> {
+    pub fn phone_through(&self, transport: Transport) -> Runtime<State> {
         let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
         rt.state.with_settings(Settings::fixture());
         rt.state.set_mobile(Mobile::new(
@@ -202,7 +206,7 @@ impl Rig {
         rt
     }
 
-    fn size(&self, terminal: &str) -> (u16, u16) {
+    pub fn size(&self, terminal: &str) -> (u16, u16) {
         let t = self
             .conn
             .call(TerminalGet {
@@ -225,7 +229,7 @@ impl Rig {
             .text
     }
 
-    fn events(&self) -> EventStream {
+    pub fn events(&self) -> EventStream {
         self.conn
             .subscribe(EventsSubscribe::default())
             .wait()
@@ -233,7 +237,7 @@ impl Rig {
             .1
     }
 
-    fn other_device(&self, terminal: &str) -> AttachStream {
+    pub fn other_device(&self, terminal: &str) -> AttachStream {
         self.conn
             .attach(TerminalAttach {
                 terminal: terminal.into(),
@@ -260,7 +264,7 @@ impl Rig {
     }
 }
 
-fn resizes(events: &mut EventStream, address: &str) -> Vec<(u16, u16)> {
+pub fn resizes(events: &mut EventStream, address: &str) -> Vec<(u16, u16)> {
     let mut sizes = Vec::new();
     while let Some(item) = events.next_timeout(Duration::from_millis(200)) {
         if let EventItem::Notification(Notification::Event(e)) = item

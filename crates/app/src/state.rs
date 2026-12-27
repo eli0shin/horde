@@ -58,6 +58,12 @@ pub const HISTORY: u64 = 2000;
 
 pub const RESIZE_EVERY: f64 = 0.025;
 
+/// How long the last of several sizes holds before a slow connection carries it.
+pub const HOLDS_FOR: f64 = 0.1;
+
+/// The shortest round trip on which a size waits to hold.
+pub const SLOW_TRIP: Duration = Duration::from_millis(100);
+
 pub const REASSERT_AFTER: [f64; 2] = [0.1, 1.0];
 
 pub const RETRY_ATTACH: [f64; 2] = [0.5, 5.0];
@@ -110,6 +116,10 @@ pub struct Viewer {
     told_grid: Option<GridSize>,
     sized: bool,
     resized_at: f64,
+    /// The grid its pane has on screen, and since when.
+    fits: Option<(GridSize, f64)>,
+    /// More sizes are likely on their way.
+    settling: bool,
     reasserts: Vec<f64>,
     moved: bool,
     focus_sent: bool,
@@ -147,6 +157,35 @@ impl Viewer {
             resumed: true,
             ..Default::default()
         }
+    }
+
+    /// Attaches with the size its pane has, so its first screen is already drawn for it.
+    fn claim_params(
+        &mut self,
+        grid: GridSize,
+        cell: CellSize,
+        display: &Display,
+    ) -> TerminalAttach {
+        self.taken = vec![(grid.columns, grid.rows)];
+        self.resize_to((grid.columns, grid.rows), cell);
+        TerminalAttach {
+            resumed: false,
+            ..self.attach_params(display)
+        }
+    }
+
+    fn fits(&mut self, grid: GridSize, turning: bool, now: f64) {
+        match self.fits {
+            Some((held, _)) if held == grid => return,
+            Some(_) => self.settling |= turning || now < self.resized_at + HOLDS_FOR,
+            None => {}
+        }
+        self.fits = Some((grid, now));
+    }
+
+    fn settles_at(&self) -> Option<f64> {
+        let (_, since) = self.fits.filter(|_| self.settling)?;
+        Some(since + HOLDS_FOR)
     }
 
     fn show(&mut self, snapshot: terminal::Snapshot) {
@@ -195,6 +234,8 @@ impl Viewer {
                 Some(i) => {
                     self.taken.drain(..=i);
                 }
+                // From before the attach on its way took the size.
+                None if self.attach == Attach::Attaching => {}
                 None => {
                     self.taken.clear();
                     self.moved = self.told_grid.is_some_and(|g| (g.columns, g.rows) != core);
@@ -437,7 +478,11 @@ pub struct State {
     column: Option<Area>,
     peek_area: Option<Area>,
     window_points: (f32, f32),
+    fitted_window: (f32, f32),
+    turned_at: f64,
     window_active: bool,
+    /// Opened again, though the system hasn't said it's in front yet.
+    returning: bool,
     in_use: Option<String>,
     prompts: prompt::Prompts,
     synchronous: bool,
@@ -626,7 +671,10 @@ impl State {
             column: None,
             peek_area: None,
             window_points: crate::SIZE,
+            fitted_window: crate::SIZE,
+            turned_at: f64::NEG_INFINITY,
             window_active: true,
+            returning: false,
             in_use: None,
             prompts: prompt::Prompts::default(),
             synchronous: false,
@@ -2237,7 +2285,9 @@ impl State {
                 viewer.catching_up = false;
                 viewer.told_facts = None;
                 viewer.told_grid = None;
-                viewer.taken.clear();
+                if viewer.taken == [viewer.core] {
+                    viewer.taken.clear();
+                }
                 viewer.focus_sent = false;
                 if self.in_use.as_deref() == Some(address.as_str()) {
                     self.in_use = None;
@@ -2346,31 +2396,46 @@ impl State {
         if self.status == Status::Connected && !self.paused {
             let display = self.display();
             let mut retry_at = f64::INFINITY;
-            let on_screen = self
-                .mobile
-                .is_some()
-                .then(|| self.model.visible_terminals());
+            let cell = self.face(self.scale).metrics.cell_size();
+            let in_front = self.window_active || self.returning;
+            let on_screen = self.mobile.is_some().then(|| {
+                let shown = self.model.visible_terminals().into_iter();
+                let grids = shown.map(|a| {
+                    let rect = self.rect_of(&a).filter(|_| in_front);
+                    let grid = rect.map(|rect| self.grid_for(rect));
+                    (a, grid)
+                });
+                grids.collect::<BTreeMap<_, _>>()
+            });
             for viewer in self.viewers.values_mut() {
                 let Attach::Want { fresh } = viewer.attach else {
                     continue;
                 };
-                if on_screen
-                    .as_ref()
-                    .is_some_and(|shown| !shown.contains(&viewer.address))
-                    && viewer.held.is_empty()
-                {
-                    continue;
-                }
+                let claim = match &on_screen {
+                    None => None,
+                    Some(shown) => match shown.get(&viewer.address) {
+                        Some(grid) => *grid,
+                        None if viewer.held.is_empty() => continue,
+                        None => None,
+                    },
+                };
                 if viewer.retry_at > self.now {
                     retry_at = retry_at.min(viewer.retry_at);
                     continue;
                 }
                 viewer.attach = Attach::Attaching;
-                self.link.attach(
-                    viewer.attach_params(&display),
-                    viewer.terminal.writer(),
-                    fresh,
-                );
+                viewer.taken.clear();
+                let params = match claim {
+                    Some(grid) => {
+                        viewer.resized_at = self.now;
+                        viewer.claim_params(grid, cell, &display)
+                    }
+                    None => {
+                        viewer.resize_to(viewer.core, cell);
+                        viewer.attach_params(&display)
+                    }
+                };
+                self.link.attach(params, viewer.terminal.writer(), fresh);
             }
             if retry_at.is_finite() {
                 self.wake_at(retry_at);
@@ -2439,6 +2504,8 @@ impl State {
             told_grid: None,
             sized: false,
             resized_at: f64::NEG_INFINITY,
+            fits: None,
+            settling: false,
             reasserts: Vec::new(),
             moved: false,
             focus_sent: false,
@@ -2541,23 +2608,34 @@ impl State {
             }
         }
 
-        let shown: Vec<(String, GridSize)> = if self.window_active {
-            self.model
-                .visible_terminals()
-                .into_iter()
-                .filter(|a| {
-                    self.viewers
-                        .get(a)
-                        .is_some_and(|v| v.attach == Attach::Attached)
-                })
-                .filter_map(|a| {
-                    let grid = self.grid_for(self.rect_of(&a)?);
-                    Some((a, grid))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut shown: Vec<(String, GridSize)> = self
+            .model
+            .visible_terminals()
+            .into_iter()
+            .filter_map(|a| {
+                let grid = self.grid_for(self.rect_of(&a)?);
+                Some((a, grid))
+            })
+            .collect();
+        if self.fitted_window != self.window_points {
+            self.fitted_window = self.window_points;
+            self.turned_at = now;
+        }
+        let turning = now < self.turned_at + HOLDS_FOR;
+        for (address, viewer) in &mut self.viewers {
+            match shown.iter().find(|(a, _)| a == address) {
+                Some((_, grid)) => viewer.fits(*grid, turning, now),
+                None => {
+                    viewer.fits = None;
+                    viewer.settling = false;
+                }
+            }
+        }
+        shown.retain(|(a, _)| {
+            let viewer = self.viewers.get(a);
+            self.window_active && viewer.is_some_and(|v| v.attach == Attach::Attached)
+        });
+        let slow = self.link.round_trip().is_some_and(|t| t >= SLOW_TRIP);
         for (address, viewer) in &mut self.viewers {
             if viewer.sized && !shown.iter().any(|(a, _)| a == address) {
                 viewer.sized = false;
@@ -2578,8 +2656,13 @@ impl State {
                 viewer.told_grid = None;
             }
             if viewer.told_grid != Some(grid) {
-                let due = viewer.resized_at + RESIZE_EVERY;
-                if viewer.told_grid.is_some() && now < due {
+                let redraws = (viewer.vt.0, viewer.vt.1) != (grid.columns, grid.rows);
+                let due = match viewer.settles_at() {
+                    Some(at) if slow && redraws => at,
+                    _ if viewer.told_grid.is_some() => viewer.resized_at + RESIZE_EVERY,
+                    _ => f64::NEG_INFINITY,
+                };
+                if now < due {
                     self.ui.wake = Some(self.ui.wake.map_or(due, |w| w.min(due)));
                 } else {
                     let before = viewer.vt;
@@ -2598,7 +2681,10 @@ impl State {
                     viewer.told_grid = Some(grid);
                     viewer.moved = false;
                     viewer.resized_at = now;
+                    viewer.settling = false;
                 }
+            } else {
+                viewer.settling = false;
             }
         }
         for claim in claims {
@@ -2980,6 +3066,8 @@ impl State {
     }
 
     pub fn on_focus(s: &mut State, active: bool, tx: &mut Tx) {
+        // Android says again that it isn't in front while it comes back.
+        s.returning &= s.window_active == active;
         s.window_active = active;
         s.step(tx.clock(), Event::WindowActive(active));
         if active {

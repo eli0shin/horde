@@ -1,4 +1,8 @@
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
+
+/// One answer the core or a sleeping phone was late with doesn't make the link slow.
+const TRIPS: usize = 3;
 
 const SLOWEST: Duration = Duration::from_secs(3);
 
@@ -44,6 +48,7 @@ pub(crate) struct Flow {
     heard: Instant,
     asked: Option<Instant>,
     slowest: (Duration, Instant),
+    trips: VecDeque<Duration>,
 }
 
 impl Flow {
@@ -56,7 +61,19 @@ impl Flow {
             heard: now,
             asked: None,
             slowest: (Duration::ZERO, now),
+            trips: VecDeque::new(),
         }
+    }
+
+    pub fn trip(&mut self, trip: Duration) {
+        if self.trips.len() == TRIPS {
+            self.trips.pop_front();
+        }
+        self.trips.push_back(trip);
+    }
+
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.trips.iter().min().copied()
     }
 
     pub fn sent(&mut self, bytes: usize, what: Sent, now: Instant) -> u64 {
@@ -160,6 +177,21 @@ mod tests {
         assert_eq!(f.health(t.at(13.1)), Health::Gone);
         f.heard(t.at(13.2));
         assert_eq!(f.health(t.at(13.2)), Health::Answering);
+    }
+
+    #[test]
+    fn a_round_trip_is_the_links_and_not_one_late_answers() {
+        let (mut f, _) = flow();
+        let ms = Duration::from_millis;
+        assert_eq!(f.round_trip(), None);
+        for trip in [ms(20), ms(30_000), ms(25)] {
+            f.trip(trip);
+        }
+        assert_eq!(f.round_trip(), Some(ms(20)));
+        for trip in [ms(240), ms(210), ms(400)] {
+            f.trip(trip);
+        }
+        assert_eq!(f.round_trip(), Some(ms(210)));
     }
 
     #[test]

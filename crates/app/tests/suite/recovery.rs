@@ -249,6 +249,10 @@ pub struct Proxy {
 
 impl Proxy {
     pub fn new(core: &IsolatedCore) -> Proxy {
+        Proxy::delayed(core, Duration::ZERO)
+    }
+
+    pub fn delayed(core: &IsolatedCore, each_way: Duration) -> Proxy {
         let Transport::Hc(hc) = core.transport() else {
             unreachable!("the isolated core goes through hc")
         };
@@ -270,13 +274,19 @@ impl Proxy {
                 let (up, down) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                 kept.lock().unwrap().push(child);
                 let answers = near.try_clone().unwrap();
-                carry(near, up, dial, shared.clone(), || {});
+                carry(near, late(up, each_way), dial, shared.clone(), || {});
                 let wire = shared.clone();
-                carry(down, answers, dial, shared.clone(), move || {
-                    if dial > wire.dead.load(Ordering::SeqCst) {
-                        let _ = closing.shutdown(std::net::Shutdown::Both);
-                    }
-                });
+                carry(
+                    down,
+                    late(answers, each_way),
+                    dial,
+                    shared.clone(),
+                    move || {
+                        if dial > wire.dead.load(Ordering::SeqCst) {
+                            let _ = closing.shutdown(std::net::Shutdown::Both);
+                        }
+                    },
+                );
             }
         });
         Proxy {
@@ -301,6 +311,36 @@ impl Proxy {
 impl Drop for Proxy {
     fn drop(&mut self) {
         self.cut();
+    }
+}
+
+struct Late(std::sync::mpsc::Sender<(Instant, Vec<u8>)>);
+
+fn late(mut to: impl Write + Send + 'static, by: Duration) -> Box<dyn Write + Send> {
+    if by.is_zero() {
+        return Box::new(to);
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<(Instant, Vec<u8>)>();
+    std::thread::spawn(move || {
+        for (sent, bytes) in rx {
+            std::thread::sleep((sent + by).saturating_duration_since(Instant::now()));
+            if to.write_all(&bytes).and_then(|()| to.flush()).is_err() {
+                break;
+            }
+        }
+    });
+    Box::new(Late(tx))
+}
+
+impl Write for Late {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let sent = self.0.send((Instant::now(), bytes.to_vec()));
+        sent.map_err(|_| std::io::ErrorKind::BrokenPipe)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

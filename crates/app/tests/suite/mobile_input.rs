@@ -1878,7 +1878,7 @@ fn typed_and_focus(
 }
 
 #[test]
-fn a_quick_switch_detaches_the_panes_and_reattaches_them_over_the_same_core() {
+fn a_quick_switch_detaches_the_panes_and_reattaches_them_at_their_size_over_the_same_core() {
     let (mut rt, fake, _) = runtime_with_core("quick-switch");
     rt.update(|s: &mut State, tx| State::on_focus(s, true, tx));
     frames(&mut rt, 3);
@@ -1922,7 +1922,15 @@ fn a_quick_switch_detaches_the_panes_and_reattaches_them_over_the_same_core() {
         .map(|a| a.terminal.as_str())
         .collect();
     assert_eq!(again.len(), attached.len(), "{again:?}");
-    assert!(core.attaches[attaches_before..].iter().all(|a| a.resumed));
+    for attach in &core.attaches[attaches_before..] {
+        let snapshot = &rt.state.viewers[&attach.terminal]
+            .pane
+            .as_ref()
+            .unwrap()
+            .snapshot;
+        assert_eq!((attach.cols, attach.rows), (snapshot.cols, snapshot.rows));
+        assert!(!attach.resumed, "it takes the size as it attaches");
+    }
     drop(core);
     assert_eq!(rt.state.status, herdr_frontend::state::Status::Connected);
     let (_, focus) = typed_and_focus(&fake, "t1", sent_before);

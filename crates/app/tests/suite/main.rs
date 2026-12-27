@@ -40,6 +40,7 @@ mod questions;
 mod recovery;
 mod remote_machine;
 mod resize_redraw;
+mod resizes;
 mod scrollback;
 mod send_files;
 mod shell;
