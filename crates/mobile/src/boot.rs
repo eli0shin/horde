@@ -99,9 +99,9 @@ pub struct Boot {
 }
 
 impl Boot {
-    pub fn new(base: &Path, device: Device, device_name: &str) -> Boot {
+    pub fn new(base: &Path, device: Device, device_name: &str, system: &str) -> Boot {
         let home = home(base);
-        let log = Log::open(log::folder(home.state()), device_name);
+        let log = Log::open(log::folder(home.state()), device_name, system);
         log.opened();
         seed_settings(&home, device);
         herdr_frontend::mobile::fix_default_keys(home.config());

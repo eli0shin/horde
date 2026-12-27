@@ -556,7 +556,7 @@ mod tests {
 
     fn log() -> Log {
         let folder = std::env::temp_dir().join("horde-no-log");
-        Log::open(folder, "a phone")
+        Log::open(folder, "a phone", "iOS 27.2")
     }
 
     fn titles(sections: &[Section]) -> Vec<Vec<String>> {
@@ -594,7 +594,7 @@ mod tests {
 
         let folder = Folder::new("finished");
         let start = || {
-            let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+            let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
             Session::start(boot).2
         };
         let switch = |s: &State| {
@@ -663,7 +663,7 @@ mod tests {
         let folder = Folder::new("log-page");
         let old = "2001-02-03 04:05:06.000 -05:00\tomarchy\tConnected to omarchy\t\n";
         std::fs::write(folder.0.join("horde.log"), old).unwrap();
-        let log = Log::open(folder.0.clone(), "a phone");
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
         for _ in 0..3 {
             log.machine("omarchy", "Couldn't connect to omarchy", "no answer");
         }
@@ -804,7 +804,7 @@ mod tests {
         machines.last = Some("MacBook".into());
         std::fs::create_dir_all(folder.0.join("state")).unwrap();
         std::fs::write(folder.0.join("state/machines.json"), machines.to_json()).unwrap();
-        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
         let (mut session, _, mut state) = Session::start(boot);
         let fields = |name: &str, port: &str| [name, "eli", "127.0.0.1", port].map(String::from);
 
@@ -849,7 +849,7 @@ mod tests {
         saved.last = Some("MacBook".into());
         std::fs::create_dir_all(folder.0.join("state")).unwrap();
         std::fs::write(folder.0.join("state/machines.json"), saved.to_json()).unwrap();
-        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone");
+        let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
         let home = boot.home.clone();
         let (_session, _, mut state) = Session::start(boot);
 

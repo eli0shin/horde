@@ -454,6 +454,10 @@ impl Canceller {
     pub(crate) fn cancel(&self) {
         self.0.shutdown();
     }
+
+    pub(crate) fn ending(&self) -> Option<String> {
+        lock(&self.0.ending).clone()
+    }
 }
 
 fn decode<C: Call>(value: Value) -> Result<C::Result, Error> {

@@ -271,7 +271,7 @@ mod tests {
         machines.last = Some("MacBook".into());
         std::fs::write(folder.join("state/machines.json"), machines.to_json()).unwrap();
 
-        let boot = Boot::new(&folder, Device::Phone, "a phone");
+        let boot = Boot::new(&folder, Device::Phone, "a phone", "iOS 27.2");
         let (mut session, _, state) = Session::start(boot);
         let mut rt = app().headless_runtime(PHONE, Env::new(true, 2.0));
         rt.state = state;
@@ -310,7 +310,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("state")).unwrap();
         std::fs::write(dir.join("state/machines.json"), machines).unwrap();
-        let (session, _, state) = Session::start(Boot::new(&dir, Device::Phone, "a test"));
+        let (session, _, state) =
+            Session::start(Boot::new(&dir, Device::Phone, "a test", "iOS 27.2"));
         let mut rt = app().headless_runtime((412.0, 915.0), Env::new(true, 2.0));
         rt.state = state;
         let fake = fixtures::demo_core();
@@ -485,7 +486,7 @@ mod tests {
         let folder = session.boot.home.state().parent().unwrap().to_owned();
         drop((session, rt));
 
-        let boot = Boot::new(&folder, Device::Phone, "a test");
+        let boot = Boot::new(&folder, Device::Phone, "a test", "iOS 27.2");
         let entries = boot.log.entries(None);
         let find = |what: &str| {
             let at = entries.iter().position(|e| e.what == what);

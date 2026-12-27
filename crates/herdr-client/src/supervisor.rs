@@ -112,6 +112,10 @@ impl Dial {
         }
     }
 
+    fn ending(&self) -> Option<String> {
+        lock(&self.opening).as_ref()?.ending()
+    }
+
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
@@ -443,8 +447,12 @@ fn connect(shared: &Shared, options: &SupervisorOptions, dial: &Dial) -> Result<
                 after: started.elapsed(),
             }
         } else {
+            let ending = match error {
+                Error::Lost | Error::Io(_) => dial.ending(),
+                _ => None,
+            };
             Step::Failed {
-                why: error.for_log(),
+                why: ending.unwrap_or_else(|| error.for_log()),
             }
         });
     }

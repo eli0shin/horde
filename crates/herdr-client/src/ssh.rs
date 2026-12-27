@@ -713,6 +713,24 @@ mod tests {
     }
 
     #[test]
+    fn a_connect_that_hc_ends_before_its_answer_says_so() {
+        let core = crate::test_core::FakeCore::serve(drop);
+        let app = Identity::generate("app").unwrap();
+        let (port, _, _) = serve(&app, core.path().to_owned());
+        let target = Target::new("127.0.0.1", port, "eli", app);
+        let mut options = crate::SupervisorOptions::new(crate::Transport::Ssh(target));
+        let (tx, steps) = std::sync::mpsc::channel();
+        options.observer = crate::Observer::new(move |step| {
+            let _ = tx.send(step);
+        });
+        let _supervisor = crate::Supervisor::start(options, crate::no_wake());
+        let next = || steps.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(next(), crate::Step::Connecting);
+        let why = "hc connect ended on the machine".to_owned();
+        assert_eq!(next(), crate::Step::Failed { why });
+    }
+
+    #[test]
     fn a_key_the_machine_doesnt_know_is_refused_with_how_to_fix_it() {
         let core = core();
         let known = Identity::generate("known").unwrap();

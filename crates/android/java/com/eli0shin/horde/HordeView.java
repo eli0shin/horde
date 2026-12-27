@@ -73,6 +73,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
         nativeCreate(
             new File(context.getFilesDir(), "horde").getPath(),
             name == null ? android.os.Build.MODEL : name,
+            "Android " + android.os.Build.VERSION.RELEASE,
             sinceLaunch);
         configured(getResources().getConfiguration());
     }
@@ -428,7 +429,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
         }
     }
 
-    private native void nativeCreate(String folder, String deviceName, long sinceLaunchMs);
+    private native void nativeCreate(String folder, String deviceName, String system, long sinceLaunchMs);
     private native void nativeSurfaceCreated(Surface surface, int width, int height, float density, boolean dark);
     private native void nativeSurfaceChanged(int width, int height, float density);
     private native void nativeSurfaceDestroyed();

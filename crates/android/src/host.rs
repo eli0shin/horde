@@ -96,8 +96,14 @@ fn state_of<'a>(
 }
 
 impl Host {
-    pub fn new(folder: &Path, device_name: &str, launched: Instant, waker: Waker) -> Host {
-        let boot = Boot::new(folder, Device::Phone, device_name);
+    pub fn new(
+        folder: &Path,
+        device_name: &str,
+        system: &str,
+        launched: Instant,
+        waker: Waker,
+    ) -> Host {
+        let boot = Boot::new(folder, Device::Phone, device_name, system);
         let (session, spec, mut state) = Session::start(boot);
         if let Some(mobile) = state.mobile.as_mut() {
             mobile.host_opens_links = true;

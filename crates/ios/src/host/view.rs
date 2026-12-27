@@ -1164,7 +1164,9 @@ impl MetalView {
         } else {
             Device::Phone
         };
-        let boot = Boot::new(&support_folder(), kind, &device.name().to_string());
+        let name = device.name().to_string();
+        let system = format!("{} {}", device.systemName(), device.systemVersion());
+        let boot = Boot::new(&support_folder(), kind, &name, &system);
         let (session, spec, state) = Session::start(boot);
         let layer_ptr = Retained::as_ptr(&layer) as *mut c_void;
         let host = unsafe {

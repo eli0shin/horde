@@ -22,6 +22,7 @@ pub struct Log(Arc<Inner>);
 struct Inner {
     folder: PathBuf,
     about: String,
+    system: String,
     max: u64,
     writing: Mutex<Writing>,
 }
@@ -59,14 +60,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Log {
-    pub fn open(folder: PathBuf, device_name: &str) -> Log {
-        Log::holding(folder, device_name, MAX_BYTES)
+    pub fn open(folder: PathBuf, device_name: &str, system: &str) -> Log {
+        Log::holding(folder, device_name, system, MAX_BYTES)
     }
 
-    fn holding(folder: PathBuf, device_name: &str, max: u64) -> Log {
+    fn holding(folder: PathBuf, device_name: &str, system: &str, max: u64) -> Log {
         Log(Arc::new(Inner {
             folder,
             about: format!("{} on {device_name}", env!("CARGO_PKG_VERSION")),
+            system: system.to_owned(),
             max,
             writing: Mutex::default(),
         }))
@@ -251,7 +253,10 @@ impl Log {
             _ => std::fs::create_dir_all(&folder)?,
         }
         let now = stamp(SystemTime::now());
-        let mut text = format!("Horde {}. Shared {now}\n\n", self.0.about);
+        let mut text = format!(
+            "Horde {}, {}. Shared {now}\n\n",
+            self.0.about, self.0.system
+        );
         for entry in self.entries(machine) {
             text.push_str(&format!("{}  {}", entry.at, entry.what));
             if !entry.detail.is_empty() {
@@ -489,12 +494,12 @@ mod tests {
     #[test]
     fn entries_are_there_after_a_restart_and_a_machine_has_its_own_and_the_apps() {
         let folder = Folder::new("restart");
-        let log = Log::open(folder.0.clone(), "a phone");
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
         log.app("Horde went to the background", "");
         log.let_go("omarchy", "You picked\tdevbox\n");
         log.machine("devbox", "Connected to devbox", "");
         drop(log);
-        let log = Log::open(folder.0.clone(), "a phone");
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
         assert_eq!(log.entries(None).len(), 3);
         let omarchy = log.entries(Some("omarchy"));
         assert_eq!(omarchy.len(), 2);
@@ -505,7 +510,7 @@ mod tests {
     #[test]
     fn the_oldest_entries_make_room_for_new_ones() {
         let folder = Folder::new("room");
-        let log = Log::holding(folder.0.clone(), "a phone", 2_000);
+        let log = Log::holding(folder.0.clone(), "a phone", "iOS 27.2", 2_000);
         for i in 0..200 {
             log.app(&format!("entry {i}"), "");
         }
@@ -519,7 +524,7 @@ mod tests {
     #[test]
     fn a_renamed_machine_keeps_its_entries_and_an_open_connection_uses_the_new_name() {
         let folder = Folder::new("renamed");
-        let log = Log::open(folder.0.clone(), "a phone");
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
         let mut machines = herdr_frontend::mobile::Machines::default();
         let machine = machines.add("omarchy", "eli@omarchy").unwrap().clone();
         let _observer = log.observer(&machine);
@@ -541,7 +546,7 @@ mod tests {
     #[test]
     fn a_connections_log_says_where_it_went_what_came_back_and_how_it_ended() {
         let folder = Folder::new("steps");
-        let log = Log::open(folder.0.clone(), "a phone");
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
         let mut machines = herdr_frontend::mobile::Machines::default();
         let machine = machines.add("omarchy", "eli@omarchy:2222").unwrap().clone();
         let observer = log.observer(&machine);
@@ -637,7 +642,7 @@ mod tests {
     #[test]
     fn a_vpn_that_drops_is_a_network_change_and_the_same_networks_again_arent() {
         let folder = Folder::new("network");
-        let log = Log::open(folder.0.clone(), "a phone");
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
         let net = |list: &[(&str, &str)]| -> Vec<(String, IpAddr)> {
             let each = list.iter();
             each.map(|(name, ip)| ((*name).to_owned(), ip.parse().unwrap()))
@@ -685,7 +690,7 @@ mod tests {
     #[test]
     fn the_shared_file_is_text_named_for_its_machine_and_day() {
         let folder = Folder::new("share");
-        let log = Log::open(folder.0.clone(), "a phone");
+        let log = Log::open(folder.0.clone(), "a phone", "iOS 27.2");
         log.let_go("a/b", "You picked devbox");
         log.machine("devbox", "Connected to devbox", "");
         let all = log.share(None).unwrap();
@@ -698,6 +703,7 @@ mod tests {
             "{name}"
         );
         let text = std::fs::read_to_string(one).unwrap();
+        assert!(text.contains(" on a phone, iOS 27.2. Shared 20"), "{text}");
         assert!(
             text.contains("  Let go of a/b: You picked devbox\n"),
             "{text}"
