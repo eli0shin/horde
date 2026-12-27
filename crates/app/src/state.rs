@@ -1183,7 +1183,7 @@ impl State {
         self.answer = TextEdit::new(draft);
         self.answer.set_selection(end, end);
         self.answer.focused = focused;
-        if shown.is_some() && (self.answer_for.is_none() || self.mobile.is_some()) {
+        if shown.is_some() {
             self.ui.focus = Some(Focus::Popup);
         }
         if let Some(key) = &shown {

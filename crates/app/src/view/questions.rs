@@ -77,20 +77,14 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         "Questions",
         Some(overlay::note(s, format!("{} open · Esc", listed.len())).key("questions-count")),
     );
-    let body = col()
+    col()
         .w_full()
         .min_h(0.0)
         .shrink()
         .child(el().w_full().px(18.0).pt(16.0).pb(6.0).child(title))
         .child(list(s, &listed, face.style(), cx))
         .child(hairline(s.chrome.border).mt(6.0))
-        .child(reader(s, &face, cx));
-    match s.mobile() {
-        Some(_) => body
-            .on_press(|_: &mut State| {})
-            .preserve_focus_on_press(true),
-        None => body,
-    }
+        .child(reader(s, &face, cx))
 }
 
 fn linked(s: &State, asking: &Asking) -> El {
