@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.26.1
+
+### Patch Changes
+
+- [#318](https://github.com/eli0shin/horde/pull/318) [`efd48e3`](https://github.com/eli0shin/horde/commit/efd48e3355ac742ab28fa6ff55d06d590b2add13) Thanks [@eli0shin](https://github.com/eli0shin)! - A session keeps the phone's size when you leave Horde on the phone. A Horde window on another device that shows the same session no longer resizes it until you use that window.
+
 ## 0.26.0
 
 ### Minor Changes
