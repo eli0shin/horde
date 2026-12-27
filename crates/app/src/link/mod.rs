@@ -8,6 +8,8 @@ pub use fake::{Fake, FakeCore, printed};
 pub use live::Live;
 pub use put::MAX_BYTES as PUT_MAX_BYTES;
 
+use std::time::Duration;
+
 use herdr_proto::methods::TerminalAttach;
 use herdr_proto::{CloseReason, Display, ErrorKind, Hello, RpcError, StreamCaps, Terminal};
 use herdr_shared::Round;
@@ -88,6 +90,10 @@ pub trait Link {
     fn machine(&mut self, call: MachineCall);
 
     fn network_changed(&mut self) {}
+
+    fn round_trip(&self) -> Option<Duration> {
+        None
+    }
 
     fn close_in_background(self: Box<Self>) {
         drop(self);

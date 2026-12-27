@@ -132,6 +132,10 @@ impl Link for Live {
         }
     }
 
+    fn round_trip(&self) -> Option<Duration> {
+        self.connection()?.round_trip()
+    }
+
     fn start(&mut self, wake: rune::Waker) {
         if self.supervisor.is_some() {
             return;

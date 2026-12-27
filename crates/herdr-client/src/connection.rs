@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use herdr_proto::frame::{CONTROL, MAX_PAYLOAD};
 use herdr_proto::hello::feature;
 use herdr_proto::methods::{
-    AttachResult, EventsSubscribe, ServerStatus, SubscribeResult, TerminalAttach,
+    AttachResult, EventsSubscribe, MachineList, ServerStatus, SubscribeResult, TerminalAttach,
 };
 use herdr_proto::rpc::{Call, Id, Incoming, Request, Response, cancel_request};
 use herdr_proto::{
@@ -33,6 +33,9 @@ pub const EVENTS_EXTRA_CREDIT: u32 = 1 << 20;
 const EARLY_LIMIT: usize = 8 << 20;
 
 const READ_CHUNK: usize = 64 * 1024;
+
+/// The core answers these from memory, so the wait for one is the link's.
+const ANSWERED_AT_ONCE: [&str; 2] = [MachineList::METHOD, ServerStatus::METHOD];
 
 pub const USES: &[&str] = &[
     "terminal.run",
@@ -142,6 +145,7 @@ struct Routes {
 
 struct CallRoute {
     method: &'static str,
+    asked: Instant,
     sent: u64,
     timeout: Option<Duration>,
     deadline: Option<Instant>,
@@ -355,6 +359,10 @@ impl Connection {
             });
     }
 
+    pub fn round_trip(&self) -> Option<Duration> {
+        lock(&self.inner().flow).round_trip()
+    }
+
     pub(crate) fn slowest(&self) -> Duration {
         lock(&self.inner().flow).slowest(Instant::now())
     }
@@ -545,6 +553,7 @@ impl Inner {
                 id,
                 CallRoute {
                     method: P::METHOD,
+                    asked: Instant::now(),
                     sent,
                     timeout,
                     deadline,
@@ -651,7 +660,13 @@ impl Inner {
             return;
         };
         routes.answered = routes.answered.max(id);
-        lock(&self.flow).answered(route.sent);
+        {
+            let mut flow = lock(&self.flow);
+            flow.answered(route.sent);
+            if ANSWERED_AT_ONCE.contains(&route.method) {
+                flow.trip(route.asked.elapsed());
+            }
+        }
         let outcome = match (response.outcome, route.opens_stream) {
             (Err(e), _) => Err(Error::Rpc(e)),
             (Ok(value), None) => Ok(Reply {

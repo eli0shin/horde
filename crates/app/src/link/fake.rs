@@ -1,6 +1,7 @@
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
 use herdr_proto::methods::{DocGetResult, DocSetResult, ExecResult, ReadResult, TerminalAttach};
 use herdr_proto::types::{Machine, MachineState, MachineView};
@@ -38,6 +39,7 @@ pub struct FakeCore {
     pub machines: Vec<MachineView>,
     pub machine_calls: Vec<MachineCall>,
     pub network_changes: usize,
+    pub round_trip: Option<Duration>,
     pub machine_fails: BTreeMap<String, RpcError>,
     pub answers_as: BTreeMap<String, String>,
     pub fails_once_removed: BTreeMap<String, RpcError>,
@@ -618,6 +620,7 @@ impl Link for Fake {
     fn attach(&mut self, params: TerminalAttach, writer: terminal::Writer, fresh: bool) {
         let mut core = self.core();
         let address = params.terminal.clone();
+        let (resumed, cols, rows) = (params.resumed, params.cols, params.rows);
         core.attaches.push(params);
         core.hidden.remove(&address);
         if let Some(why) = core.refuse_attaches.clone() {
@@ -626,6 +629,9 @@ impl Link for Fake {
                 result: Err(why),
             });
             return;
+        }
+        if !resumed {
+            core.set_size(&address, cols, rows);
         }
         let result = match core.terminals.get(&address) {
             Some(t) if t.state == TerminalState::Live => {
@@ -748,6 +754,10 @@ impl Link for Fake {
 
     fn network_changed(&mut self) {
         self.core().network_changes += 1;
+    }
+
+    fn round_trip(&self) -> Option<Duration> {
+        self.core().round_trip
     }
 
     fn machine(&mut self, call: MachineCall) {
