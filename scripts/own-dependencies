@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Prints true when a commit builds other third-party dependencies than its first parent."""
+
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def read(commit, file):
+    show = ["git", "show", f"{commit}:{file}"]
+    return subprocess.run(show, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+def dependencies(commit):
+    lock = tomllib.loads(read(commit, "Cargo.lock"))
+    manifest = tomllib.loads(read(commit, "Cargo.toml"))
+    return (
+        [package for package in lock["package"] if "source" in package],
+        manifest["profile"],
+        read(commit, "rust-toolchain.toml"),
+        read(commit, ".cargo/config.toml"),
+    )
+
+
+print("true" if dependencies(sys.argv[1]) != dependencies(f"{sys.argv[1]}^1") else "false")
