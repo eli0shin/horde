@@ -849,8 +849,7 @@ fn quitting_before_the_machine_is_back_finishes_the_edit_at_the_next_launch() {
     show_devbox(&mut rt);
     neither_address_works(&fake);
     edit_address(&mut rt, "devbox", "vps");
-    let saved = rt.state.model.saved_view().to_json();
-    drop(rt);
+    quit(rt, &dir);
     assert!(
         fake.core()
             .machines
@@ -858,10 +857,7 @@ fn quitting_before_the_machine_is_back_finishes_the_edit_at_the_next_launch() {
             .all(|m| m.machine.name != "devbox")
     );
     fake.core().machine_fails.clear();
-    let home = Home::at(dir.join("home"));
-    home.save_now(herdr_frontend::home::VIEW, saved);
-
-    let mut rt = relaunched(&fake, home);
+    let mut rt = relaunched(&fake, &dir);
     assert_eq!(devbox(&fake).target, "vps");
     assert_moved_on(&mut rt, &dir);
     assert!(rt.state.model.saved_view().moves.is_empty());
@@ -912,11 +908,8 @@ fn a_machine_neither_address_takes_back_can_be_removed_and_a_relaunch_doesnt_bri
     rt.state.settle();
     assert_eq!(machine_calls(&fake).len(), asked, "nothing is tried again");
 
-    let saved = rt.state.model.saved_view().to_json();
-    drop(rt);
-    let home = Home::at(dir.join("home"));
-    home.save_now(herdr_frontend::home::VIEW, saved);
-    let rt = relaunched(&fake, home);
+    quit(rt, &dir);
+    let rt = relaunched(&fake, &dir);
     assert_eq!(machine_calls(&fake).len(), asked);
     assert_devbox_gone(&rt, &fake);
 }
@@ -990,9 +983,19 @@ fn removing_a_machine_already_added_back_by_hand_removes_it_from_the_core() {
     }
 }
 
-fn relaunched(fake: &Fake, home: Home) -> Runtime<State> {
+fn quit(mut rt: Runtime<State>, dir: &Path) {
+    let hidden = rt.state.shared.get(model::agents::HIDDEN_MACHINES_KEY);
+    assert_hidden(dir, hidden.cloned().expect("show_devbox hid devbox"));
+    rt.update(State::on_close);
+}
+
+fn relaunched(fake: &Fake, dir: &Path) -> Runtime<State> {
     let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
-    rt.state = State::new(Box::new(Offline), Some(home), Keeper::default());
+    rt.state = State::new(
+        Box::new(Offline),
+        Some(Home::at(dir.join("home"))),
+        Keeper::default(),
+    );
     State::setup(&mut rt.state, std::sync::Arc::new(|| {}));
     rt.state.with_settings(Settings::fixture());
     fake.drop_connection();
@@ -1007,12 +1010,8 @@ fn an_edit_resumed_then_undone_by_hand_never_says_the_address_changed() {
     show_devbox(&mut rt);
     neither_address_works(&fake);
     edit_address(&mut rt, "devbox", "vps");
-    let saved = rt.state.model.saved_view().to_json();
-    drop(rt);
-    let home = Home::at(dir.join("home"));
-    home.save_now(herdr_frontend::home::VIEW, saved);
-
-    let mut rt = relaunched(&fake, home);
+    quit(rt, &dir);
+    let mut rt = relaunched(&fake, &dir);
     assert!(rt.state.model.moving("devbox"), "still neither");
     add_back_by_hand(&mut rt, &fake);
     rt.state.step(100.0, model::Event::Tick);
