@@ -7,6 +7,8 @@ const TEXT: &str = "whats the state of the build? i think the worker stopped and
     check it and tell me what is left to do, then start the next one if it is unblocked and dont \
     merge anything until i have looked at it myself";
 
+const FRAMES_A_KEY: usize = 7;
+
 /// Rows of a line as Pi wraps it: the last space before a word that doesn't fit ends a row.
 fn wrap(line: &str, width: usize) -> Vec<&str> {
     let mut rows = Vec::new();
@@ -151,7 +153,7 @@ impl Typist {
         self.keys += 1;
         self.at_once += usize::from(read(drawn(&self.phone)) == *self.could.last().unwrap());
         self.check();
-        for _ in 0..6 {
+        for _ in 1..FRAMES_A_KEY {
             self.phone.frame();
             self.check();
         }
@@ -203,14 +205,20 @@ fn text(snapshot: &Snapshot) -> String {
 
 #[test]
 fn letters_are_drawn_at_once_and_as_pi_then_draws_them() {
-    // Each time the line wraps, letters wait a round trip for Pi.
-    for (lag, least) in [(6, 0.85), (14, 0.8), (40, 0.6)] {
+    for lag in [6, 14, 40] {
         let mut typist = Typist::new(lag);
         typist.types(&with_typos(TEXT));
-        let at_once = typist.at_once();
+        let rows = typist.could.windows(2);
+        let wraps = rows.filter(|w| w[0].0.len() != w[1].0.len()).count();
+        let round_trip = 2 * lag / FRAMES_A_KEY + 1;
+        let waited = typist.keys - typist.at_once;
         typist.settles();
         assert_eq!(typist.phone.before, TEXT);
-        assert!(at_once > least, "lag {lag}: {at_once}");
+        assert!(wraps > 5);
+        assert!(
+            waited <= wraps * (round_trip + 1),
+            "lag {lag}: {waited} letters waited for {wraps} wraps"
+        );
     }
 }
 
@@ -439,16 +447,22 @@ fn a_backspace_too_many_brings_nothing_back() {
 
 #[test]
 fn a_hardware_keyboards_letters_are_drawn_too() {
-    let mut typist = Typist::new(20);
-    typist.phone.slow = 4;
+    let mut phone = Phone::with(20, false);
+    phone.draws = true;
+    phone.pi_has("", "");
+    phone.slow = 4;
     for c in "typed".chars() {
-        typist.phone.rt.key(rune::KeyEvent {
+        phone.rt.key(rune::KeyEvent {
             key: Key::Text(c.into()),
             mods: Default::default(),
         });
-        typist.phone.frame();
+        phone.frame();
+        phone.pause();
     }
-    assert_eq!(text(drawn(&typist.phone)), "typed");
+    assert!(is_ahead(&phone));
+    assert_eq!(text(drawn(&phone)), "typed");
+    phone.wait();
+    assert_eq!(text(shown(&phone)), "typed");
 }
 
 #[test]

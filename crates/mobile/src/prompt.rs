@@ -318,6 +318,8 @@ mod tests {
         news: Vec<News>,
         /// Whether Pi draws its prompt too, after it says what's in it.
         draws: bool,
+        /// Whether the on-screen keyboard is up.
+        on_screen: bool,
     }
 
     fn running(address: &str, pid: i32) -> herdr_proto::Terminal {
@@ -332,6 +334,10 @@ mod tests {
 
     impl Phone {
         fn new(lag: usize) -> Phone {
+            Phone::with(lag, true)
+        }
+
+        fn with(lag: usize, on_screen: bool) -> Phone {
             let panes = vec![fixtures::pane("pn-1", PI), fixtures::pane("pn-2", SHELL)];
             let tab = fixtures::tab("tb", "tab", fixtures::split("tb", "row", panes));
             let doc = json!({"spaces": [
@@ -373,6 +379,7 @@ mod tests {
                 shell: Vec::new(),
                 news: Vec::new(),
                 draws: false,
+                on_screen,
             };
             phone.focus(PI);
             phone.wait();
@@ -390,7 +397,7 @@ mod tests {
             self.now += 1;
             self.rt.invalidate();
             self.rt.frame(1.0 / 60.0);
-            let news = turn(&self.field, &mut self.rt, true);
+            let news = turn(&self.field, &mut self.rt, self.on_screen);
             if news != News::default() {
                 self.news.push(news);
             }

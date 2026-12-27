@@ -358,7 +358,6 @@ impl State {
             guesses.weigh(now);
             if let Some(prompt) = prompt
                 && in_use
-                && guesses.drawing
                 && (guesses.known.is_none() || guesses.stopped)
             {
                 match answer {

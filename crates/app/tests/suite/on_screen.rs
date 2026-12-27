@@ -647,3 +647,135 @@ fn a_prompt_that_got_focus_while_hidden_is_known_once_its_tab_shows() {
 fn a_prompt_on_another_machine_comes_back_with_its_tab() {
     a_hidden_prompt(true, true, true);
 }
+
+/// A Pi that takes a moment over each key, says its prompt's text and then draws it.
+const DRAWN_PROMPT: &str = r#"
+use MIME::Base64; use Time::HiRes; $| = 1;
+my ($dir) = @ARGV; my ($text, $ack, $flooded, $in) = ("first", 0, 0, "");
+sub say_so {
+    print "\e]7173;pid=$$:focus=1:ack=$ack:raw=0:before=" . encode_base64($text, "") . ":after=\e\\";
+    my $col = 1 + length $text;
+    print "\e[?2026h\e[H\e[2J----\e[2;1H$text\e[7m \e[27m\e[2;${col}H\e[?25l\e[?2026l";
+}
+print "\e[?1004h"; say_so();
+while (1) {
+    if (!$flooded && -e "$dir/go-1") {
+        say_so() for 1..25000; $flooded = 1; $text = "second"; say_so();
+    }
+    my $ready = ""; vec($ready, 0, 1) = 1;
+    next unless select($ready, undef, undef, 0.02) > 0;
+    sysread(STDIN, $in, 4096, length $in) or exit;
+    select(undef, undef, undef, 0.15);
+    while (length $in) {
+        if ($in =~ s/^\e\[I//) { say_so(); }
+        elsif ($in =~ s/^\e\[O//) { }
+        elsif ($in =~ s/^\e\]7173;\?(\d+)\e\\//) { $ack = $1; say_so(); }
+        elsif ($in =~ /^\e/) { last; }
+        else { $text .= substr($in, 0, 1, ""); say_so(); }
+    }
+}
+"#;
+
+fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
+    let case = format!("floods {floods}, unconfirmed {unconfirmed}");
+    let Some(rig) = Rig::new(false) else {
+        return;
+    };
+    let script = rig.core.folder().join("prompt.pl");
+    std::fs::write(&script, DRAWN_PROMPT).expect("the prompt's script");
+    let pi = rig.run(&format!(
+        "stty raw -echo; exec perl {} {}",
+        script.display(),
+        rig.core.folder().display(),
+    ));
+    let quiet = rig.run("printf 'quiet\\n'; exec cat");
+    rig.tabs(&[&pi, &quiet]);
+    let mut rt = rig.phone();
+    let drawn = |rt: &Runtime<State>| {
+        let pane = rt.state.viewers.get(&pi).and_then(|v| v.pane.as_ref());
+        pane.map(|p| p.drawn().line(1)).unwrap_or_default()
+    };
+    show(&mut rt, "tb-0");
+    until(&mut rt, "the prompt", |rt| {
+        drawn(rt) == "first" && rt.state.in_use() == Some(pi.as_str())
+    });
+    idle(&mut rt);
+    let mut text = "first".to_owned();
+    let types = |rt: &mut Runtime<State>, text: &mut String, letters: &str| {
+        type_text(rt, letters);
+        text.push_str(letters);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+    };
+    types(&mut rt, &mut text, "+a");
+    until(&mut rt, "Pi to have the letters", |rt| {
+        text_of(rt, &pi).contains("first+a") && drawn(rt) == "first+a"
+    });
+    if unconfirmed {
+        types(&mut rt, &mut text, "+b");
+        assert_eq!(drawn(&rt), "first+a+b", "{case}: drawn at once");
+    }
+    show(&mut rt, "tb-1");
+    until(&mut rt, "the quiet tab", |rt| {
+        text_of(rt, &quiet).contains("quiet")
+    });
+    if floods {
+        until(&mut rt, "Pi to have what was typed", |_| {
+            rig.screen(&pi).contains(&text)
+        });
+        rig.go(1);
+        until(&mut rt, "the hidden prompt to change", |_| {
+            rig.screen(&pi).contains("second")
+        });
+        text = "second".into();
+        idle(&mut rt);
+    }
+
+    show(&mut rt, "tb-0");
+    let mut seen = vec![drawn(&rt)];
+    types(&mut rt, &mut text, "+c");
+    until(&mut rt, "the letters typed as it came back", |rt| {
+        seen.push(drawn(rt));
+        text_of(rt, &pi).contains(&text)
+    });
+    seen.dedup();
+    let caught_up = seen.iter().position(|now| now.starts_with("second"));
+    let (old, new) = seen.split_at(caught_up.unwrap_or(seen.len()));
+    let typed = format!("{}+c", if unconfirmed { "first+a+b" } else { "first+a" });
+    for (stage, whole) in [(old, &typed), (new, &text)] {
+        let right = stage.iter().all(|now| whole.starts_with(now.as_str()));
+        let kept = stage.is_sorted_by_key(|now| now.len());
+        assert!(right && kept, "{case}: {seen:?}");
+    }
+    assert!(
+        old.iter().all(|now| now.starts_with("first+a")),
+        "{case}: {seen:?}"
+    );
+    if !floods && unconfirmed {
+        assert_eq!(seen[0], "first+a+b", "{case}: a drawn letter went away");
+    }
+
+    until(&mut rt, "letters to be drawn at once again", |rt| {
+        rt.state
+            .prompt(None)
+            .is_some_and(|seen| seen.prompt.before == text)
+    });
+    idle(&mut rt);
+    types(&mut rt, &mut text, "+d");
+    assert_eq!(drawn(&rt), text, "{case}");
+    assert!(!text_of(&rt, &pi).contains(&text), "{case}: Pi has them");
+    until(&mut rt, "Pi to have them", |rt| {
+        text_of(rt, &pi).contains(&text)
+    });
+    assert_eq!(drawn(&rt), text, "{case}");
+    drop(rt);
+}
+
+#[test]
+fn letters_drawn_in_a_prompt_stay_right_when_its_tab_was_hidden() {
+    for floods in [false, true] {
+        for unconfirmed in [false, true] {
+            letters_drawn_through_a_hidden_tab(floods, unconfirmed);
+        }
+    }
+}
