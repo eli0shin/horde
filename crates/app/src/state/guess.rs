@@ -23,6 +23,8 @@ pub(super) struct Guesses {
     stopped: bool,
     /// A key that isn't an [`Edit`] has gone to Pi since its text was last known.
     strayed: bool,
+    /// One is held, and hasn't gone yet.
+    stray_held: bool,
     /// How many of the unconfirmed were on their way when the connection was lost, until Pi says
     /// which of them it has.
     cut: Option<usize>,
@@ -67,21 +69,34 @@ impl Guesses {
             self.keyed = keyed;
             self.since = None;
             self.stopped = self.known.is_some();
-            self.strayed |= !self.holding;
+            self.strays();
+        }
+    }
+
+    fn strays(&mut self) {
+        match self.holding {
+            true => self.stray_held = true,
+            false => self.strayed = true,
         }
     }
 
     /// Something else may have typed into Pi meanwhile.
     pub(super) fn revisited(&mut self, before: u64, keyed: u64) {
         self.stray(before);
-        let strayed = self.strayed;
+        let strayed = (self.strayed, self.stray_held);
         self.stray(keyed);
-        self.strayed = strayed;
+        (self.strayed, self.stray_held) = strayed;
     }
 
     /// The first `sent` edits typed have gone to Pi.
     pub(super) fn sent(&mut self, sent: u64) {
         self.sent = sent;
+    }
+
+    /// What was held goes to Pi, up to the first `sent` edits typed.
+    pub(super) fn released(&mut self, sent: u64) {
+        self.sent(sent);
+        self.strayed |= std::mem::take(&mut self.stray_held);
     }
 
     pub(super) fn typed_so_far(&self) -> u64 {
@@ -141,13 +156,17 @@ impl Guesses {
         word
     }
 
-    /// Pi never said what it has.
-    pub(super) fn leave_cut(&mut self) {
+    /// Pi never said what it has. The answer is what to type ahead of what was held, so that
+    /// deletes in it can't take Pi's own letters.
+    pub(super) fn leave_cut(&mut self) -> Vec<Edit> {
+        let cut = self.cut.zip(self.known.as_ref());
+        let word = cut.and_then(|(sent, known)| known.deleted_into(sent));
         if !self.lost() {
             self.keep_raw();
             self.own = Own::after(!self.own.ends_a_word());
         }
         self.lose();
+        word.unwrap_or_default().chars().map(Edit::Type).collect()
     }
 
     fn typed(&mut self, edits: &[Edit], now: f64) {
@@ -167,13 +186,13 @@ impl Guesses {
 
     fn edit(&mut self, edit: Edit, now: f64) {
         let Some(known) = self.known.as_mut().filter(|_| !self.stopped) else {
-            self.strayed |= !self.holding;
+            self.strays();
             return;
         };
         if edit == Edit::Backspace && known.line.before.is_empty() {
             self.stopped = true;
-            self.strayed |= !self.holding;
             self.own = Own::default();
+            self.strays();
         } else {
             known.edit(edit);
             self.typed_at.push_back(now);
@@ -273,6 +292,7 @@ impl Guesses {
     /// Pi's text no longer counts, nor does anything on its way to it.
     pub(super) fn forget(&mut self) {
         self.since = None;
+        self.stray_held = false;
         self.own = Own::default();
         self.heard_raw = false;
         self.in_raw_word = false;

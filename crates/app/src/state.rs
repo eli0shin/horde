@@ -2993,7 +2993,7 @@ impl State {
         let Some(viewer) = self.viewers.get_mut(address) else {
             return;
         };
-        viewer.guesses.sent(viewer.drained);
+        viewer.guesses.released(viewer.drained);
         let mut held = std::mem::take(&mut viewer.held);
         self.release_questions(address, &mut held);
         for bytes in held {

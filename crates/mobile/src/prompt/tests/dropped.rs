@@ -334,6 +334,61 @@ fn a_pi_that_never_answers_gets_whats_typed_all_the_same() {
 }
 
 #[test]
+fn a_correction_pi_answers_too_late_for_deletes_none_of_its_text() {
+    for (arrived, whole) in [(0, "say the "), (1, "say tthe "), (3, "say tehthe ")] {
+        let mut phone = Phone::new(LAG);
+        phone.starts_with("say ");
+        phone.types("teh");
+        phone.drops_after(arrived);
+        phone.lag = 400;
+        phone.corrects("teh", "the");
+        phone.types(" ");
+        phone.wait();
+        assert_eq!(phone.before, whole, "{arrived} keys");
+        assert_eq!(phone.text(), whole, "{arrived} keys");
+    }
+}
+
+#[test]
+fn text_a_held_shortcut_cleared_stays_cleared_when_the_connection_drops_again() {
+    for reconnects in [false, true] {
+        let mut phone = Phone::new(LAG);
+        phone.starts_with("");
+        if reconnects {
+            phone.types("x");
+        }
+        phone.stops_answering();
+        phone.types("abc");
+        phone.ctrl('c');
+        phone.lag = LAG;
+        if reconnects {
+            phone.drops_after(0);
+        } else {
+            phone.fake.wait(false);
+        }
+        let sent = |phone: &Phone| {
+            phone
+                .up
+                .iter()
+                .any(|(_, out)| matches!(out, Out::Input(bytes) if bytes.starts_with(b"\x03")))
+        };
+        while !sent(&phone) {
+            phone.frame();
+        }
+        phone.drops_after(usize::MAX);
+        phone.wait();
+        assert_eq!((&*phone.before, &*phone.text()), ("", ""), "{reconnects}");
+        phone.types("so");
+        phone.wait();
+        assert_eq!(
+            (&*phone.before, &*phone.text()),
+            ("so", "so"),
+            "{reconnects}"
+        );
+    }
+}
+
+#[test]
 fn a_pi_whose_prompt_isnt_there_any_more_gets_only_whats_typed() {
     for crashed in [false, true] {
         let mut phone = Phone::new(LAG);

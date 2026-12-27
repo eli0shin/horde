@@ -47,7 +47,7 @@ const MARGIN: f64 = 0.5;
 /// The most of a round trip to count: one answer may have waited out a stall.
 const SLOWEST: f64 = 2.0;
 
-/// How long Pi gets to say what it has before what's held goes out as it is.
+/// How long Pi gets to say what it has before what's held goes out without its answer.
 const GIVES_UP: f64 = 10.0;
 
 /// Asking the program what it has of the typing that was on its way when the connection was lost.
@@ -292,7 +292,10 @@ impl State {
             let until = *mending.since.get_or_insert(now) + GIVES_UP;
             if !prompting || now >= until {
                 viewer.mending = None;
-                viewer.guesses.leave_cut();
+                let word = viewer.guesses.leave_cut();
+                for edit in word.into_iter().filter(|_| prompting) {
+                    self.send_data(&address, edit.key());
+                }
                 continue;
             }
             let again = mending.doubted.map(|at| viewer.asking.settles(at));
