@@ -40,7 +40,11 @@ pub const ANSWER_WITHIN: Duration = Duration::from_millis(100);
 pub enum Output {
     Reply(Vec<u8>),
     Input(Vec<u8>),
-    Mouse(Vec<u8>),
+    Mouse {
+        action: MouseAction,
+        button: Option<MouseButton>,
+        bytes: Vec<u8>,
+    },
     Selection(String),
     Link(Link, Vec<MouseEvent>),
     NoLink,
@@ -743,7 +747,11 @@ impl Worker {
         }
         if !bytes.is_empty() {
             latency::mark(latency::Stage::Encoded, self.id);
-            self.out(Output::Mouse(bytes));
+            self.out(Output::Mouse {
+                action: event.action,
+                button: event.button,
+                bytes,
+            });
         }
     }
 

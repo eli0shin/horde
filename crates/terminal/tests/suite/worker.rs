@@ -759,7 +759,7 @@ fn a_click_on_a_link_the_app_takes_opens_it_and_any_other_reaches_the_program() 
         assert_eq!(outputs.next(), Some(Output::NoLink));
         let sent: Vec<u8> = outputs
             .flat_map(|o| match o {
-                Output::Mouse(bytes) => bytes,
+                Output::Mouse { bytes, .. } => bytes,
                 other => panic!("{other:?}"),
             })
             .collect();
@@ -789,7 +789,11 @@ fn a_held_click_reaches_the_program_only_while_its_link_is_still_there() {
     terminal.click_on("notes/a.md".into(), press.clone());
     assert_eq!(
         sync(&terminal),
-        [Output::Mouse(b"\x1b[<0;2;1M".to_vec())],
+        [Output::Mouse {
+            action: MouseAction::Press,
+            button: Some(MouseButton::Left),
+            bytes: b"\x1b[<0;2;1M".to_vec(),
+        }],
         "the link is there"
     );
     terminal.write(b"\r\x1b[2Kmoved on".to_vec());

@@ -112,6 +112,8 @@ pub struct Viewer {
     scrolls: VecDeque<(u64, f32)>,
     hovering_link: bool,
     held: Vec<Vec<u8>>,
+    program: Option<u32>,
+    pressed: Vec<MouseButton>,
 }
 
 #[derive(Default)]
@@ -196,6 +198,22 @@ impl Viewer {
         self.attach = Attach::Want { fresh: true };
         self.retry_at = now + (first * f64::from(self.refusals).exp2()).min(most);
         self.refusals = (self.refusals + 1).min(8);
+    }
+
+    fn forget_input(&mut self) {
+        self.held.clear();
+        self.pressed.clear();
+    }
+
+    fn runs(&mut self, program: Option<u32>) {
+        if self.program != program {
+            self.program = program;
+            self.forget_input();
+        }
+    }
+
+    fn lifts(&self, action: MouseAction, button: Option<MouseButton>) -> bool {
+        action == MouseAction::Release && button.is_some_and(|b| self.pressed.contains(&b))
     }
 
     fn unattached(&self) -> bool {
@@ -943,7 +961,7 @@ impl State {
             && before.core.id != now.core.id
         {
             for viewer in self.viewers.values_mut() {
-                viewer.held.clear();
+                viewer.forget_input();
             }
         }
     }
@@ -2140,7 +2158,7 @@ impl State {
                 for address in addresses {
                     if let Some(viewer) = self.viewers.get_mut(&address) {
                         viewer.want();
-                        viewer.held.clear();
+                        viewer.forget_input();
                     }
                 }
             }
@@ -2154,6 +2172,7 @@ impl State {
                 match result {
                     Ok(attachment) => {
                         viewer.attach = Attach::Attached;
+                        viewer.runs(attachment.terminal.pid);
                         viewer.automatic_input = attachment.caps.automatic_input;
                         viewer.refusals = 0;
                     }
@@ -2175,7 +2194,7 @@ impl State {
                     match reason {
                         Some(_) => {
                             viewer.attach = Attach::Ended;
-                            viewer.held.clear();
+                            viewer.forget_input();
                         }
                         None => viewer.want(),
                     }
@@ -2351,6 +2370,8 @@ impl State {
             scrolls: VecDeque::new(),
             hovering_link: false,
             held: Vec::new(),
+            program: self.model.world().terminal(address).and_then(|t| t.pid),
+            pressed: Vec::new(),
         }
     }
 
@@ -2598,27 +2619,52 @@ impl State {
                         Output::Reply(_) if attached => {
                             outputs.push((viewer.address.clone(), output))
                         }
-                        Output::Input(_) | Output::Mouse(_) if attached && !waiting => {
+                        Output::Input(_) | Output::Mouse { .. } if attached && !waiting => {
                             outputs.push((viewer.address.clone(), output))
                         }
                         Output::Input(bytes) if attached || viewer.unattached() => {
-                            holds.push((viewer.address.clone(), bytes));
+                            holds.push((viewer.address.clone(), bytes, None));
+                        }
+                        Output::Mouse {
+                            action,
+                            button,
+                            bytes,
+                        } if viewer.lifts(action, button) => {
+                            holds.push((viewer.address.clone(), bytes, button));
                         }
                         _ => {}
                     }
                 }
             }
-            for (address, bytes) in holds {
+            for (address, bytes, lifted) in holds {
                 if let Some(viewer) = self.viewers.get_mut(&address) {
                     viewer.held.push(bytes);
+                    viewer.pressed.retain(|b| Some(*b) != lifted);
                 }
             }
             let sent = outputs.iter().any(|(_, o)| !matches!(o, Output::Reply(_)));
             for (address, output) in outputs {
                 match output {
                     Output::Reply(bytes) => self.send_reply(&address, bytes),
-                    Output::Input(bytes) | Output::Mouse(bytes) => {
+                    Output::Input(bytes) => {
                         self.send_data(&address, bytes);
+                        typed_into.push(address);
+                    }
+                    Output::Mouse {
+                        action,
+                        button,
+                        bytes,
+                    } => {
+                        self.send_data(&address, bytes);
+                        if let Some(viewer) = self.viewers.get_mut(&address)
+                            && let Some(button) = button
+                        {
+                            match action {
+                                MouseAction::Press if !wheel(button) => viewer.pressed.push(button),
+                                MouseAction::Release => viewer.pressed.retain(|b| *b != button),
+                                _ => {}
+                            }
+                        }
                         typed_into.push(address);
                     }
                     _ => {}
@@ -3890,6 +3936,11 @@ fn headless_scale() -> Option<f32> {
 
 pub fn whole(lines: f32) -> f32 {
     ((lines * 1000.0).round() / 1000.0).trunc()
+}
+
+fn wheel(button: MouseButton) -> bool {
+    use MouseButton::{WheelDown, WheelLeft, WheelRight, WheelUp};
+    matches!(button, WheelUp | WheelDown | WheelLeft | WheelRight)
 }
 
 fn ctrl_v() -> terminal::KeyEvent {

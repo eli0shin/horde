@@ -12,7 +12,7 @@ use herdr_frontend::fixtures::{demo_core, pane, split, tab};
 use herdr_frontend::link::{Fake, Live, Out};
 use herdr_frontend::state::Attach;
 use herdr_frontend::{SIZE, State, app};
-use herdr_proto::methods::{DocGet, DocSet, TerminalRun};
+use herdr_proto::methods::{DocGet, DocSet, TerminalGet, TerminalRun};
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 use serde_json::json;
 
@@ -160,6 +160,74 @@ fn letters_typed_for_a_program_that_restarted_dont_reach_the_new_one() {
     assert_eq!(typed(&fake, from), "ls");
 }
 
+#[test]
+fn letters_kept_through_a_reconnect_reach_only_the_program_they_were_typed_for() {
+    for (after, expected) in [(7, "ls\r"), (8, "")] {
+        let fake = demo_core();
+        let runs = |pid| fake.core().terminals.get_mut("t1").unwrap().pid = Some(pid);
+        runs(7);
+        let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+        rt.state.connect(Box::new(fake.clone()));
+        rt.state.settle();
+        pass(&mut rt, 0.1);
+        let from = fake.sent_to("t1").len();
+        fake.wait(true);
+        type_text(&mut rt, "ls\r");
+        runs(after);
+        fake.drop_connection();
+        pass(&mut rt, 0.2);
+        assert_eq!(typed(&fake, from), expected);
+        type_text(&mut rt, "id");
+        pass(&mut rt, 0.1);
+        assert_eq!(typed(&fake, from), format!("{expected}id"));
+    }
+}
+
+#[test]
+fn a_button_let_go_while_the_connection_isnt_answering_is_let_go_in_the_program() {
+    const PRESS: &str = "\x1b[<0;";
+    let (mut rt, fake) = runtime();
+    fake.output("t1", b"\x1b[?1002h\x1b[?1006h");
+    pass(&mut rt, 0.1);
+    let (x, y) = rt.find("pane-pn-1").expect("the pane");
+
+    for reconnects in [false, true] {
+        let from = fake.sent_to("t1").len();
+        rt.pointer_down(x, y);
+        pass(&mut rt, 0.1);
+        assert!(typed(&fake, from).starts_with(PRESS));
+        let from = fake.sent_to("t1").len();
+        fake.wait(true);
+        pass(&mut rt, 0.1);
+        rt.pointer_move(x + 40.0, y);
+        rt.pointer_up(x + 40.0, y);
+        type_text(&mut rt, "q");
+        pass(&mut rt, 0.1);
+        assert_eq!(typed(&fake, from), "");
+        if reconnects {
+            fake.drop_connection();
+        } else {
+            fake.wait(false);
+        }
+        pass(&mut rt, 0.2);
+        let sent = typed(&fake, from);
+        assert!(sent.starts_with(PRESS) && sent.ends_with("mq"), "{sent:?}");
+        assert_eq!(sent.matches(PRESS).count(), 1, "{sent:?}");
+    }
+
+    fake.output("t1", b"\x1b[?1002h\x1b[?1006h");
+    pass(&mut rt, 0.1);
+    let from = fake.sent_to("t1").len();
+    fake.wait(true);
+    pass(&mut rt, 0.1);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    pass(&mut rt, 0.1);
+    fake.wait(false);
+    pass(&mut rt, 0.2);
+    assert_eq!(typed(&fake, from), "", "a whole click isn't kept");
+}
+
 #[derive(Default)]
 struct Wire {
     dials: AtomicUsize,
@@ -192,11 +260,17 @@ impl Proxy {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null());
                 let mut child = herdr_client::process::spawn(&mut command).expect("hc connect");
+                let closing = near.try_clone().unwrap();
                 let (up, down) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                 kept.lock().unwrap().push(child);
                 let answers = near.try_clone().unwrap();
-                carry(near, up, dial, shared.clone());
-                carry(down, answers, dial, shared.clone());
+                carry(near, up, dial, shared.clone(), || {});
+                let wire = shared.clone();
+                carry(down, answers, dial, shared.clone(), move || {
+                    if dial > wire.dead.load(Ordering::SeqCst) {
+                        let _ = closing.shutdown(std::net::Shutdown::Both);
+                    }
+                });
             }
         });
         Proxy {
@@ -225,6 +299,7 @@ fn carry(
     mut to: impl Write + Send + 'static,
     dial: usize,
     wire: Arc<Wire>,
+    ended: impl FnOnce() + Send + 'static,
 ) {
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
@@ -241,6 +316,7 @@ fn carry(
                 break;
             }
         }
+        ended();
     });
 }
 
@@ -346,4 +422,69 @@ fn a_connection_that_comes_back_first_is_kept_with_every_letter() {
     until(&mut rt, "typing to go straight out", |rt| !rt.state.waiting);
     assert_eq!(screen(&rt, &address).matches("before").count(), 1);
     assert_eq!(toasts(&rt), [""; 0]);
+}
+
+fn type_while_cut_off(rt: &mut Runtime<State>, proxy: &Proxy, text: &str) {
+    proxy.wire.dead.store(1, Ordering::SeqCst);
+    proxy.wire.stalled.store(true, Ordering::SeqCst);
+    type_text(rt, "x");
+    until(rt, "the silence to be noticed", |rt| rt.state.waiting);
+    type_text(rt, text);
+}
+
+#[test]
+fn letters_typed_for_a_kept_program_killed_meanwhile_never_run_in_its_new_shell() {
+    let Some(core) = IsolatedCore::new() else {
+        return;
+    };
+    let proxy = Proxy::new(&core);
+    let (mut rt, address) = typing_through(&core, &proxy);
+    let ran = core.folder().join("ran");
+    type_while_cut_off(&mut rt, &proxy, &format!("touch {}\r", ran.display()));
+
+    let conn = Connection::open(&core.transport(), &ConnectOptions::default()).expect("connect");
+    let program = || {
+        let get = TerminalGet {
+            terminal: address.clone(),
+            ..Default::default()
+        };
+        conn.call(get).wait().expect("terminal.get").pid
+    };
+    let before = program().expect("a program");
+    let killed = std::process::Command::new("kill")
+        .args(["-9", &before.to_string()])
+        .status()
+        .expect("kill");
+    assert!(killed.success());
+    until(&mut rt, "the core to start a shell there", |_| {
+        program().is_some_and(|pid| pid != before)
+    });
+    proxy.wire.stalled.store(false, Ordering::SeqCst);
+    until(&mut rt, "the new shell", |rt| {
+        proxy.wire.dials.load(Ordering::SeqCst) >= 2
+            && !rt.state.waiting
+            && rt.state.in_use() == Some(&address)
+    });
+    let seen = core.folder().join("seen");
+    type_text(&mut rt, &format!("touch {}\r", seen.display()));
+    until(&mut rt, "the shell to run what's typed now", |_| {
+        seen.exists()
+    });
+    assert!(!ran.exists(), "the new shell ran the old program's letters");
+}
+
+#[test]
+fn letters_typed_through_a_planned_core_restart_reach_the_same_program() {
+    let Some(core) = IsolatedCore::new() else {
+        return;
+    };
+    let proxy = Proxy::new(&core);
+    let (mut rt, address) = typing_through(&core, &proxy);
+    type_while_cut_off(&mut rt, &proxy, "kept\r");
+    core.restart();
+    proxy.wire.stalled.store(false, Ordering::SeqCst);
+    until(&mut rt, "the letters to arrive", |rt| {
+        screen(rt, &address).contains("kept")
+    });
+    assert_eq!(screen(&rt, &address).matches("kept").count(), 1);
 }
