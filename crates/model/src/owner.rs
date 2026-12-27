@@ -45,6 +45,13 @@ impl Model {
                 .is_some_and(|t| t.is_live() && labels::owner(&t.labels) != Some(id))
     }
 
+    pub fn owned_by_another(&self, address: &str) -> bool {
+        let record = self.world.terminal(address);
+        record
+            .and_then(|t| labels::owner(&t.labels))
+            .is_some_and(|owner| owner != self.owner.id)
+    }
+
     pub fn claim(&mut self, address: &str) -> Option<Effect> {
         if !self.owned_elsewhere(address) {
             return None;

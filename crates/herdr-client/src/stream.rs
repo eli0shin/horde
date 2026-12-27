@@ -103,6 +103,12 @@ impl StreamControl {
         self.inner.send(Frame::resize(self.channel, cols, rows));
     }
 
+    /// The core skips a size of nothing, so the terminal stays as it is, now and once whoever
+    /// sized it leaves.
+    pub fn give_up_size(&self) {
+        self.resize(0, 0);
+    }
+
     pub fn focus(&self, gained: bool) {
         self.inner.send(Frame::focus(self.channel, gained));
     }

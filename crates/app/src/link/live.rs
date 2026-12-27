@@ -436,6 +436,7 @@ impl Link for Live {
             Out::Automatic(bytes) if control.caps().automatic_input => control.automatic(&bytes),
             Out::Automatic(_) => {}
             Out::Resize { cols, rows } => control.resize(cols, rows),
+            Out::GiveUpSize => control.give_up_size(),
             Out::Focus(gained) => control.focus(gained),
             Out::Facts(display) => control.facts(&display),
         }
