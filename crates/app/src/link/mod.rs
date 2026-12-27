@@ -22,6 +22,7 @@ pub enum News {
     Unavailable(String),
     Event(model::Event),
     Restarted(Vec<String>),
+    CaughtUp(String),
     Sizes(Vec<(String, u16, u16)>),
     Attached {
         address: String,

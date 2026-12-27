@@ -283,6 +283,7 @@ impl Link for Live {
                         });
                         news.push(News::Attached { address, result });
                     }
+                    StreamNews::CaughtUp { address, .. } => news.push(News::CaughtUp(address)),
                     StreamNews::Ended {
                         address, reason, ..
                     } => {
@@ -543,6 +544,10 @@ enum StreamNews {
         generation: u64,
         result: Result<(Box<Terminal>, StreamControl), String>,
     },
+    CaughtUp {
+        address: String,
+        generation: u64,
+    },
     Ended {
         address: String,
         generation: u64,
@@ -553,9 +558,9 @@ enum StreamNews {
 impl StreamNews {
     fn generation(&self) -> u64 {
         match self {
-            StreamNews::Attached { generation, .. } | StreamNews::Ended { generation, .. } => {
-                *generation
-            }
+            StreamNews::Attached { generation, .. }
+            | StreamNews::CaughtUp { generation, .. }
+            | StreamNews::Ended { generation, .. } => *generation,
         }
     }
 }
@@ -695,11 +700,18 @@ fn read_streams(
                     }
                 }
                 Command::Show { connection, params } => {
-                    if let Some(r) = reading.get_mut(&params.terminal)
-                        && !r.release()
-                    {
+                    let Some(r) = reading.get_mut(&params.terminal) else {
+                        continue;
+                    };
+                    if r.release() {
+                        post(StreamNews::CaughtUp {
+                            address: params.terminal,
+                            generation: r.first.control().generation(),
+                        });
+                    } else {
                         let signal = signal.clone();
                         let wake = Arc::new(move || signal.notify());
+                        r.writer.outdated();
                         r.view = View::Asked(connection.attach_with(params, wake));
                     }
                 }
@@ -714,6 +726,9 @@ fn read_streams(
             match result {
                 Ok(stream) => {
                     let terminal = Box::new(stream.terminal().clone());
+                    if a.fresh {
+                        a.writer.outdated();
+                    }
                     let first = Source::new(stream, a.fresh);
                     post(StreamNews::Attached {
                         address: address.clone(),
@@ -744,7 +759,13 @@ fn read_streams(
                 && let Poll::Ready(result) = Pin::new(pending).poll(&mut cx)
             {
                 r.view = match result {
-                    Ok(stream) => View::Open(Box::new(Source::new(stream, true))),
+                    Ok(stream) => {
+                        post(StreamNews::CaughtUp {
+                            address: address.clone(),
+                            generation,
+                        });
+                        View::Open(Box::new(Source::new(stream, true)))
+                    }
                     Err(_) => {
                         post(StreamNews::Ended {
                             address: address.clone(),

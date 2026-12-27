@@ -98,6 +98,8 @@ pub struct Viewer {
     refusals: i32,
     retry_at: f64,
     hidden: bool,
+    /// Until this ends, nothing reads what the program says on getting focus.
+    catching_up: bool,
     vt: (u16, u16, u32, u32),
     core: (u16, u16),
     taken: Vec<(u16, u16)>,
@@ -2194,6 +2196,11 @@ impl State {
                     }
                 }
             }
+            News::CaughtUp(address) => {
+                if let Some(viewer) = self.viewers.get_mut(&address) {
+                    viewer.catching_up = false;
+                }
+            }
             News::Attached { address, result } => {
                 let Some(viewer) = self.viewers.get_mut(&address) else {
                     return;
@@ -2215,6 +2222,7 @@ impl State {
                     }
                 }
                 viewer.hidden = false;
+                viewer.catching_up = false;
                 viewer.told_facts = None;
                 viewer.told_grid = None;
                 viewer.taken.clear();
@@ -2371,6 +2379,7 @@ impl State {
                 continue;
             }
             viewer.hidden = hidden;
+            viewer.catching_up = !hidden;
             if hidden {
                 self.link.hide(address);
             } else {
@@ -2409,6 +2418,7 @@ impl State {
             refusals: 0,
             retry_at: 0.0,
             hidden: false,
+            catching_up: false,
             vt: (cols, rows, cell.width, cell.height),
             core: (cols, rows),
             taken: Vec::new(),
@@ -2584,6 +2594,8 @@ impl State {
         if let Some(address) = self.in_use.clone()
             && let Some(viewer) = self.viewers.get_mut(&address)
             && !viewer.focus_sent
+            && !viewer.hidden
+            && !viewer.catching_up
             && viewer.told_grid.is_some()
         {
             self.link.send(&address, Out::Focus(true));

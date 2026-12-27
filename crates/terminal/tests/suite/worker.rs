@@ -502,6 +502,31 @@ fn handled_means_the_keys_sent_before_are_in_the_output() {
 }
 
 #[test]
+fn a_repaint_forgets_the_programs_prompt_and_hears_the_one_that_comes_with_it() {
+    let (terminal, _wakes) = spawn(config());
+    let prompts = || {
+        let mut heard = Vec::new();
+        terminal.snapshot_now(PATIENCE).expect("a snapshot");
+        while let Ok(output) = terminal.output().try_recv() {
+            if let Output::Event(Event::Prompt(prompt)) = output {
+                heard.push(prompt.map(|p| p.ack));
+            }
+        }
+        heard
+    };
+    let writer = terminal.writer();
+    writer.write(b"old\x1b]7173;pid=7:focus=1:ack=1\x1b\\".to_vec());
+    assert_eq!(prompts(), [Some(1)]);
+    writer.outdated();
+    assert_eq!(prompts(), [None]);
+    let shown = |terminal: &Terminal| terminal.snapshot_now(PATIENCE).expect("a snapshot").text();
+    assert_eq!(shown(&terminal).trim(), "old");
+    writer.repaint(b"new\x1b]7173;pid=7:focus=1:ack=2\x1b\\".to_vec());
+    assert_eq!(prompts(), [None, Some(2)]);
+    assert_eq!(shown(&terminal).trim(), "new");
+}
+
+#[test]
 fn what_goes_with_a_key_is_in_the_keys_own_write() {
     let (terminal, _wakes) = spawn(config());
     let key = |key, mods| KeyEvent {

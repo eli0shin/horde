@@ -77,6 +77,7 @@ enum Request {
     Scrollback(Scrollback),
     Theme(Theme),
     Reset,
+    Outdated,
     Repaint(Vec<u8>),
     Key(KeyEvent),
     KeyWith(KeyEvent, Vec<u8>),
@@ -443,6 +444,11 @@ impl Writer {
         let _ = self.requests.send(Request::Reset);
     }
 
+    /// What the program said of itself no longer counts, though its screen stays.
+    pub fn outdated(&self) {
+        let _ = self.requests.send(Request::Outdated);
+    }
+
     pub fn repaint(&self, bytes: Vec<u8>) {
         let _ = self.requests.send(Request::Repaint(bytes));
     }
@@ -549,12 +555,7 @@ impl Worker {
     fn handle(&mut self, request: Request) {
         let changed = match request {
             Request::Write(bytes, parsed) => {
-                self.vt.write(&bytes);
-                let (outbox, waker) = (&self.outbox, &self.waker);
-                self.prompts.read(&bytes, |prompt| {
-                    let _ = outbox.send(Output::Event(Event::Prompt(prompt)));
-                    waker();
-                });
+                self.write(&bytes);
                 if !bytes.is_empty() {
                     latency::mark(latency::Stage::Parsed, self.id);
                     self.answered();
@@ -597,13 +598,17 @@ impl Worker {
             }
             Request::Reset => {
                 self.vt.reset();
-                self.prompts.clear();
-                self.out(Output::Event(Event::Prompt(None)));
+                self.outdated();
                 true
+            }
+            Request::Outdated => {
+                self.outdated();
+                false
             }
             Request::Repaint(bytes) => {
                 self.vt.reset();
-                self.vt.write(&bytes);
+                self.outdated();
+                self.write(&bytes);
                 self.unshown += bytes.len();
                 true
             }
@@ -764,6 +769,20 @@ impl Worker {
         for event in events {
             self.out(Output::Event(event));
         }
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.vt.write(bytes);
+        let (outbox, waker) = (&self.outbox, &self.waker);
+        self.prompts.read(bytes, |prompt| {
+            let _ = outbox.send(Output::Event(Event::Prompt(prompt)));
+            waker();
+        });
+    }
+
+    fn outdated(&mut self) {
+        self.prompts.clear();
+        self.out(Output::Event(Event::Prompt(None)));
     }
 
     fn encode(&mut self, event: &KeyEvent) -> Vec<u8> {

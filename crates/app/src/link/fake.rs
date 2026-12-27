@@ -702,6 +702,7 @@ impl Link for Fake {
         {
             writer.write(missed);
         }
+        core.news.push_back(News::CaughtUp(params.terminal));
     }
 
     fn put(&mut self, id: u64, address: &str, uploads: Vec<Upload>) {
