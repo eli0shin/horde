@@ -87,7 +87,7 @@ pub fn show(rt: &mut Runtime<State>, tab: &str) {
     rt.frame(1.0 / 60.0);
 }
 
-fn type_text(rt: &mut Runtime<State>, text: &str) {
+pub fn type_text(rt: &mut Runtime<State>, text: &str) {
     for c in text.chars() {
         rt.key(KeyEvent {
             key: Key::Text(c.to_string()),
@@ -143,7 +143,7 @@ impl Rig {
             .address
     }
 
-    fn id(&self, id: &str) -> String {
+    pub fn id(&self, id: &str) -> String {
         match &self.on {
             Some(machine) => format!("{machine}/{id}"),
             None => id.to_owned(),
@@ -184,8 +184,15 @@ impl Rig {
             .expect("doc.set");
     }
 
-    fn phone(&self) -> Runtime<State> {
+    pub fn phone(&self) -> Runtime<State> {
         self.phone_through(self.core.transport())
+    }
+
+    pub fn desktop(&self, window: (f32, f32)) -> Runtime<State> {
+        let mut rt = app().headless_runtime(window, Env::new(true, 2.0));
+        rt.state.with_settings(Settings::fixture());
+        self.open(&mut rt, self.core.transport());
+        rt
     }
 
     pub fn phone_through(&self, transport: Transport) -> Runtime<State> {
@@ -197,13 +204,17 @@ impl Rig {
             AppKey::default(),
         ));
         rt.state.window_sized(PHONE.0, PHONE.1);
+        self.open(&mut rt, transport);
+        rt
+    }
+
+    fn open(&self, rt: &mut Runtime<State>, transport: Transport) {
         rt.state.connect(Box::new(Live::new(transport)));
         let space = self.id("sp-1");
-        until(&mut rt, "the layout", |rt| {
+        until(rt, "the layout", |rt| {
             rt.state.model.world().space(&space).is_some()
         });
         rt.state.step(0.0, Action::ShowSpace(space));
-        rt
     }
 
     pub fn size(&self, terminal: &str) -> (u16, u16) {

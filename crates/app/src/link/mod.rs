@@ -62,6 +62,7 @@ pub enum Out {
     Input(Vec<u8>),
     Automatic(Vec<u8>),
     Resize { cols: u16, rows: u16 },
+    GiveUpSize,
     Focus(bool),
     Facts(Display),
 }

@@ -28,12 +28,13 @@ What Horde does:
 | A pane stops being shown, or the window goes to the background | Nothing. It doesn't take the size again until it is shown in the front window again. |
 | A click in the pane in use after another viewer moved its grid | RESIZE, which takes the size back. Herdr app does the same on a mouse-down. |
 | On the desktop, the pointer moving over a shown pane, the window in front, after another viewer moved its grid or another Horde window labelled the terminal `herdr.owner` (the phone, say) | RESIZE, which takes the size back: moving the mouse over the window takes the terminal back from the phone. |
-| Typing in the pane in use | DATA. The core applies the grid told last. |
+| Another Horde window (the phone, say) took the terminal's size, as its `herdr.owner` label says | RESIZE of 0×0, once. The core ignores that size, so the terminal keeps the other window's, and goes on keeping it when that window detaches (the phone in the background). It still counts as activity, so the core answers color and cell-size queries with this window's FACTS until another viewer is active. |
+| Typing in the pane in use | DATA. The core applies the grid told last. After a RESIZE of 0×0, RESIZE with the pane's grid comes first. |
 | The wheel over any pane whose program hears it (wheel buttons while it tracks the mouse, arrows on the alternate screen), in use or not, the window in front or not | DATA, as typing. A pane shown in the front window told its grid already; in a window in the background, the row below. Scrolling a pane's scrollback sends nothing. |
 | DATA from a pane that isn't shown in the front window (a drop or paste into a window in the background, a file landing after `terminal.put`) | RESIZE first, with its pane's grid, or with the core's grid when no shown pane draws it. That way the core never applies a stale grid. |
 | The terminal engine answers the program's query | AUTOMATIC_INPUT when the stream confirmed it (`hello.features` and the attach reply). If the stream didn't, only a pane shown in the front window answers, as DATA, and only while no other viewer has moved its grid. Every other reply is dropped, because as DATA it would take the size. |
 
-Whenever Horde sends RESIZE, DATA or FOCUS(1), the terminal's size is this window's, and the
+Whenever Horde sends RESIZE with a grid, DATA or FOCUS(1), the terminal's size is this window's, and the
 window labels it `herdr.owner` with its id when the label names another window or none, so links
 a program opens go to the device that holds its pane
 ([`cli.md`](cli.md#opening-a-link-where-you-are)). Input never waits on that label. Herdr app

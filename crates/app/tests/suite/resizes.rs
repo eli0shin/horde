@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::on_screen::{OTHER, PHONE, Rig, idle, resizes, show, text_of, until};
+use crate::on_screen::{OTHER, PHONE, Rig, idle, resizes, show, text_of, type_text, until};
 use crate::recovery::Proxy;
 use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures::demo_core;
@@ -8,6 +8,7 @@ use herdr_frontend::link::{Fake, Out};
 use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile};
 use herdr_frontend::state::HOLDS_FOR;
 use herdr_frontend::{State, app};
+use herdr_shared::labels::OWNER;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -363,4 +364,117 @@ fn over_a_slow_wire_turning_and_coming_back_each_redraw_the_program_once() {
     assert_eq!(rig.size(&hidden), OTHER, "it isn't on screen");
     drop(on_the_mac);
     drop(rt);
+}
+
+const NARROW: (f32, f32) = (504.0, 760.0);
+
+/// Short enough not to wrap in the narrow window, whatever the font.
+fn size_text((cols, rows): (u16, u16)) -> String {
+    format!("{cols}x{rows}.")
+}
+
+fn a_phone_leaves_a_session_an_unused_narrow_window_shows(relayed: bool) {
+    let Some(rig) = Rig::new(relayed) else {
+        return;
+    };
+    let session = rig.run(&REDRAWER.replace("drawn at ", ""));
+    rig.tabs(&[&session]);
+    let mut mac = rig.desktop(NARROW);
+    until(&mut mac, "the narrow window to size it", |rt| {
+        rt.state.in_use() == Some(session.as_str()) && rig.size(&session) == grid(rt, &session)
+    });
+    let narrow = grid(&mac, &session);
+
+    let mut phone = rig.phone();
+    show(&mut phone, &rig.id("tb-0"));
+    until(&mut phone, "the program at the phone's size", |rt| {
+        text_of(rt, &session).contains(&size_text(grid(rt, &session)))
+    });
+    let here = grid(&phone, &session);
+    assert!(narrow.0 < here.0, "{narrow:?} isn't narrower than {here:?}");
+    until(&mut mac, "the narrow window to follow", |rt| {
+        text_of(rt, &session).contains(&size_text(here))
+            && rt.state.model.owned_by_another(&session)
+    });
+    idle(&mut mac);
+
+    let mut events = rig.events();
+    for reconnects in [false, true] {
+        phone.state.pause();
+        if reconnects {
+            phone.state.disconnect("in the background");
+        }
+        idle(&mut mac);
+        assert_eq!(rig.size(&session), here, "left, reconnects: {reconnects}");
+        if reconnects {
+            let live = herdr_frontend::link::Live::new(rig.core.transport());
+            phone.state.connect(Box::new(live));
+        }
+        phone.state.resume();
+        until(&mut phone, "the phone to have it again", |rt| {
+            let text = text_of(rt, &session);
+            assert!(!text.contains(&size_text(narrow)), "{text}");
+            rt.state.in_use() == Some(session.as_str())
+        });
+        idle(&mut phone);
+        idle(&mut mac);
+        assert_eq!(text_of(&phone, &session).trim(), size_text(here));
+    }
+    assert_eq!(resizes(&mut events, &session), [], "it never changed size");
+
+    phone.state.pause();
+    idle(&mut mac);
+    type_text(&mut mac, "x");
+    until(&mut mac, "the window he types in to take it", |rt| {
+        rig.size(&session) == narrow && text_of(rt, &session).contains(&size_text(narrow))
+    });
+    drop((mac, phone));
+}
+
+#[test]
+fn a_session_keeps_the_phones_size_when_the_phone_leaves() {
+    a_phone_leaves_a_session_an_unused_narrow_window_shows(false);
+}
+
+#[test]
+fn a_session_on_another_machine_keeps_the_phones_size_when_the_phone_leaves() {
+    a_phone_leaves_a_session_an_unused_narrow_window_shows(true);
+}
+
+#[test]
+fn a_window_gives_up_its_size_once_to_another_horde_and_typing_takes_it_back() {
+    let fake = demo_core();
+    let mut rt = app().headless_runtime(herdr_frontend::SIZE, Env::new(true, 2.0));
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(fake.clone()));
+    rt.state.settle();
+    frames(&mut rt, 10);
+    let mine = grid(&rt, "t1");
+    let gave_up = |from: usize| {
+        let sent = fake.sent_to("t1");
+        let gave_up = sent[from..].iter().filter(|out| **out == Out::GiveUpSize);
+        gave_up.count()
+    };
+
+    let from = fake.sent_to("t1").len();
+    fake.resize_elsewhere("t1", OTHER.0, OTHER.1);
+    frames(&mut rt, 3);
+    assert_eq!(gave_up(from), 0, "no other Horde has it");
+
+    let mut t = fake.core().terminals["t1"].clone();
+    t.labels.insert(OWNER.to_owned(), "iphone-1".to_owned());
+    fake.update(t);
+    frames(&mut rt, 3);
+    fake.resize_elsewhere("t1", OTHER.0, OTHER.1 - 5);
+    frames(&mut rt, 3);
+    assert_eq!(gave_up(from), 1);
+    assert_eq!(sent_sizes(&fake, "t1", from), [], "and takes nothing");
+
+    let from = fake.sent_to("t1").len();
+    type_text(&mut rt, "ab");
+    frames(&mut rt, 3);
+    let sent = fake.sent_to("t1")[from..].to_vec();
+    let (cols, rows) = mine;
+    let typed = |letter: &str| Out::Input(letter.into());
+    assert_eq!(sent, [Out::Resize { cols, rows }, typed("a"), typed("b")]);
 }

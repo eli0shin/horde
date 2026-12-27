@@ -114,6 +114,8 @@ pub struct Viewer {
     heard: Vec<(u16, u16)>,
     told_facts: Option<Display>,
     told_grid: Option<GridSize>,
+    /// The size the core goes by when this is the last viewer to have used the terminal.
+    leaves: Option<(u16, u16)>,
     sized: bool,
     resized_at: f64,
     /// The grid its pane has on screen, and since when.
@@ -2435,6 +2437,7 @@ impl State {
                         viewer.attach_params(&display)
                     }
                 };
+                viewer.leaves = Some((params.cols, params.rows));
                 self.link.attach(params, viewer.terminal.writer(), fresh);
             }
             if retry_at.is_finite() {
@@ -2502,6 +2505,7 @@ impl State {
             heard: Vec::new(),
             told_facts: None,
             told_grid: None,
+            leaves: None,
             sized: false,
             resized_at: f64::NEG_INFINITY,
             fits: None,
@@ -2568,6 +2572,14 @@ impl State {
                 continue;
             };
             viewer.follow((record.cols.max(1), record.rows.max(1)), cell);
+            if viewer.attach == Attach::Attached
+                && viewer.taken.is_empty()
+                && viewer.leaves.is_some_and(|size| size != viewer.core)
+                && self.model.owned_by_another(&viewer.address)
+            {
+                self.link.send(&viewer.address, Out::GiveUpSize);
+                viewer.leaves = None;
+            }
         }
 
         let in_use = self
@@ -2679,6 +2691,7 @@ impl State {
                         viewer.terminal.report_size();
                     }
                     viewer.told_grid = Some(grid);
+                    viewer.leaves = Some((grid.columns, grid.rows));
                     viewer.moved = false;
                     viewer.resized_at = now;
                     viewer.settling = false;
@@ -2944,7 +2957,8 @@ impl State {
     fn send_data(&mut self, address: &str, bytes: Vec<u8>) {
         let viewer = self.viewers.get(address);
         let sized = viewer.is_some_and(|v| v.sized);
-        let told = viewer.and_then(|v| v.told_grid);
+        let gave_up = viewer.is_some_and(|v| v.leaves.is_none());
+        let told = viewer.and_then(|v| v.told_grid).filter(|_| !gave_up);
         let resize = if !(sized && told.is_some())
             && let Some(grid) = self.grid_to_hold(address)
             && told != Some(grid)
@@ -2970,6 +2984,7 @@ impl State {
             );
             if let Some(viewer) = self.viewers.get_mut(address) {
                 viewer.told_grid = Some(grid);
+                viewer.leaves = Some((grid.columns, grid.rows));
             }
         }
         self.own(address);
