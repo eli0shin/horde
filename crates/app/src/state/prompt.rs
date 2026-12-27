@@ -161,6 +161,8 @@ pub struct Seen<'a> {
     pub prompt: &'a Prompt,
     /// Another one means letters sent before may never have arrived.
     pub era: u64,
+    /// Whether what's typed waits for a connection that isn't answering.
+    pub holding: bool,
     pub answer: Answer,
 }
 
@@ -192,6 +194,7 @@ impl State {
             address,
             prompt,
             era: viewer.asking.era,
+            holding,
             answer,
         })
     }

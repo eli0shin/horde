@@ -47,6 +47,7 @@ pub struct News {
 struct Open {
     address: String,
     era: u64,
+    holding: bool,
     heard: Prompt,
     /// `None` while Pi's text isn't what was expected.
     known: Option<Known>,
@@ -302,7 +303,11 @@ impl Field {
         if let Some(seen) = seen {
             let old = old.filter(|o| o.address == seen.address && o.era == seen.era);
             let changed = old.as_ref().is_none_or(|o| o.heard != *seen.prompt);
-            let mut known = old.and_then(|o| o.known);
+            let stopped = seen.holding && old.as_ref().is_some_and(|o| !o.holding);
+            // Letters on their way when the connection stopped may never arrive.
+            let mut known = old
+                .and_then(|o| o.known)
+                .filter(|known| !stopped || known.unconfirmed.is_empty());
             if let Some(expected) = &mut known {
                 if strayed || changed && !expected.confirm(seen.prompt) {
                     known = None;
@@ -318,6 +323,7 @@ impl Field {
             self.prompt = Some(Open {
                 address: seen.address.to_owned(),
                 era: seen.era,
+                holding: seen.holding,
                 heard: seen.prompt.clone(),
                 known,
             });
@@ -1054,6 +1060,7 @@ mod tests {
         for lag in [2, 60] {
             let mut phone = Phone::new(lag);
             phone.types("fix teh");
+            phone.wait();
             phone.stops_answering();
             phone.corrects("teh", "the");
             phone.types(" bug adn");
@@ -1068,6 +1075,46 @@ mod tests {
             assert_eq!(phone.before, "fix the bug and the", "lag {lag}");
             assert_eq!(phone.text(), phone.before, "lag {lag}");
             assert_eq!(phone.news, [], "lag {lag}");
+        }
+    }
+
+    #[test]
+    fn letters_on_their_way_when_the_connection_stops_arent_corrected_until_pi_has_them() {
+        for (goes_quiet, reconnects) in [(true, true), (true, false), (false, true)] {
+            let mut phone = Phone::new(20);
+            phone.pi_has("please say ", "");
+            phone.types("te");
+            let case = format!("goes quiet {goes_quiet}, reconnects {reconnects}");
+            assert_eq!(phone.text(), "please say te", "{case}");
+            if reconnects {
+                phone.up.clear();
+            }
+            if goes_quiet {
+                phone.stops_answering();
+            } else {
+                phone.fake.core().hold_attaches = true;
+                phone.reconnects();
+                (0..3).for_each(|_| phone.frame());
+            }
+            phone.types("h");
+            assert_eq!(phone.text(), "", "{case}");
+            phone.types(" now");
+            phone.wait();
+            assert_eq!(phone.text(), "", "{case}");
+            match (goes_quiet, reconnects) {
+                (true, true) => phone.reconnects(),
+                (true, false) => phone.fake.wait(false),
+                (false, _) => phone.fake.core().finish_attaches(),
+            }
+            phone.wait();
+            let arrived = if reconnects { "h now" } else { "teh now" };
+            let arrived = format!("please say {arrived}");
+            assert_eq!(phone.before, arrived, "{case}");
+            assert_eq!(
+                (phone.traits(), phone.text()),
+                (CORRECTS, arrived),
+                "{case}"
+            );
         }
     }
 
