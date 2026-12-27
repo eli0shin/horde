@@ -481,6 +481,8 @@ pub struct State {
     fitted_window: (f32, f32),
     turned_at: f64,
     window_active: bool,
+    /// Opened again, though the system hasn't said it's in front yet.
+    returning: bool,
     in_use: Option<String>,
     prompts: prompt::Prompts,
     synchronous: bool,
@@ -672,6 +674,7 @@ impl State {
             fitted_window: crate::SIZE,
             turned_at: f64::NEG_INFINITY,
             window_active: true,
+            returning: false,
             in_use: None,
             prompts: prompt::Prompts::default(),
             synchronous: false,
@@ -2394,10 +2397,12 @@ impl State {
             let display = self.display();
             let mut retry_at = f64::INFINITY;
             let cell = self.face(self.scale).metrics.cell_size();
+            let in_front = self.window_active || self.returning;
             let on_screen = self.mobile.is_some().then(|| {
                 let shown = self.model.visible_terminals().into_iter();
                 let grids = shown.map(|a| {
-                    let grid = self.rect_of(&a).map(|rect| self.grid_for(rect));
+                    let rect = self.rect_of(&a).filter(|_| in_front);
+                    let grid = rect.map(|rect| self.grid_for(rect));
                     (a, grid)
                 });
                 grids.collect::<BTreeMap<_, _>>()
@@ -3062,6 +3067,7 @@ impl State {
 
     pub fn on_focus(s: &mut State, active: bool, tx: &mut Tx) {
         s.window_active = active;
+        s.returning = false;
         s.step(tx.clock(), Event::WindowActive(active));
         if active {
             s.mobile_refocus_answer();

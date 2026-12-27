@@ -915,6 +915,7 @@ impl State {
 
     pub fn resume(&mut self) {
         self.paused = false;
+        self.returning = true;
         self.model.set_away(false);
         self.redraw = true;
     }

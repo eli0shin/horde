@@ -236,6 +236,36 @@ fn coming_back_attaches_at_the_phones_size_and_never_shows_another() {
 }
 
 #[test]
+fn only_opening_horde_takes_a_size_before_it_is_in_front() {
+    for opened in [false, true] {
+        let (mut rt, fake) = phone(CELLULAR);
+        let here = grid(&rt, "t1");
+        rt.update(|s, tx| State::on_focus(s, false, tx));
+        if opened {
+            rt.state.pause();
+        }
+        fake.resize_elsewhere("t1", OTHER.0, OTHER.1);
+        frames(&mut rt, 3);
+        let attaches = fake.core().attaches.len();
+        if opened {
+            rt.state.resume();
+        } else {
+            fake.drop_connection();
+        }
+        frames(&mut rt, 10);
+        let size = |fake: &Fake| {
+            let core = fake.core();
+            assert!(core.attaches[attaches..].iter().any(|a| a.terminal == "t1"));
+            (core.terminals["t1"].cols, core.terminals["t1"].rows)
+        };
+        assert_eq!(size(&fake), if opened { here } else { OTHER });
+        rt.update(|s, tx| State::on_focus(s, true, tx));
+        frames(&mut rt, 3);
+        assert_eq!(size(&fake), here, "in front, opened: {opened}");
+    }
+}
+
+#[test]
 fn letters_for_a_tab_left_before_it_attached_dont_take_its_size() {
     let (mut rt, fake) = phone(CELLULAR);
     show(&mut rt, "tb-logs");
