@@ -174,7 +174,7 @@ impl Session {
                 wake_after: Some(left.as_secs_f64()),
             };
         }
-        // A first contact trusts whoever answers, so that one is his to make.
+        // A first contact trusts whoever answers, so it takes a tap.
         let others: Vec<Machine> = rt.state.mobile().map_or_else(Vec::new, |mobile| {
             let list = mobile.machines.list.iter();
             list.filter(|m| m.name != chosen && m.host_key.is_some())

@@ -144,6 +144,8 @@ pub struct Viewer {
     guesses: guess::Guesses,
     /// How many of the edits typed the terminal has encoded.
     drained: u64,
+    /// When something typed last went out.
+    sent_at: f64,
 }
 
 #[derive(Default)]
@@ -486,6 +488,8 @@ pub struct State {
     echo_waited: (f64, Duration),
     pub status: Status,
     pub waiting: bool,
+    /// Since when the connection has been waiting or gone.
+    silent_since: Option<f64>,
     paused: bool,
     /// Another state is the one on screen.
     behind: bool,
@@ -680,6 +684,7 @@ impl State {
             echo_waited: (f64::NEG_INFINITY, Duration::ZERO),
             status: Status::Offline,
             waiting: false,
+            silent_since: None,
             paused: false,
             behind: false,
             viewers: BTreeMap::new(),
@@ -1068,6 +1073,7 @@ impl State {
     fn lost(&mut self, why: String) {
         self.status = Status::Down(why);
         self.waiting = false;
+        self.silent_since.get_or_insert(self.now);
         for viewer in self.viewers.values_mut() {
             viewer.lost();
         }
@@ -2250,6 +2256,7 @@ impl State {
             News::Connected(hello) => {
                 self.status = Status::Connected;
                 self.waiting = false;
+                self.silent_since = None;
                 for viewer in self.viewers.values_mut() {
                     viewer.want();
                 }
@@ -2261,7 +2268,10 @@ impl State {
                 self.hello = hello;
             }
             News::Machine { call, result } => self.machine_answered(call, result),
-            News::Waiting(waiting) => self.waiting = waiting,
+            News::Waiting(waiting) => {
+                self.waiting = waiting;
+                self.silent_since = waiting.then(|| self.silent_since.unwrap_or(self.now));
+            }
             News::Lost(why) => self.lost(why),
             News::Unavailable(why) => self.status = Status::Down(why),
             News::Sending { id, sent, total } => self.sending(id, sent, total),
@@ -2566,6 +2576,7 @@ impl State {
             asking: prompt::Asking::default(),
             mending: None,
             drained: 0,
+            sent_at: f64::NEG_INFINITY,
             keyed: Cell::new(0),
             guesses: guess::Guesses::default(),
         }
@@ -3022,6 +3033,9 @@ impl State {
     }
 
     fn send_data(&mut self, address: &str, bytes: Vec<u8>) {
+        if let Some(viewer) = self.viewers.get_mut(address) {
+            viewer.sent_at = self.now;
+        }
         let viewer = self.viewers.get(address);
         let sized = viewer.is_some_and(|v| v.sized);
         let gave_up = viewer.is_some_and(|v| v.leaves.is_none());

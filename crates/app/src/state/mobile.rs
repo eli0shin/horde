@@ -17,6 +17,9 @@ use crate::link::{Offline, Out};
 
 pub const NO_MACHINE: &str = "No machine";
 
+/// The most it takes to notice that nothing sent is being answered, on the slowest link.
+const IN_DOUBT: f64 = 10.0;
+
 impl State {
     pub fn mobile(&self) -> Option<&Mobile> {
         self.mobile.as_deref()
@@ -961,10 +964,15 @@ impl State {
                 world.is_live(&here).then(|| (t.address.clone(), here))
             })
             .collect();
+        let silent = shown.silent_since.unwrap_or(shown.now);
         for (address, mut viewer) in std::mem::take(&mut shown.viewers) {
             if let Some(here) = moved.get(&address) {
                 viewer.address.clone_from(here);
                 viewer.lost();
+                // Only the core it left can say whether what went out just before got there.
+                if viewer.guesses.is_cut() || viewer.sent_at + IN_DOUBT > silent {
+                    viewer.forget_input();
+                }
                 self.viewers.insert(here.clone(), viewer);
             }
         }

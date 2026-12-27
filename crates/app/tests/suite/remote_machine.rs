@@ -58,12 +58,8 @@ struct Relayed {
 }
 
 fn relayed() -> Option<Relayed> {
-    let Some(here) = IsolatedCore::new() else {
-        return None;
-    };
-    let Some(there) = IsolatedCore::new() else {
-        return None;
-    };
+    let here = IsolatedCore::new()?;
+    let there = IsolatedCore::new()?;
     let added = here.hc(&[
         "machine",
         "add",

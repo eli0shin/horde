@@ -159,7 +159,7 @@ impl Rig {
             .map(|name| rows.iter().find(|row| row.name == name).unwrap().line)
     }
 
-    fn typed(&mut self, text: &'static str) {
+    fn typed(&mut self, text: &str) {
         crate::session::type_text(&mut self.rt, text);
         self.frames();
     }
@@ -229,6 +229,7 @@ fn what_he_types_while_its_frozen_goes_to_the_same_session_and_nothing_goes_twic
     let mut rig = Rig::new("typed");
     rig.typed("a");
     assert_eq!(input(&rig.omarchy, "t4"), "a");
+    rig.rt.frame(11.0);
     rig.omarchy.wait(true);
     rig.frames();
     rig.typed("b");
@@ -241,6 +242,21 @@ fn what_he_types_while_its_frozen_goes_to_the_same_session_and_nothing_goes_twic
     assert_eq!(input(&rig.devbox, "t4"), "", "devbox has a t4 of its own");
     assert_eq!(input(&rig.omarchy, "t4"), "a");
     assert!(rig.omarchy.core().abandoned, "a can't arrive after them");
+}
+
+#[test]
+fn whats_held_behind_letters_that_may_have_gone_is_dropped() {
+    let mut rig = Rig::new("sent");
+    rig.typed("te");
+    assert_eq!(input(&rig.omarchy, "t4"), "te");
+    rig.omarchy.wait(true);
+    rig.frames();
+    rig.typed("h");
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    rig.typed("x");
+    assert_eq!(input(&rig.omarchy, "t4"), "te");
+    assert_eq!(input(&rig.devbox, "arch/t4"), "x");
 }
 
 #[test]
