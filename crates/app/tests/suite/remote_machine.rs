@@ -121,15 +121,6 @@ fn relayed() -> Option<Relayed> {
 
 #[test]
 fn a_session_goes_on_through_another_core_with_what_was_held_for_it() {
-    goes_on_through_another_core(true, "one-two-three");
-}
-
-#[test]
-fn whats_held_right_after_letters_that_may_have_arrived_stays_behind() {
-    goes_on_through_another_core(false, "one-three");
-}
-
-fn goes_on_through_another_core(settled: bool, whole: &str) {
     let Some(Relayed {
         here,
         there,
@@ -158,9 +149,9 @@ fn goes_on_through_another_core(settled: bool, whole: &str) {
     until(&mut rt, "the first letters to echo", |rt| {
         text_of(rt, &local).contains("one-")
     });
-    if settled {
-        rt.frame(11.0);
-    }
+    until(&mut rt, "the core to have them", |rt| {
+        rt.state.all_arrived()
+    });
     rt.state.waiting = true;
     typed(&mut rt, "two-");
 
@@ -179,7 +170,8 @@ fn goes_on_through_another_core(settled: bool, whole: &str) {
     });
     let mut behind = next.viewers.values();
     assert!(behind.all(|v| matches!(v.attach, Attach::Want { .. })));
-    let moved = next.take_over(&mut rt.state, place.as_ref());
+    let carried = rt.state.model.carried_to(&next.model).unwrap();
+    let moved = next.take_over(&mut rt.state, place.as_ref(), carried);
     assert_eq!(moved.get(&local), Some(&address));
     rt.state = next;
 
@@ -190,7 +182,7 @@ fn goes_on_through_another_core(settled: bool, whole: &str) {
     until(&mut rt, "all of it to echo", |rt| {
         text_of(rt, &address).contains("three")
     });
-    assert!(text_of(&rt, &address).contains(whole));
+    assert!(text_of(&rt, &address).contains("one-two-three"));
 }
 
 #[test]

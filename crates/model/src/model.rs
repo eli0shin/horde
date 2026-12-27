@@ -15,6 +15,7 @@ use herdr_shared::{
 };
 
 use crate::action::{Action, Direction, Popup};
+use crate::carry::Carried;
 use crate::checkouts::{self, Check, Front};
 use crate::control::{Call, CallId, answer_call};
 use crate::dead_spaces::{self, Candidate, DeadSpaces};
@@ -156,6 +157,7 @@ pub enum Event {
     PopupRows(usize),
     PopupCursor(usize),
     Questions(Vec<questions::Asking>),
+    Carried(Box<Carried>),
 }
 
 impl Event {
@@ -1086,6 +1088,7 @@ impl Model {
                 }
                 _ => {}
             },
+            Event::Carried(carried) => self.go_on(*carried, fx),
             Event::Questions(open) => {
                 let showing = self.questions_showing();
                 let had = !self.questions.is_empty();

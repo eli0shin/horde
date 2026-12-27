@@ -112,6 +112,8 @@ impl Rig {
         };
         rig.frames();
         rig.show("pn-4");
+        rig.rt.update(|s, tx| s.mobile_sidebar(false, tx));
+        rig.frames();
         assert_eq!(rig.at(0.0), Reached::default());
         rig
     }
@@ -229,7 +231,7 @@ fn what_he_types_while_its_frozen_goes_to_the_same_session_and_nothing_goes_twic
     let mut rig = Rig::new("typed");
     rig.typed("a");
     assert_eq!(input(&rig.omarchy, "t4"), "a");
-    rig.rt.frame(11.0);
+    rig.omarchy.confirm();
     rig.omarchy.wait(true);
     rig.frames();
     rig.typed("b");
@@ -257,6 +259,129 @@ fn whats_held_behind_letters_that_may_have_gone_is_dropped() {
     rig.typed("x");
     assert_eq!(input(&rig.omarchy, "t4"), "te");
     assert_eq!(input(&rig.devbox, "arch/t4"), "x");
+}
+
+#[test]
+fn letters_sent_right_before_he_leaves_count_when_he_types_on_after_coming_back() {
+    for (name, let_go) in [("kept", false), ("let-go", true)] {
+        let mut rig = Rig::new(name);
+        rig.typed("te");
+        rig.session.leave(&mut rig.rt.state);
+        if let_go {
+            rig.session.let_go(&mut rig.rt.state);
+            rig.omarchy.core().unreachable = true;
+        }
+        rig.rt.frame(40.0);
+        rig.session.back(&mut rig.rt.state);
+        rig.omarchy.wait(true);
+        rig.frames();
+        rig.typed("h");
+        rig.at(0.0);
+        assert!(rig.at(5.0).switched);
+        rig.typed("x");
+        assert_eq!(input(&rig.omarchy, "t4"), "te");
+        assert_eq!(input(&rig.devbox, "arch/t4"), "x", "{name}");
+    }
+}
+
+/// The orchestrator in t4 asks, which every core shows.
+fn asks(rig: &mut Rig) {
+    let watch = serde_json::json!({"role": "orchestrator", "orchestration": "o1"});
+    let working = herdr_proto::StatusState::Working;
+    for (fake, address) in [(&rig.omarchy, "t4"), (&rig.devbox, "arch/t4")] {
+        let agent = fixtures::pi(address, working.clone(), "orchestrate", watch.clone());
+        fake.update(fixtures::asking(&agent, &[("q1", "Merge?")]));
+    }
+    rig.rt.state.settle();
+    rig.frames();
+    assert_eq!(rig.rt.state.model.questions().open().len(), 1);
+}
+
+#[test]
+fn a_half_typed_answer_goes_on_and_none_of_it_reaches_a_terminal() {
+    let mut rig = Rig::new("answer");
+    asks(&mut rig);
+    let open = model::Action::Open(model::Popup::Questions);
+    rig.rt.update(|s, tx| s.act(open, tx));
+    rig.frames();
+    rig.typed("do ");
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.typed("not ");
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    rig.typed("merge");
+    let s = &rig.rt.state;
+    assert_eq!(s.answer.text, "do not merge");
+    let shown = s.model.questions().shown().unwrap();
+    assert_eq!(shown.key.machine.as_deref(), Some("arch"));
+    assert_eq!(s.model.questions().draft(&shown.key), "do not merge");
+    for (fake, address) in [(&rig.omarchy, "t4"), (&rig.devbox, "arch/t4")] {
+        assert_eq!(input(fake, address), "");
+    }
+}
+
+#[test]
+fn a_draft_left_in_a_closed_question_is_there_after_it() {
+    let mut rig = Rig::new("draft");
+    asks(&mut rig);
+    let act = |rig: &mut Rig, action: model::Action| {
+        rig.rt.update(|s, tx| s.act(action, tx));
+        rig.frames();
+    };
+    act(&mut rig, model::Action::Open(model::Popup::Questions));
+    rig.typed("later");
+    act(&mut rig, model::Action::Popup(model::PopupAction::Close));
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    assert_eq!(*rig.rt.state.model.mode(), model::Mode::Normal);
+    act(&mut rig, model::Action::Open(model::Popup::Questions));
+    assert_eq!(rig.rt.state.answer.text, "later");
+}
+
+#[test]
+fn copy_mode_goes_on_in_the_same_session() {
+    let mut rig = Rig::new("copy");
+    let copy = model::Action::CopyMode;
+    rig.rt.update(|s, tx| s.act(copy, tx));
+    rig.frames();
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.at(0.0);
+    assert!(rig.at(5.0).switched);
+    let model::Mode::Copy(copy) = rig.rt.state.model.mode() else {
+        panic!("{:?}", rig.rt.state.model.mode());
+    };
+    assert_eq!(copy.address, "arch/t4");
+    rig.typed("j");
+    rig.typed("q");
+    assert_eq!(*rig.rt.state.model.mode(), model::Mode::Normal);
+    assert_eq!(input(&rig.devbox, "arch/t4"), "");
+}
+
+#[test]
+fn a_popup_that_lists_what_this_core_has_holds_the_move_until_its_closed() {
+    let mut rig = Rig::new("popup");
+    let open = model::Action::Open(model::Popup::Palette);
+    rig.rt.update(|s, tx| s.act(open, tx));
+    rig.frames();
+    rig.omarchy.lose_connection();
+    rig.frames();
+    rig.typed("new");
+    rig.at(0.0);
+    rig.at(5.0);
+    assert_eq!(rig.at(30.0), Reached::default(), "nothing to wake for");
+    assert_eq!(rig.dots(), [TRYING; 3]);
+    rig.typed("tab");
+    assert_eq!(rig.rt.state.popup_field.text, "newtab");
+    let close = model::Action::Popup(model::PopupAction::Close);
+    rig.rt.update(|s, tx| s.act(close, tx));
+    rig.frames();
+    assert!(rig.at(31.0).switched);
+    assert_eq!(rig.focused().as_deref(), Some("arch/pn-4"));
+    assert_eq!(input(&rig.devbox, "arch/t4"), "");
 }
 
 #[test]

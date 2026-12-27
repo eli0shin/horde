@@ -90,6 +90,14 @@ impl StreamControl {
         self.inner.send_split(self.channel, Kind::Data, bytes);
     }
 
+    /// Everything sent up to now.
+    pub fn mark(&self) -> Mark {
+        Mark {
+            inner: self.inner.clone(),
+            sent: self.inner.sent(),
+        }
+    }
+
     pub fn automatic(&self, bytes: &[u8]) {
         let kind = if self.caps.automatic_input {
             Kind::AutomaticInput
@@ -119,6 +127,20 @@ impl StreamControl {
 
     pub fn credit(&self, bytes: usize) {
         credit(&self.inner, self.channel, bytes);
+    }
+}
+
+/// A point in what went out on a connection.
+#[derive(Clone)]
+pub struct Mark {
+    inner: Arc<Inner>,
+    sent: u64,
+}
+
+impl Mark {
+    /// Whether the core has answered something sent after it, and so has all before it.
+    pub fn arrived(&self) -> bool {
+        self.inner.confirmed() >= self.sent
     }
 }
 

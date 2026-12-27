@@ -123,6 +123,13 @@ impl World {
 
     pub fn place_of(&self, address: &str) -> Option<Place> {
         let machine = machine_of(address);
+        Some(Place {
+            core: self.core_of(machine)?.to_owned(),
+            terminal: local(address, machine).to_owned(),
+        })
+    }
+
+    pub(crate) fn core_of(&self, machine: Option<&str>) -> Option<&str> {
         let core = match machine {
             None => self.core_id()?,
             Some(name) => {
@@ -131,22 +138,24 @@ impl World {
                 machine.machine.id.as_str()
             }
         };
-        (!core.is_empty()).then(|| Place {
-            core: core.to_owned(),
-            terminal: local(address, machine).to_owned(),
-        })
+        Some(core).filter(|core| !core.is_empty())
+    }
+
+    pub(crate) fn machine_with(&self, core: &str) -> Option<MachineKey> {
+        if core.is_empty() {
+            return None;
+        }
+        if self.core_id() == Some(core) {
+            return Some(None);
+        }
+        let mut machines = self.every_machine.iter();
+        let machine = machines.find(|m| m.machine.id == core)?;
+        Some(Some(machine.machine.name.clone()))
     }
 
     pub fn address_at(&self, place: &Place) -> Option<String> {
-        if place.core.is_empty() {
-            return None;
-        }
-        if self.core_id() == Some(place.core.as_str()) {
-            return Some(place.terminal.clone());
-        }
-        let mut machines = self.every_machine.iter();
-        let machine = machines.find(|m| m.machine.id == place.core)?;
-        Some(qualify(&place.terminal, Some(&machine.machine.name)))
+        let machine = self.machine_with(&place.core)?;
+        Some(qualify(&place.terminal, machine.as_deref()))
     }
 
     pub(crate) fn is_temporary(&self, name: &str) -> bool {

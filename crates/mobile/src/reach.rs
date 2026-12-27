@@ -5,7 +5,7 @@ use herdr_frontend::State;
 use herdr_frontend::link::Link;
 use herdr_frontend::mobile::Machine;
 use herdr_frontend::state::Status;
-use model::Place;
+use model::{Carried, Place};
 use rune::{Runtime, Waker};
 
 use crate::boot::{Boot, Connection};
@@ -195,19 +195,27 @@ impl Session {
         };
         state.follow_behind(&rt.state);
         let place = rt.state.place();
-        let ready = state.answered() && (state.model.found(place.as_ref()) || now >= next.by);
-        let dropped = matches!(state.status, Status::Down(_)) || now >= next.by;
-        if ready {
-            self.go_over(rt, next, place.as_ref());
-        } else if !dropped {
+        let loaded = state.answered() && (state.model.found(place.as_ref()) || now >= next.by);
+        let dropped = matches!(state.status, Status::Down(_)) || now >= next.by && !loaded;
+        let carried = rt.state.model.carried_to(&state.model);
+        if let Some(carried) = carried.filter(|_| loaded) {
+            self.go_over(rt, next, place.as_ref(), carried);
+            return Reached {
+                switched: true,
+                wake_after: None,
+            };
+        }
+        let left = next.by.saturating_duration_since(now);
+        if !dropped {
             self.reach.next = Some(next);
         }
         Reached {
-            switched: ready,
-            wake_after: match &self.reach.next {
-                Some(next) => Some((next.by - now).as_secs_f64()),
-                None => (!ready).then_some(0.0),
-            },
+            switched: false,
+            // Once it's loaded, closing what's open draws a frame.
+            wake_after: (dropped || !left.is_zero()).then_some(match dropped {
+                true => 0.0,
+                false => left.as_secs_f64(),
+            }),
         }
     }
 
@@ -230,11 +238,17 @@ impl Session {
         })
     }
 
-    fn go_over(&mut self, rt: &mut Runtime<State>, mut next: Next, place: Option<&Place>) {
+    fn go_over(
+        &mut self,
+        rt: &mut Runtime<State>,
+        mut next: Next,
+        place: Option<&Place>,
+        carried: Carried,
+    ) {
         let Some((connection, mut state)) = next.loading.take() else {
             return;
         };
-        let terminals = state.take_over(&mut rt.state, place);
+        let terminals = state.take_over(&mut rt.state, place, carried);
         rt.state = *state;
         self.connection = Some(connection);
         self.era += 1;

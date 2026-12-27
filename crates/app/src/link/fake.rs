@@ -1,5 +1,5 @@
 use std::cell::{RefCell, RefMut};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -57,6 +57,7 @@ pub struct FakeCore {
     pub refuses: bool,
     pub closed: bool,
     pub abandoned: bool,
+    in_doubt: BTreeSet<String>,
     pub hold_attaches: bool,
     held_attaches: Vec<News>,
     connected: bool,
@@ -250,6 +251,11 @@ impl Fake {
         self.core().connect();
     }
 
+    /// Answers something sent after all that was typed.
+    pub fn confirm(&self) {
+        self.core().in_doubt.clear();
+    }
+
     pub fn come_back(&self) {
         let mut core = self.core();
         core.unreachable = false;
@@ -263,6 +269,9 @@ impl Fake {
         core.writers.clear();
         core.held_attaches.clear();
         core.hidden.clear();
+        let in_doubt = std::mem::take(&mut core.in_doubt);
+        core.news
+            .push_back(News::InDoubt(in_doubt.into_iter().collect()));
         core.news.push_back(News::Lost("dropped".into()));
         for address in ended {
             core.news.push_back(News::Ended {
@@ -544,6 +553,10 @@ impl Link for Fake {
         self.core().connected
     }
 
+    fn in_doubt(&self) -> Vec<String> {
+        self.core().in_doubt.iter().cloned().collect()
+    }
+
     fn refused(&self) -> bool {
         self.core().refuses
     }
@@ -710,6 +723,9 @@ impl Link for Fake {
         let mut core = self.core();
         if !core.writers.contains_key(address) {
             return;
+        }
+        if matches!(out, Out::Input(_)) {
+            core.in_doubt.insert(address.to_owned());
         }
         match &out {
             Out::Resize { cols, rows } => core.set_size(address, *cols, *rows),

@@ -22,7 +22,7 @@ pub use error::{Error, StartupError};
 pub use flow::Patience;
 pub use machines::{MachineStatus, MachineUpdate, MachineWatcher, Machines, POLL_EVERY};
 pub use pending::Pending;
-pub use stream::{AttachStream, EventItem, EventStream, StreamControl, StreamItem};
+pub use stream::{AttachStream, EventItem, EventStream, Mark, StreamControl, StreamItem};
 pub use supervisor::{Backoff, Supervisor, SupervisorHandle, SupervisorOptions, Update};
 #[cfg(unix)]
 pub use transport::socket_path;

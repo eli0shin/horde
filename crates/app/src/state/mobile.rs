@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use model::{Event, Place};
+use model::{Carried, Event, Place};
 use rune::{Key, KeyEvent};
 
 use super::{Attach, State};
@@ -16,9 +16,6 @@ use super::TerminalCommand;
 use crate::link::{Offline, Out};
 
 pub const NO_MACHINE: &str = "No machine";
-
-/// The most it takes to notice that nothing sent is being answered, on the slowest link.
-const IN_DOUBT: f64 = 10.0;
 
 impl State {
     pub fn mobile(&self) -> Option<&Mobile> {
@@ -913,6 +910,11 @@ impl State {
         std::mem::replace(&mut self.link, Box::new(Offline)).close_in_background();
     }
 
+    /// Whether the core has all that was typed.
+    pub fn all_arrived(&self) -> bool {
+        self.link.in_doubt().is_empty()
+    }
+
     pub fn answered(&self) -> bool {
         self.status == super::Status::Connected && !self.waiting
     }
@@ -944,6 +946,7 @@ impl State {
         &mut self,
         shown: &mut State,
         place: Option<&Place>,
+        carried: Carried,
     ) -> BTreeMap<String, String> {
         self.now = self.now.max(shown.now);
         self.sidebar = shown.sidebar;
@@ -964,13 +967,13 @@ impl State {
                 world.is_live(&here).then(|| (t.address.clone(), here))
             })
             .collect();
-        let silent = shown.silent_since.unwrap_or(shown.now);
+        shown.doubt(shown.link.in_doubt());
         for (address, mut viewer) in std::mem::take(&mut shown.viewers) {
             if let Some(here) = moved.get(&address) {
                 viewer.address.clone_from(here);
                 viewer.lost();
                 // Only the core it left can say whether what went out just before got there.
-                if viewer.guesses.is_cut() || viewer.sent_at + IN_DOUBT > silent {
+                if viewer.guesses.is_cut() || viewer.in_doubt {
                     viewer.forget_input();
                 }
                 self.viewers.insert(here.clone(), viewer);
@@ -983,11 +986,23 @@ impl State {
         }
         if let Some(mut mobile) = shown.mobile.take() {
             mobile.moved_to(self.mobile().and_then(|m| m.connected.as_deref()));
+            mobile.selection = mobile.selection.take().and_then(|pane| {
+                let address = shown.model.world().address_of(&pane)?;
+                self.model.world().pane_of(moved.get(address)?)
+            });
             self.set_mobile(*mobile);
         }
         self.resume();
         self.window_active = shown.window_active;
         self.step(self.now, Event::WindowActive(self.window_active));
+        self.answer = shown.answer.clone();
+        self.answer_for = carried.question().cloned();
+        self.step(self.now, Event::Carried(Box::new(carried)));
+        let finding = self.model.keyboard_terminal().and_then(|address| {
+            let bar = self.viewers.get(address)?.find.as_ref()?;
+            (bar.open && bar.edit.focused).then(|| self.surface_of(address))?
+        });
+        self.ui.focus_key = finding.map(|pane| crate::view::find::field_key(&pane));
         self.save_view();
         self.mobile_save_machines();
         std::mem::replace(&mut shown.link, Box::new(Offline)).abandon_in_background();
@@ -1027,6 +1042,7 @@ impl State {
     }
 
     pub fn disconnect(&mut self, why: &str) {
+        self.doubt(self.link.in_doubt());
         std::mem::replace(&mut self.link, Box::new(Offline)).close_in_background();
         self.end_sends("the app went to the background before it was sent");
         self.started = false;

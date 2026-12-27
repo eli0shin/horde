@@ -726,6 +726,46 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn whats_typed_has_arrived_once_the_core_answers_something_sent_after_it() {
+        let core = crate::test_core::FakeCore::serve(|mut peer| {
+            peer.answer_hello();
+            let mut answered = 0;
+            while let Some(message) = peer.message() {
+                match message["method"].as_str() {
+                    Some("events.subscribe") => peer.reply(
+                        &message["id"],
+                        serde_json::json!({"seq": 0, "terminals": [], "channel": 1}),
+                    ),
+                    Some("terminal.attach") => peer.attached(&message["id"], 2),
+                    _ if answered == 0 => {
+                        answered += 1;
+                        peer.reply(&message["id"], serde_json::json!({}))
+                    }
+                    _ => None,
+                };
+            }
+        });
+        let supervisor = Supervisor::start(SupervisorOptions::new(core.transport()), no_wake());
+        assert_eq!(next_connected(&supervisor), 1);
+        let control = type_into(&supervisor).control();
+        let first = control.mark();
+        assert!(!first.arrived());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !first.arrived() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(first.arrived());
+        control.input(b"b");
+        let second = control.mark();
+        assert!(matches!(
+            supervisor.recv_timeout(Duration::from_secs(10)),
+            Some(Update::Waiting { waiting: true, .. })
+        ));
+        assert!(first.arrived() && !second.arrived());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_key_a_dead_connection_never_answers_gets_it_replaced_in_seconds() {
         let core = crate::test_core::FakeCore::serve(|mut peer| {
             peer.answer_hello();

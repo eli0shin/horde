@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use herdr_client::{
-    AttachStream, Connection, Error, MachineUpdate, MachineWatcher, POLL_EVERY, Pending,
+    AttachStream, Connection, Error, MachineUpdate, MachineWatcher, Mark, POLL_EVERY, Pending,
     StreamControl, Supervisor, SupervisorOptions, Transport, Update,
 };
 use herdr_proto::methods::{
@@ -36,6 +36,7 @@ pub struct Live {
     docs: Vec<(Option<String>, DocAnswer)>,
     machine_calls: Vec<(MachineCall, MachineAnswer)>,
     controls: HashMap<String, StreamControl>,
+    typed: HashMap<String, Mark>,
     ready: Vec<News>,
     puts: (Sender<News>, Receiver<News>),
     wake: Option<rune::Waker>,
@@ -88,6 +89,7 @@ impl Live {
             docs: Vec::new(),
             machine_calls: Vec::new(),
             controls: HashMap::new(),
+            typed: HashMap::new(),
             ready: Vec::new(),
             puts: mpsc::channel(),
             wake: None,
@@ -107,6 +109,11 @@ impl Live {
         let connection = self.supervisor.as_ref()?.connection()?;
         (connection.generation() == self.generation).then_some(connection)
     }
+}
+
+fn in_doubt(typed: &HashMap<String, Mark>) -> Vec<String> {
+    let lost = typed.iter().filter(|(_, mark)| !mark.arrived());
+    lost.map(|(address, _)| address.clone()).collect()
 }
 
 fn rpc(error: Error) -> RpcError {
@@ -145,6 +152,10 @@ impl Link for Live {
         self.supervisor
             .as_ref()
             .is_some_and(|supervisor| supervisor.connection().is_some())
+    }
+
+    fn in_doubt(&self) -> Vec<String> {
+        in_doubt(&self.typed)
     }
 
     fn refused(&self) -> bool {
@@ -223,6 +234,8 @@ impl Link for Live {
                 Update::Waiting { .. } => {}
                 Update::Lost { generation, error } if generation == self.generation => {
                     self.controls.clear();
+                    news.push(News::InDoubt(in_doubt(&self.typed)));
+                    self.typed.clear();
                     news.push(News::Lost(error.to_string()));
                 }
                 Update::Lost { .. } => {}
@@ -457,7 +470,10 @@ impl Link for Live {
             return;
         };
         match out {
-            Out::Input(bytes) => control.input(&bytes),
+            Out::Input(bytes) => {
+                control.input(&bytes);
+                self.typed.insert(address.to_owned(), control.mark());
+            }
             Out::Automatic(bytes) if control.caps().automatic_input => control.automatic(&bytes),
             Out::Automatic(_) => {}
             Out::Resize { cols, rows } => control.resize(cols, rows),
