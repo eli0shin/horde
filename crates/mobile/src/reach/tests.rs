@@ -71,7 +71,8 @@ fn launch(
     cores: [Fake; 3],
     dialed: &Rc<RefCell<Vec<String>>>,
 ) -> (Session, Runtime<State>) {
-    let (mut session, _, state) = Session::start(Boot::new(folder, Device::Phone, "a test"));
+    let (mut session, _, state) =
+        Session::start(Boot::new(folder, Device::Phone, "a test", "iOS 27.2"));
     let of = move |name: &str| {
         let at = ["omarchy", "devbox", "MacBook"]
             .iter()
@@ -204,6 +205,13 @@ impl Rig {
         self.frames();
     }
 
+    /// What the log has about each machine, without the attempts, which `Connection::link` logs.
+    fn logged(&self) -> Vec<(String, String)> {
+        let entries = self.session.boot.log.entries(None).into_iter();
+        let entries = entries.filter(|e| e.machine.is_some() && !e.what.contains("onnect"));
+        entries.map(|e| (e.what, e.detail)).collect()
+    }
+
     fn dialed(&self) -> Vec<String> {
         self.dialed.borrow().clone()
     }
@@ -216,6 +224,10 @@ fn input(fake: &Fake, address: &str) -> String {
         _ => None,
     });
     String::from_utf8(bytes.collect::<Vec<_>>().concat()).unwrap()
+}
+
+fn entry(what: &str, why: &str) -> (String, String) {
+    (what.to_owned(), why.to_owned())
 }
 
 const TRYING: Line = Line::Connecting;
@@ -671,6 +683,17 @@ fn with_all_of_them_out_of_reach_the_first_one_back_is_used() {
     rig.devbox.come_back();
     assert!(rig.at(601.0).switched);
     assert_eq!(rig.on(), "devbox");
+    let why = "It was out of reach for 10 min, and devbox answered";
+    assert_eq!(
+        rig.logged(),
+        [
+            entry("Let go of omarchy", why),
+            entry(
+                "Horde switched to devbox",
+                "omarchy was out of reach for 10 min"
+            ),
+        ]
+    );
     assert_eq!(rig.focused().as_deref(), Some("arch/pn-4"));
     assert_eq!(rig.dots(), [Line::Down, Line::Up, Line::Down]);
 }
@@ -773,6 +796,58 @@ fn a_machine_deleted_while_its_tried_isnt_gone_over_to() {
 }
 
 #[test]
+fn the_log_says_why_a_machine_that_answered_wasnt_used() {
+    let leave = |rig: &mut Rig| {
+        rig.session.leave(&mut rig.rt.state);
+    };
+    let network = |rig: &mut Rig| rig.session.network_changed(&mut rig.rt.state);
+    let delete = |rig: &mut Rig| rig.rt.state.mobile_remove_machine("devbox");
+    let another = |rig: &mut Rig| {
+        rig.macbook.come_back();
+        rig.devbox.core().hold_lists = false;
+        let machines = rig.devbox.core().machines.clone();
+        rig.devbox.set_machines(machines);
+    };
+    let quiet = |rig: &mut Rig| rig.devbox.wait(true);
+    type Happens<'a> = &'a dyn Fn(&mut Rig);
+    let cases: [(&str, Happens, f64, &str, &str); 5] = [
+        (
+            "left",
+            &leave,
+            6.0,
+            "devbox",
+            "Horde went to the background",
+        ),
+        ("moved", &network, 6.0, "devbox", "The network changed"),
+        ("edited", &delete, 6.0, "devbox", GONE),
+        (
+            "beaten",
+            &another,
+            6.0,
+            "MacBook",
+            "Another machine answered first",
+        ),
+        ("quiet", &quiet, 8.0, "devbox", "It stopped answering"),
+    ];
+    for (name, happens, secs, machine, why) in cases {
+        let mut rig = Rig::new(&format!("log-{name}"));
+        rig.devbox.core().hold_lists = true;
+        rig.omarchy.lose_connection();
+        rig.frames();
+        rig.at(0.0);
+        assert!(!rig.at(5.0).switched);
+        happens(&mut rig);
+        rig.at(secs);
+        let expected = entry(&format!("Let go of {machine}"), why);
+        assert!(
+            rig.logged().contains(&expected),
+            "{name}: {:?}",
+            rig.logged()
+        );
+    }
+}
+
+#[test]
 fn a_layout_thats_slow_to_load_is_waited_for_behind_the_frozen_one() {
     let mut rig = Rig::new("slow");
     rig.devbox.core().hold_lists = true;
@@ -823,6 +898,9 @@ fn the_chosen_machine_back_while_the_other_loads_is_kept() {
     assert_eq!(rig.at(6.0), Reached::default());
     assert_eq!(rig.on(), "omarchy");
     assert!(rig.devbox.core().closed);
+    rig.at(7.0);
+    let why = "The chosen machine answered";
+    assert_eq!(rig.logged(), [entry("Let go of devbox", why)]);
 }
 
 #[test]

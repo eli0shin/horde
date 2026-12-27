@@ -68,7 +68,7 @@ impl Session {
             };
             self.boot.log.let_go(&old.name, &why);
         }
-        self.reach.stop();
+        self.reach.stop(&self.boot.log, "You changed the machine");
         rt.state.release_link();
         let mobile = rt.state.mobile.take().map(|mobile| *mobile);
         let (_, mut state, connection) = self.boot.state(machine, mobile);
@@ -86,7 +86,8 @@ impl Session {
     pub fn leave(&mut self, state: &mut State) -> Core {
         self.boot.log.app("Horde went to the background", "");
         self.left = Some(SystemTime::now());
-        self.reach.stop();
+        self.reach
+            .stop(&self.boot.log, "Horde went to the background");
         state.pause();
         self.away = Some(Core::Kept);
         if self.connection.is_none() {
