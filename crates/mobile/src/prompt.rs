@@ -239,8 +239,10 @@ impl Field {
         let cursor = before.len() + over.len();
         let cursor = if cursor >= range.end {
             cursor - range.len() + text.len()
+        } else if cursor <= range.start {
+            cursor
         } else {
-            cursor.min(range.start + text.len())
+            range.start + text.len()
         };
         whole.replace_range(range.clone(), text);
         self.hold(&whole, cursor..cursor);

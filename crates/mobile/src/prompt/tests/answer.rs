@@ -145,6 +145,21 @@ fn a_word_away_from_the_cursor_is_corrected_and_the_cursor_stays_in_its_place() 
 }
 
 #[test]
+fn a_word_corrected_around_the_cursor_leaves_the_cursor_after_it() {
+    let mut phone = answering();
+    phone.types("my resume now");
+    moves_to(&mut phone, "my re");
+    phone.does(|field| field.replace(3..9, "résumé"));
+    phone.types("s");
+    assert_eq!(answer(&phone), "my résumés now");
+    phone.does(|field| field.replace(10..10, " é"));
+    phone.types("s");
+    assert_eq!(answer(&phone), "my résumés és now");
+    assert_eq!(phone.text(), answer(&phone));
+    assert_eq!(phone.news, []);
+}
+
+#[test]
 fn a_word_after_a_paste_is_corrected() {
     let mut phone = answering();
     phone.types("so ");
