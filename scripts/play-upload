@@ -2,6 +2,8 @@
 
 import argparse
 import base64
+import hashlib
+import http.client
 import json
 import os
 import subprocess
@@ -19,13 +21,32 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://androidpublisher.googleapis.com"
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 SECRET = "PLAY_SERVICE_ACCOUNT_JSON"
+RETRY_SECONDS = (5, 10, 20, 40, 60)
 
 
 class PlayError(Exception):
-    pass
+    # Google may have done what was asked, although it never said so.
+    maybe_done = False
 
 
-def request(method, url, *, token=None, body=None, content_type="application/json", timeout=120):
+class Unavailable(PlayError):
+    maybe_done = True
+
+
+def request(method, url, **options):
+    maybe_done = False
+    for wait in (*RETRY_SECONDS, None):
+        try:
+            return send(method, url, **options)
+        except PlayError as e:
+            e.maybe_done = maybe_done = maybe_done or e.maybe_done
+            if wait is None or not isinstance(e, Unavailable):
+                raise
+            print(f"play-upload: {e}; trying again in {wait} s", file=sys.stderr, flush=True)
+        time.sleep(wait)
+
+
+def send(method, url, *, token=None, body=None, content_type="application/json", timeout=120):
     headers = {"Content-Type": content_type}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -35,9 +56,10 @@ def request(method, url, *, token=None, body=None, content_type="application/jso
             answer = response.read()
     except urllib.error.HTTPError as e:
         with e:
-            raise PlayError(f"HTTP {e.code}: {error_message(e.read())}") from None
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise PlayError(f"no answer from {urllib.parse.urlsplit(url).netloc}: {e}") from None
+            failure = Unavailable if e.code >= 500 or e.code in (409, 429) else PlayError
+            raise failure(f"HTTP {e.code}: {error_message(e.read())}") from None
+    except (OSError, http.client.HTTPException) as e:
+        raise Unavailable(f"no answer from {urllib.parse.urlsplit(url).netloc}: {e}") from None
     return json.loads(answer) if answer.strip() else {}
 
 
@@ -102,18 +124,53 @@ class Edit:
 
     def upload(self, bundle):
         url = f"{API}/upload{self.app}/{self.id}/bundles?uploadType=media"
-        answer = request(
-            "POST", url, token=self.token, body=bundle, content_type="application/octet-stream", timeout=600
-        )
+        try:
+            answer = request(
+                "POST", url, token=self.token, body=bundle, content_type="application/octet-stream", timeout=600
+            )
+        except PlayError as e:
+            code = self.uploaded(bundle) if e.maybe_done else None
+            if code is None:
+                raise
+            return code
         return answer["versionCode"]
+
+    def uploaded(self, bundle):
+        sha256 = hashlib.sha256(bundle).hexdigest()
+        bundles = self.call("GET", f"/{self.id}/bundles").get("bundles", [])
+        return next((known["versionCode"] for known in bundles if known["sha256"] == sha256), None)
 
     def release(self, code, status):
         releases = [{"versionCodes": [str(code)], "status": status}]
         self.call("PUT", f"/{self.id}/tracks/{TRACK}", {"track": TRACK, "releases": releases})
-        self.call("POST", f"/{self.id}:commit")
+        try:
+            self.call("POST", f"/{self.id}:commit")
+        except PlayError as e:
+            if not e.maybe_done or needs_draft(e):
+                raise
+            try:
+                released = Edit(self.token).released(code)
+            except PlayError:
+                raise PlayError(f"{e}\nThe release may be out: look in Play Console before running this again.") from None
+            if not released:
+                raise
+
+    def released(self, code):
+        releases = self.call("GET", f"/{self.id}/tracks/{TRACK}").get("releases", [])
+        self.discard()
+        return any(str(code) in release.get("versionCodes", []) for release in releases)
 
     def discard(self):
-        self.call("DELETE", f"/{self.id}")
+        try:
+            self.call("DELETE", f"/{self.id}")
+        except PlayError as e:
+            if not e.maybe_done:
+                raise
+
+
+def needs_draft(error):
+    # Until Play has published an app once, its API may take only draft releases.
+    return "draft app" in str(error)
 
 
 def upload(token, bundle):
@@ -123,8 +180,7 @@ def upload(token, bundle):
         edit.release(code, "completed")
         return code, "completed"
     except PlayError as e:
-        # Until Play has published an app once, its API may take only draft releases.
-        if "draft app" not in str(e):
+        if not needs_draft(e):
             raise
     edit.release(code, "draft")
     return code, "draft"
