@@ -9,7 +9,7 @@ const CUT: usize = 255;
 const ENOUGH: usize = 32;
 
 /// The line Pi's cursor is on: what Pi last said of it, and what's been typed since.
-pub struct Known {
+pub(super) struct Known {
     pub confirmed: Line,
     pub unconfirmed: VecDeque<Edit>,
     pub line: Line,
@@ -59,7 +59,7 @@ impl Line {
     }
 
     /// Pi says so too, a moment later.
-    pub fn raw(&self) -> bool {
+    pub(super) fn raw(&self) -> bool {
         let line = self.before.trim_start();
         let command =
             line.starts_with('!') || line.starts_with('/') && !line.contains(char::is_whitespace);
@@ -95,6 +95,45 @@ impl Known {
         }
         self.confirmed = line;
         Some(self.unconfirmed.drain(..done).collect())
+    }
+}
+
+/// What Horde typed itself, one key after another. It's right before the cursor whatever else
+/// Pi's prompt has.
+#[derive(Default)]
+pub(super) struct Own {
+    typed: Line,
+    /// It follows part of a word that may not be there.
+    broken: bool,
+}
+
+impl Own {
+    pub fn after(word_may_be_gone: bool) -> Own {
+        Own {
+            typed: Line::default(),
+            broken: word_may_be_gone,
+        }
+    }
+
+    pub fn edit(&mut self, edit: Edit) {
+        match edit {
+            Edit::Return => *self = Own::default(),
+            Edit::Type(c) if !c.is_whitespace() && self.line().is_none() => {}
+            edit => self.typed.edit(edit),
+        }
+    }
+
+    pub fn line(&self) -> Option<&Line> {
+        let hidden = self.broken && self.typed.before.is_empty();
+        (!hidden).then_some(&self.typed)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.typed.before.is_empty()
+    }
+
+    pub fn ends_a_word(&self) -> bool {
+        self.typed.before.ends_with(char::is_whitespace)
     }
 }
 

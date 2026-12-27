@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -135,9 +135,11 @@ pub struct Viewer {
     program: Option<u32>,
     pressed: Vec<MouseButton>,
     prompt: Option<terminal::Prompt>,
-    /// The program whose prompt last had focus, kept through a repaint.
+    /// The program whose prompt last had focus.
     prompting: Option<i32>,
     asking: prompt::Asking,
+    /// How many keys, pastes and clicks have gone to the program.
+    keyed: Cell<u64>,
     guesses: guess::Guesses,
 }
 
@@ -287,6 +289,10 @@ impl Viewer {
 
     fn unattached(&self) -> bool {
         matches!(self.attach, Attach::Want { .. } | Attach::Attaching)
+    }
+
+    fn keyed(&self) {
+        self.keyed.set(self.keyed.get() + 1);
     }
 
     fn takes_input(&self) -> bool {
@@ -1596,7 +1602,7 @@ impl State {
                     && !dragging(&held)
                     && let Some(viewer) = self.viewers.get(&held.address)
                 {
-                    self.prompts.keyed += 1;
+                    viewer.keyed();
                     viewer.terminal.click_on(held.target, held.events);
                 }
             }
@@ -1714,7 +1720,7 @@ impl State {
         };
         match command {
             TerminalCommand::Action(TerminalAction::Send(text)) => {
-                self.prompts.keyed += 1;
+                viewer.keyed();
                 viewer.terminal.input(text.into_bytes())
             }
             TerminalCommand::Action(TerminalAction::Paste) => self.ui.paste.push(address.into()),
@@ -2270,11 +2276,8 @@ impl State {
                     Ok(attachment) => {
                         viewer.attach = Attach::Attached;
                         viewer.runs(attachment.terminal.pid);
-                        if viewer.asking.attached(&viewer.held) {
-                            viewer.guesses.lose();
-                        } else {
-                            viewer.guesses.forget();
-                        }
+                        let asked = viewer.asking.attached(&viewer.held);
+                        viewer.guesses.attached(asked);
                         viewer.automatic_input = attachment.caps.automatic_input;
                         viewer.refusals = 0;
                     }
@@ -2525,6 +2528,7 @@ impl State {
             prompt: None,
             prompting: None,
             asking: prompt::Asking::default(),
+            keyed: Cell::new(0),
             guesses: guess::Guesses::default(),
         }
     }
@@ -3720,7 +3724,7 @@ impl State {
             }
             Phase::Down => {
                 let gesture = if in_use && viewer.tracks_mouse() && !mods.shift {
-                    self.prompts.keyed += 1;
+                    viewer.keyed();
                     latency::begin("click", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.clear_selection();
                     viewer
@@ -3751,7 +3755,7 @@ impl State {
                     && viewer.cell_at(shown.0, shown.1) != Some(*cell)
                 {
                     viewer.terminal.clear_selection();
-                    self.prompts.keyed += 1;
+                    viewer.keyed();
                     viewer.terminal.mouse(*press);
                     self.press = Some(Press {
                         address: address.clone(),
@@ -3773,7 +3777,7 @@ impl State {
                     address: a,
                     gesture: Gesture::Report(held),
                 }) if a == address => {
-                    self.prompts.keyed += 1;
+                    viewer.keyed();
                     viewer
                         .terminal
                         .mouse(report(MouseAction::Release, Some(held), false));
@@ -3788,7 +3792,7 @@ impl State {
                         urls: !self.model.runs_here(&address),
                         paths: self.takes_paths(&address),
                     };
-                    self.prompts.keyed += 1;
+                    viewer.keyed();
                     viewer.terminal.click_link(
                         press.x,
                         press.y,
@@ -3987,7 +3991,7 @@ impl State {
                 });
             }
         } else if alternate {
-            self.prompts.keyed += 1;
+            viewer.keyed();
             let arrow = if up {
                 ghostty_vt_sys::GHOSTTY_KEY_ARROW_UP
             } else {
@@ -4104,7 +4108,7 @@ impl State {
     fn paste_image(&mut self, address: &str, image: Option<&rune::ClipboardImage>) {
         if self.on_this_device(address) {
             if let Some(viewer) = self.viewers.get(address) {
-                self.prompts.keyed += 1;
+                viewer.keyed();
                 viewer.terminal.key(ctrl_v());
             }
         } else if let Some(image) = image {
@@ -4123,7 +4127,7 @@ impl State {
 
     fn paste_text(&mut self, address: &str, text: &str) {
         if let Some(viewer) = self.viewers.get(address) {
-            self.prompts.keyed += 1;
+            viewer.keyed();
             viewer.terminal.paste(text, true);
         }
     }

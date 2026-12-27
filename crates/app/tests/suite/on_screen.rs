@@ -640,7 +640,6 @@ fn a_hidden_prompt(relayed: bool, menu: bool, floods: bool) {
         );
         now.as_deref() == Some(text)
     });
-    rt.state.ask_prompt();
     until(&mut rt, "the question's answer", |rt| {
         rt.state
             .prompt(None)
