@@ -297,3 +297,23 @@ fn a_tab_whose_terminal_refuses_shows_it_until_it_attaches() {
     }
     assert!(!shows(&mut rt));
 }
+
+#[test]
+fn a_peek_at_another_machine_out_of_reach_doesnt_show_it() {
+    let fake = fixtures::many_tabs_core();
+    let peeked = "devbox/t99";
+    {
+        let mut core = fake.core();
+        let devbox = fixtures::machine("devbox", "devbox", MachineState::Unreachable);
+        core.machines = vec![devbox];
+        core.terminals
+            .insert(peeked.into(), fixtures::terminal(peeked, 80, 24));
+    }
+    let mut rt = runtime(&POSES[0], &fake, SHORT);
+    fake.core().refuse_attaches = Some("unavailable".into());
+    rt.update(|s, tx| s.act(model::Action::Peek(peeked.into()), tx));
+    assert!(!shows(&mut rt));
+    assert_eq!(rt.state.model.peeked(), Some(peeked));
+    let tried = fake.core().attaches.iter().any(|a| a.terminal == peeked);
+    assert!(tried, "its attach was refused");
+}

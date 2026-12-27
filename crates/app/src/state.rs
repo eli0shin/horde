@@ -1131,8 +1131,8 @@ impl State {
             // These wait for a person.
             Some(MachineState::NeedsLogin | MachineState::NeedsUpdate) => false,
             _ => {
-                let shown = self.model.visible_terminals();
-                let mut viewers = shown.iter().filter_map(|a| self.viewers.get(a));
+                let shown = self.shown_panes().into_iter();
+                let mut viewers = shown.filter_map(|(.., a)| self.viewers.get(&a?));
                 viewers.any(|v| v.cut_off)
             }
         }
