@@ -7,7 +7,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_foundation::{NSArray, NSDictionary, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_ui_kit::{
     UIApplication, UIApplicationOpenExternalURLOptionsKey, UIDocumentPickerDelegate,
-    UIDocumentPickerViewController, UIPasteboard, UIView,
+    UIDocumentPickerViewController, UIPasteboard, UIResponder, UIView,
 };
 
 use herdr_frontend_mobile::settings::import_fonts;
@@ -32,6 +32,14 @@ pub fn open_url(mtm: MainThreadMarker, url: &str) {
         UIApplication::sharedApplication(mtm)
             .openURL_options_completionHandler(&url, &options, None);
     }
+}
+
+/// Takes away the undo, redo and paste bar iPadOS puts over the keyboard, or over the bottom of
+/// the screen without one.
+pub fn no_shortcuts_bar(responder: &UIResponder) {
+    let bar = responder.inputAssistantItem();
+    bar.setLeadingBarButtonGroups(&NSArray::new());
+    bar.setTrailingBarButtonGroups(&NSArray::new());
 }
 
 thread_local! {

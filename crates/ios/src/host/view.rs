@@ -22,13 +22,13 @@ use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use objc2_ui_kit::{
     NSWritingDirection, UIApplication, UIBackgroundTaskIdentifier, UIBackgroundTaskInvalid,
     UICoordinateSpace, UIDevice, UIEvent, UIGestureRecognizerState, UIKeyInput,
-    UIKeyboardAppearance, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification,
-    UIPanGestureRecognizer, UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIResponder,
-    UIScrollTypeMask, UISwipeGestureRecognizer, UISwipeGestureRecognizerDirection,
-    UITextAutocapitalizationType, UITextAutocorrectionType, UITextInlinePredictionType,
-    UITextInput, UITextInputDelegate, UITextInputStringTokenizer, UITextInputTokenizer,
-    UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange, UITextSelectionRect,
-    UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType,
+    UIKeyboardAppearance, UIKeyboardDidChangeFrameNotification, UIKeyboardFrameEndUserInfoKey,
+    UIKeyboardWillChangeFrameNotification, UIPanGestureRecognizer, UIPinchGestureRecognizer,
+    UIPress, UIPressesEvent, UIResponder, UIScrollTypeMask, UISwipeGestureRecognizer,
+    UISwipeGestureRecognizerDirection, UITextAutocapitalizationType, UITextAutocorrectionType,
+    UITextInlinePredictionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+    UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
+    UITextSelectionRect, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType,
     UITextSpellCheckingType, UITextStorageDirection, UITouch, UITouchType, UITraitEnvironment,
     UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
 };
@@ -694,9 +694,15 @@ define_class!(
 
         #[unsafe(method(keyboardWillChange:))]
         fn keyboard_will_change(&self, note: &NSNotification) {
-            let inset = self.keyboard_overlap(note);
-            let by_horde = super::host_busy();
-            super::with_host(move |host| host.keyboard_inset(inset, by_horde));
+            self.keyboard_changed(note);
+        }
+
+        /// With a hardware keyboard, iPadOS can take its suggestion bar away and say so only here.
+        #[unsafe(method(keyboardDidChange:))]
+        fn keyboard_did_change(&self, note: &NSNotification) {
+            if hardware_keyboard() {
+                self.keyboard_changed(note);
+            }
         }
 
         #[unsafe(method(hardwareKeyboard:))]
@@ -1048,6 +1054,7 @@ impl MetalView {
         });
         let view: Retained<MetalView> = unsafe { msg_send![super(this), init] };
         view.setMultipleTouchEnabled(true);
+        super::ui::no_shortcuts_bar(&view);
         view
     }
 
@@ -1169,6 +1176,12 @@ impl MetalView {
                 Some(UIKeyboardWillChangeFrameNotification),
                 None,
             );
+            center.addObserver_selector_name_object(
+                self.as_ref(),
+                sel!(keyboardDidChange:),
+                Some(UIKeyboardDidChangeFrameNotification),
+                None,
+            );
         }
         unsafe {
             for name in [
@@ -1255,6 +1268,12 @@ impl MetalView {
         layer
             .downcast::<CAMetalLayer>()
             .expect("the view's layer is a CAMetalLayer (`layerClass`)")
+    }
+
+    fn keyboard_changed(&self, note: &NSNotification) {
+        let inset = self.keyboard_overlap(note);
+        let by_horde = super::host_busy();
+        super::with_host(move |host| host.keyboard_inset(inset, by_horde));
     }
 
     fn keyboard_overlap(&self, note: &NSNotification) -> f32 {

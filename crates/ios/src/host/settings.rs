@@ -352,6 +352,7 @@ impl Page_ {
         set_trait(&field, sel!(setAutocorrectionType:), 1);
         set_trait(&field, sel!(setSpellCheckingType:), 1);
         field.setClearButtonMode(UITextFieldViewMode::WhileEditing);
+        super::ui::no_shortcuts_bar(&field);
         if i == 3 {
             set_trait(&field, sel!(setKeyboardType:), 4);
         }
