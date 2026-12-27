@@ -330,8 +330,7 @@ fn marks(s: &State) -> Marks {
         mark(part, bytes, none, Some(spot_key(part)));
     }
     if let Some((part, bytes)) = s.hovered_context_link() {
-        let look = (Color::TRANSPARENT, Some(s.chrome.accent));
-        mark(part, bytes, look, None);
+        mark(part, bytes, (s.chrome.hover, None), None);
     }
     if let Some(copying) = copying.filter(|c| c.key == key) {
         let session = &copying.session;
