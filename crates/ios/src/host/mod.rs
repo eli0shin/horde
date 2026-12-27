@@ -3,6 +3,7 @@ mod send;
 mod settings;
 mod share;
 mod strip;
+mod text;
 mod trace;
 mod ui;
 mod view;

@@ -44,8 +44,11 @@ use crate::window::Keeper;
 use crate::{chord, keys};
 
 mod mobile;
+mod prompt;
 pub mod reader;
 mod send;
+
+pub use prompt::{Answer, Seen};
 
 pub const TERMINAL_POINTS: f32 = 14.0;
 
@@ -114,6 +117,10 @@ pub struct Viewer {
     held: Vec<Vec<u8>>,
     program: Option<u32>,
     pressed: Vec<MouseButton>,
+    prompt: Option<terminal::Prompt>,
+    /// The program whose prompt last had focus, kept through a repaint.
+    prompting: Option<i32>,
+    asking: prompt::Asking,
 }
 
 #[derive(Default)]
@@ -409,6 +416,7 @@ pub struct State {
     window_points: (f32, f32),
     window_active: bool,
     in_use: Option<String>,
+    prompts: prompt::Prompts,
     synchronous: bool,
     home: Option<Home>,
     control: Option<Control>,
@@ -597,6 +605,7 @@ impl State {
             window_points: crate::SIZE,
             window_active: true,
             in_use: None,
+            prompts: prompt::Prompts::default(),
             synchronous: false,
             home,
             control: None,
@@ -1514,6 +1523,7 @@ impl State {
                     && !dragging(&held)
                     && let Some(viewer) = self.viewers.get(&held.address)
                 {
+                    self.prompts.keyed += 1;
                     viewer.terminal.click_on(held.target, held.events);
                 }
             }
@@ -1631,6 +1641,7 @@ impl State {
         };
         match command {
             TerminalCommand::Action(TerminalAction::Send(text)) => {
+                self.prompts.keyed += 1;
                 viewer.terminal.input(text.into_bytes())
             }
             TerminalCommand::Action(TerminalAction::Paste) => self.ui.paste.push(address.into()),
@@ -1929,6 +1940,7 @@ impl State {
         changed |= self.keep_viewers();
         changed |= self.fit(now);
         changed |= self.drain_terminals();
+        self.wake_to_ask();
         changed |= self.place_grids();
         changed |= self.refresh_agents(now);
         if crate::spinners::became_ready() {
@@ -2187,6 +2199,7 @@ impl State {
                 viewer.told_grid = None;
                 viewer.taken.clear();
                 viewer.focus_sent = false;
+                viewer.asking.forget();
                 if self.in_use.as_deref() == Some(address.as_str()) {
                     self.in_use = None;
                 }
@@ -2374,6 +2387,9 @@ impl State {
             held: Vec::new(),
             program: self.model.world().terminal(address).and_then(|t| t.pid),
             pressed: Vec::new(),
+            prompt: None,
+            prompting: None,
+            asking: prompt::Asking::default(),
         }
     }
 
@@ -2530,7 +2546,11 @@ impl State {
         {
             self.link.send(&address, Out::Focus(true));
             viewer.focus_sent = true;
+            let may_ask = viewer.asking.may_ask(now);
             self.own(&address);
+            if may_ask {
+                self.ask_prompt_of(&address);
+            }
         }
         false
     }
@@ -2575,6 +2595,7 @@ impl State {
         let mut yanked = Vec::new();
         let mut reports_on = Vec::new();
         let mut typed_into = Vec::new();
+        let mut prompts = Vec::new();
         let waiting = self.waiting;
         let ready: Vec<(String, Vec<Vec<u8>>)> = self
             .viewers
@@ -2617,6 +2638,9 @@ impl State {
                         Output::NoLink => tapped.push((viewer.address.clone(), false)),
                         Output::Event(terminal::Event::SizeReportsOn) => {
                             reports_on.push(viewer.address.clone());
+                        }
+                        Output::Event(terminal::Event::Prompt(prompt)) => {
+                            prompts.push((viewer.address.clone(), prompt));
                         }
                         Output::Reply(_) if attached => {
                             outputs.push((viewer.address.clone(), output))
@@ -2714,6 +2738,9 @@ impl State {
                 viewer.reasserts = REASSERT_AFTER.iter().map(|after| now + after).collect();
                 self.wake_at(now + REASSERT_AFTER[0]);
             }
+        }
+        for (address, prompt) in prompts {
+            self.hear_prompt(&address, prompt);
         }
         for (address, took) in tapped {
             self.mobile_tap_answered(&address, took);
@@ -3069,7 +3096,14 @@ impl State {
                 self.keys_down.push(down);
             }
             latency::begin("key", viewer.terminal.id(), tx.input_time());
-            viewer.terminal.key(key);
+        }
+        self.prompts.keyed += 1;
+        let question = self.question_with(&address, ev);
+        if let Some(viewer) = self.viewers.get(&address) {
+            match question {
+                Some(question) => viewer.terminal.key_with(key, question),
+                None => viewer.terminal.key(key),
+            }
             viewer.terminal.handled(ENCODE_WAIT);
         }
         self.after_input(tx);
@@ -3128,6 +3162,7 @@ impl State {
             Ime::Commit(text) => {
                 viewer.set_preedit(None);
                 if in_use || active && viewer.unattached() {
+                    s.prompts.keyed += 1;
                     latency::begin("text", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.input(text.as_bytes());
                     viewer.terminal.handled(ENCODE_WAIT);
@@ -3505,6 +3540,7 @@ impl State {
             }
             Phase::Down => {
                 let gesture = if in_use && viewer.tracks_mouse() && !mods.shift {
+                    self.prompts.keyed += 1;
                     latency::begin("click", viewer.terminal.id(), tx.input_time());
                     viewer.terminal.clear_selection();
                     viewer
@@ -3535,6 +3571,7 @@ impl State {
                     && viewer.cell_at(shown.0, shown.1) != Some(*cell)
                 {
                     viewer.terminal.clear_selection();
+                    self.prompts.keyed += 1;
                     viewer.terminal.mouse(*press);
                     self.press = Some(Press {
                         address: address.clone(),
@@ -3556,6 +3593,7 @@ impl State {
                     address: a,
                     gesture: Gesture::Report(held),
                 }) if a == address => {
+                    self.prompts.keyed += 1;
                     viewer
                         .terminal
                         .mouse(report(MouseAction::Release, Some(held), false));
@@ -3570,6 +3608,7 @@ impl State {
                         urls: !self.model.runs_here(&address),
                         paths: self.takes_paths(&address),
                     };
+                    self.prompts.keyed += 1;
                     viewer.terminal.click_link(
                         press.x,
                         press.y,
@@ -3768,6 +3807,7 @@ impl State {
                 });
             }
         } else if alternate {
+            self.prompts.keyed += 1;
             let arrow = if up {
                 ghostty_vt_sys::GHOSTTY_KEY_ARROW_UP
             } else {
@@ -3884,6 +3924,7 @@ impl State {
     fn paste_image(&mut self, address: &str, image: Option<&rune::ClipboardImage>) {
         if self.on_this_device(address) {
             if let Some(viewer) = self.viewers.get(address) {
+                self.prompts.keyed += 1;
                 viewer.terminal.key(ctrl_v());
             }
         } else if let Some(image) = image {
@@ -3902,6 +3943,7 @@ impl State {
 
     fn paste_text(&mut self, address: &str, text: &str) {
         if let Some(viewer) = self.viewers.get(address) {
+            self.prompts.keyed += 1;
             viewer.terminal.paste(text, true);
         }
     }

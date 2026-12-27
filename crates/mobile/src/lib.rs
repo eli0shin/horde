@@ -2,6 +2,7 @@ pub mod boot;
 pub mod files;
 pub mod keys;
 pub mod network;
+pub mod prompt;
 pub mod session;
 pub mod settings;
 pub mod turns;

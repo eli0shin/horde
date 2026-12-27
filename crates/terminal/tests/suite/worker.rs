@@ -2,7 +2,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use ghostty_vt_sys::{GHOSTTY_KEY_A, GHOSTTY_KEY_ARROW_UP, GHOSTTY_KEY_C};
+use ghostty_vt_sys::{
+    GHOSTTY_KEY_A, GHOSTTY_KEY_ARROW_UP, GHOSTTY_KEY_C, GHOSTTY_KEY_CONTROL_LEFT,
+    GHOSTTY_KEY_ESCAPE,
+};
 use terminal::{
     Config, Event, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent, Output, PasteRejected,
     Scroll, SelectAction, SelectEvent, Snapshot, Terminal,
@@ -496,6 +499,21 @@ fn handled_means_the_keys_sent_before_are_in_the_output() {
         terminal.output().try_recv(),
         Ok(Output::Input(b"a".to_vec()))
     );
+}
+
+#[test]
+fn what_goes_with_a_key_is_in_the_keys_own_write() {
+    let (terminal, _wakes) = spawn(config());
+    let key = |key, mods| KeyEvent {
+        mods,
+        ..KeyEvent::press(key, Mods::NONE)
+    };
+    terminal.key_with(key(GHOSTTY_KEY_C, Mods::CTRL), "?");
+    assert_eq!(next_output(&terminal), Output::Input(b"\x03?".to_vec()));
+    terminal.key_with(key(GHOSTTY_KEY_ESCAPE, Mods::NONE), "?");
+    assert_eq!(next_output(&terminal), Output::Input(b"?\x1b".to_vec()));
+    terminal.key_with(key(GHOSTTY_KEY_CONTROL_LEFT, Mods::CTRL), "?");
+    assert_eq!(next_output(&terminal), Output::Reply(b"?".to_vec()));
 }
 
 fn spawn_urgent(config: Config) -> (Terminal, Receiver<bool>) {
