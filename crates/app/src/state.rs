@@ -2874,7 +2874,10 @@ impl State {
                         viewer.used.set(true);
                     }
                     match output {
-                        Output::Selection(text) => self.ui.copy = Some(text),
+                        Output::Selection(text)
+                        | Output::Event(terminal::Event::Clipboard(text)) => {
+                            self.ui.copy = Some(text)
+                        }
                         Output::Yanked(text) => {
                             self.ui.copy = Some(text);
                             yanked.push(viewer.address.clone());

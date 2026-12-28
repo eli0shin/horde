@@ -4,9 +4,9 @@ use ghostty_vt_sys::{
     GHOSTTY_KEY_ARROW_UP, GHOSTTY_KEY_C, GHOSTTY_KEY_ESCAPE, GHOSTTY_KEY_SEMICOLON,
 };
 use terminal::{
-    ClipboardLocation, ColorScheme, Config, Dirty, Event, Focus, KeyEvent, Mods, MouseAction,
-    MouseButton, MouseEvent, PasteRejected, Progress, Rgb, Scroll, Scrollback, SelectAction,
-    SelectEvent, Theme, Vt, encode_focus,
+    ColorScheme, Config, Dirty, Event, Focus, KeyEvent, Mods, MouseAction, MouseButton, MouseEvent,
+    PasteRejected, Progress, Rgb, Scroll, Scrollback, SelectAction, SelectEvent, Theme, Vt,
+    encode_focus,
 };
 
 fn config() -> Config {
@@ -142,10 +142,7 @@ fn turns_effects_into_events() {
                 title: "T".into(),
                 body: "B".into(),
             },
-            Event::Clipboard {
-                location: ClipboardLocation::Standard,
-                text: Some("hello".into()),
-            },
+            Event::Clipboard("hello".into()),
             Event::Progress(Progress::Set(50)),
             Event::Progress(Progress::Remove),
             Event::Progress(Progress::Remove),
@@ -215,11 +212,7 @@ fn clipboard_writes_are_capped() {
 
     vt.write(&osc52(&vec![b'x'; limit]));
     match vt.take_events().as_slice() {
-        [
-            Event::Clipboard {
-                text: Some(text), ..
-            },
-        ] => assert_eq!(text.len(), limit),
+        [Event::Clipboard(text)] => assert_eq!(text.len(), limit),
         other => panic!("expected one clipboard write, got {} events", other.len()),
     }
 
@@ -229,13 +222,7 @@ fn clipboard_writes_are_capped() {
     assert_eq!(replies(&mut vt), "");
 
     vt.write(&osc52(b"ok"));
-    assert_eq!(
-        vt.take_events(),
-        [Event::Clipboard {
-            location: ClipboardLocation::Standard,
-            text: Some("ok".into()),
-        }]
-    );
+    assert_eq!(vt.take_events(), [Event::Clipboard("ok".into())]);
 }
 
 #[test]

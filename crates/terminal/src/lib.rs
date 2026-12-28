@@ -30,8 +30,8 @@ pub use snapshot::{
     Span, Underline, Width, text_of,
 };
 pub use vt::{
-    AUTOSCROLL_EVERY, ClipboardLocation, ColorScheme, Config, Event, IMAGE_STORAGE_LIMIT, Link,
-    ON_ROW, OVERSCAN, Progress, Scroll, Scrollback, Theme, Vt,
+    AUTOSCROLL_EVERY, ColorScheme, Config, Event, IMAGE_STORAGE_LIMIT, Link, ON_ROW, OVERSCAN,
+    Progress, Scroll, Scrollback, Theme, Vt,
 };
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;

@@ -389,6 +389,86 @@ fn another_machines_layout_terminals_and_line_come_through_the_local_core() {
     drop(there);
 }
 
+#[test]
+fn a_programs_copy_on_another_machine_is_copied_here_once() {
+    let Some(Relayed {
+        here,
+        there,
+        address,
+    }) = relayed()
+    else {
+        return;
+    };
+    let board = rune::clipboard::memory();
+    let copied = || board.text().map(|text| text.to_string());
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.use_clipboard(&board);
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(Live::new(here.transport())));
+    until(&mut rt, "devbox's layout", |rt| {
+        rt.state.model.world().space("devbox/sp-r").is_some()
+    });
+    rt.state.step(0.0, Action::ShowSpace("devbox/sp-r".into()));
+    let attached = |rt: &Runtime<State>| {
+        let viewer = rt.state.viewers.get(&address);
+        viewer.is_some_and(|v| v.attach == Attach::Attached)
+    };
+    // The program is `cat`: what it's sent, it prints.
+    let prints = |rt: &mut Runtime<State>, line: &str, shows: &str| {
+        until(rt, "devbox's terminal", |rt| {
+            attached(rt) && text_of(rt, &address).contains("remote-ready")
+        });
+        rt.state.viewers[&address].terminal.input(line);
+        until(rt, shows, |rt| {
+            text_of(rt, &address).matches(shows).count() >= 2
+        });
+        // A copy may come a frame behind the text after it.
+        for _ in 0..3 {
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+        }
+    };
+
+    prints(&mut rt, "\x1b]52;c;dGhlcmU=\x1b\\copied-it\n", "copied-it");
+    assert_eq!(copied().as_deref(), Some("there"));
+    board.set_text("newer");
+
+    here.restart();
+    until(&mut rt, "the connection to drop", |rt| !attached(rt));
+    prints(&mut rt, "reconnected\n", "reconnected");
+    assert_eq!(copied().as_deref(), Some("newer"), "after a reconnect");
+
+    let conn = Connection::open(&there.transport(), &ConnectOptions::default()).expect("connect");
+    let layout = || {
+        let name = "herdr-app".into();
+        let get = DocGet {
+            name,
+            ..Default::default()
+        };
+        conn.call(get).wait().expect("doc.get on devbox")
+    };
+    let lay_out = |value| {
+        let set = DocSet {
+            name: "herdr-app".into(),
+            value,
+            version: layout().version,
+            ..Default::default()
+        };
+        conn.call(set).wait().expect("doc.set on devbox");
+    };
+    let open = layout().value;
+    lay_out(json!({"spaces": []}));
+    until(&mut rt, "the tab to close", |rt| {
+        !rt.state.viewers.contains_key(&address)
+    });
+    lay_out(open);
+    prints(&mut rt, "opened-again\n", "opened-again");
+    assert!(text_of(&rt, &address).contains("copied-it"));
+    assert_eq!(copied().as_deref(), Some("newer"), "after opening it again");
+    drop(rt);
+    drop((here, there));
+}
+
 fn toasts(rt: &Runtime<State>) -> Vec<(String, String)> {
     let shown = rt.state.toasts.shown.iter();
     shown
