@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::FontFile;
-use terminal::{CellSize, DesiredSize, Engine, FaceMetrics, Metrics, Modifier, Modifiers};
+use terminal::{CellSize, DesiredSize, FaceMetrics, Metrics, Modifier, Modifiers};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Cell {
@@ -26,19 +26,8 @@ fn cell(m: &Metrics) -> Cell {
     }
 }
 
-fn macos_size(points: f32, scale: f32) -> DesiredSize {
-    let dpi = (scale * 72.0).round() as u16;
-    DesiredSize {
-        points,
-        xdpi: dpi,
-        ydpi: dpi,
-    }
-}
-
 fn metrics(data: &[u8], points: f32, scale: f32) -> Metrics {
-    Metrics::calc(
-        &FaceMetrics::from_data_in(data, 0, macos_size(points, scale), Engine::CoreText).unwrap(),
-    )
+    Metrics::calc(&FaceMetrics::from_data(data, 0, DesiredSize::new(points, scale)).unwrap())
 }
 
 #[track_caller]
@@ -299,8 +288,7 @@ fn menlo() {
 fn modifiers_on_the_parity_font() {
     let font = common::operator_mono("Book");
     let Some(data) = font.load() else { return };
-    let face =
-        FaceMetrics::from_data_in(&data, 0, macos_size(ELI_POINTS, 2.0), Engine::CoreText).unwrap();
+    let face = FaceMetrics::from_data(&data, 0, DesiredSize::new(ELI_POINTS, 2.0)).unwrap();
 
     let taller = Metrics::with_modifiers(
         &face,
@@ -340,35 +328,37 @@ fn modifiers_on_the_parity_font() {
     assert_eq!(narrower.underline_thickness, 1);
 }
 
+#[track_caller]
+fn check_cells(font: FontFile, points: f32, expected: [(u32, u32); 4]) {
+    let Some(data) = font.load() else { return };
+    let cells = [1.0, 1.333, 1.5, 2.0].map(|scale| {
+        let cell = metrics(&data, points, scale).cell_size();
+        (cell.width, cell.height)
+    });
+    assert_eq!(cells, expected, "{} at {points} pt", font.name);
+}
+
 #[test]
-fn freetype_cells_are_ghosttys_on_linux() {
-    let cell = |data: &[u8], points: f32, scale: f32, engine: Engine| {
-        let dpi = (96.0 * scale) as u16;
-        let size = DesiredSize {
-            points,
-            xdpi: dpi,
-            ydpi: dpi,
-        };
-        let m = Metrics::calc(&FaceMetrics::from_data_in(data, 0, size, engine).unwrap());
-        (m.cell_width, m.cell_height)
-    };
-    let jetbrains = common::jetbrains_mono().load().expect("bundled");
-    assert_eq!(cell(&jetbrains, 14.0, 1.0, Engine::FreeType), (11, 25));
-    assert_eq!(cell(&jetbrains, 14.0, 2.0, Engine::FreeType), (22, 49));
-    let Some(book) = common::operator_mono("Book").load() else {
-        return;
-    };
-    for (points, scale, expected) in [
-        (18.7, 1.0, (14, 30)),
-        (18.7, 2.0, (27, 60)),
-        (20.4, 1.0, (15, 32)),
-        (20.4, 2.0, (30, 65)),
-    ] {
-        assert_eq!(
-            cell(&book, points, scale, Engine::FreeType),
-            expected,
-            "Operator Mono at {points} pt × {scale}"
-        );
-    }
-    assert_eq!(cell(&book, 20.4, 1.0, Engine::CoreText), (15, 33));
+fn cells_are_the_same_size_on_every_os() {
+    let jetbrains = common::jetbrains_mono;
+    check_cells(jetbrains(), 17.0, [(10, 22), (14, 30), (15, 34), (20, 45)]);
+    check_cells(
+        jetbrains(),
+        ELI_POINTS,
+        [(11, 25), (15, 33), (17, 37), (22, 49)],
+    );
+    let geist = common::geist_mono;
+    check_cells(geist(), 17.0, [(10, 22), (14, 29), (15, 33), (20, 44)]);
+    check_cells(
+        geist(),
+        ELI_POINTS,
+        [(11, 24), (15, 32), (17, 36), (22, 49)],
+    );
+    let operator = || common::operator_mono("Book");
+    check_cells(operator(), 17.0, [(9, 20), (12, 27), (14, 31), (19, 41)]);
+    check_cells(
+        operator(),
+        ELI_POINTS,
+        [(10, 22), (14, 30), (15, 34), (21, 45)],
+    );
 }

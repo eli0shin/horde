@@ -804,9 +804,7 @@ mod tests {
         let cell_w = face.metrics.cell_width as i32;
         let thick = face.metrics.box_thickness as i32;
         let x0 = (cell_w - thick) / 2;
-        if cfg!(target_os = "macos") {
-            assert_eq!((x0, thick), (7, 2));
-        }
+        assert_eq!((x0, thick), (7, 2));
         assert!(row.boxes.iter().all(|(_, c)| *c == rgb(FG)));
         assert!(
             row.boxes

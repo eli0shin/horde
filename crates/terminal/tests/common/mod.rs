@@ -101,4 +101,4 @@ pub fn all_fonts() -> Vec<FontFile> {
 }
 
 pub const POINTS: [f32; 6] = [17.0 * 1.1, 14.0, 13.0, 12.0, 15.5, 24.0];
-pub const SCALES: [f32; 3] = [1.0, 2.0, 1.5];
+pub const SCALES: [f32; 4] = [1.0, 1.333, 1.5, 2.0];

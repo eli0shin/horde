@@ -271,6 +271,25 @@ mod tests {
     }
 
     #[test]
+    fn text_is_drawn_at_the_same_size_on_every_os() {
+        for (scale, pixels, cell) in [
+            (1.0, 18.0, (11, 24)),
+            (1.333, 24.0, (14, 32)),
+            (1.5, 27.0, (16, 36)),
+            (2.0, 36.0, (22, 48)),
+        ] {
+            let face = Font::jetbrains_mono(18.0).at(scale).unwrap();
+            assert_eq!(face.pixels(), pixels, "at {scale}");
+            assert!((face.text_points() - 18.0).abs() < 0.01, "at {scale}");
+            assert_eq!(
+                (face.metrics.cell_width, face.metrics.cell_height),
+                cell,
+                "at {scale}"
+            );
+        }
+    }
+
+    #[test]
     fn line_height_and_cell_width_scale_the_cell() {
         let plain = Font::jetbrains_mono(14.0).at(2.0).unwrap().metrics;
         let same = Font::jetbrains_mono(14.0)

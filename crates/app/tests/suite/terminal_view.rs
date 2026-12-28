@@ -2,11 +2,7 @@ use herdr_frontend::fixtures::{self, BOXES, COLORS, NVIM_CHECKLIST, NVIM_SPLITS}
 use herdr_frontend::{State, app, spec};
 use rune::{ElementInfo, Env, Runtime};
 
-const CELL: (f32, f32) = if cfg!(target_os = "macos") {
-    (8.5, 18.5)
-} else {
-    (11.0, 24.5)
-};
+const CELL: (f32, f32) = (8.5, 18.5);
 
 const GRID: (f32, f32) = (
     fixtures::COLS as f32 * CELL.0,
@@ -281,12 +277,7 @@ fn kitty_images_draw_in_their_layers() {
     assert_eq!(placeholders.len(), 4, "{below:?}");
     for (row, rect) in (10..14).zip(placeholders) {
         let y = row as f32 * CELL.1;
-        if cfg!(target_os = "macos") {
-            assert_eq!(*rect, [20.0 * CELL.0, y, 16.0 * CELL.0, CELL.1]);
-        } else {
-            assert_eq!(rect[2], 16.0 * CELL.0, "{rect:?}");
-            assert!((rect[1] - y).abs() <= 1.0, "{rect:?} on row {row}");
-        }
+        assert_eq!(*rect, [20.0 * CELL.0, y, 16.0 * CELL.0, CELL.1]);
     }
 
     let lines = read_lines(&rt);

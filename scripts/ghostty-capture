@@ -220,6 +220,10 @@ gtk-titlebar = false
 EOF
 fi
 [ -z "$extra" ] || cat "$extra" >>"$work/config"
+if [ "$os" = Linux ]; then
+    awk '$1 == "font-size" { $3 = int($3 + 0.5) * 72 / 96 } 1' "$work/config" >"$work/config.sized"
+    mv "$work/config.sized" "$work/config"
+fi
 
 quoted=$(printf '%q ' "$@")
 if [ "$os" = Linux ]; then
