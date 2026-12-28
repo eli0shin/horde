@@ -1,5 +1,3 @@
-use crate::face::DEFAULT_DPI;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CellSize {
     pub width: u32,
@@ -72,8 +70,7 @@ impl Padding {
         right: u32,
         content_scale: f32,
     ) -> Padding {
-        let dpi = content_scale * DEFAULT_DPI;
-        let scale = |points: u32| (points as f32 * dpi / 72.0).floor() as u32;
+        let scale = |points: u32| (points as f32 * content_scale).floor() as u32;
         Padding {
             top: scale(top),
             bottom: scale(bottom),
@@ -309,18 +306,22 @@ mod tests {
 
     #[test]
     fn padding_from_points() {
-        assert_eq!(
-            Padding::from_points(2, 2, 2, 2, 1.0),
-            even((2.0 * DEFAULT_DPI / 72.0) as u32)
-        );
-        assert_eq!(
-            Padding::from_points(2, 2, 2, 2, 2.0),
-            even((4.0 * DEFAULT_DPI / 72.0) as u32)
-        );
-        assert_eq!(
-            Padding::from_points(3, 0, 0, 0, 1.5).top,
-            (4.5 * DEFAULT_DPI / 72.0).floor() as u32
-        );
+        for (points, scale, px) in [
+            (2, 1.0, 2),
+            (3, 1.0, 3),
+            (2, 1.333, 2),
+            (3, 1.333, 3),
+            (2, 1.5, 3),
+            (3, 1.5, 4),
+            (2, 2.0, 4),
+            (3, 2.0, 6),
+        ] {
+            assert_eq!(
+                Padding::from_points(points, points, points, points, scale),
+                even(px),
+                "{points} pt at {scale}"
+            );
+        }
     }
 
     #[test]

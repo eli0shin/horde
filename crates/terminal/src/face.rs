@@ -5,27 +5,9 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::metrics::FaceMetrics;
 
-pub const DEFAULT_DPI: f32 = if cfg!(any(target_vendor = "apple", target_os = "android")) {
-    72.0
-} else {
-    96.0
-};
+pub const DEFAULT_DPI: f32 = 72.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Engine {
-    CoreText,
-    FreeType,
-}
-
-impl Engine {
-    pub const HERE: Engine = if cfg!(any(target_os = "linux", target_os = "android")) {
-        Engine::FreeType
-    } else {
-        Engine::CoreText
-    };
-}
-
-pub const FREETYPE: bool = matches!(Engine::HERE, Engine::FreeType);
+pub const FREETYPE: bool = cfg!(any(target_os = "linux", target_os = "android"));
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DesiredSize {
@@ -46,12 +28,6 @@ impl DesiredSize {
 
     pub fn pixels(self) -> f32 {
         (self.points * f32::from(self.ydpi)) / 72.0
-    }
-
-    pub fn freetype_ppem(self) -> f32 {
-        let height = (f64::from(self.points) * 64.0).round() as i64;
-        let scaled = (height * i64::from(self.ydpi) + 36) / 72;
-        ((scaled + 32) >> 6) as f32
     }
 }
 
@@ -74,42 +50,20 @@ impl std::error::Error for FaceError {}
 
 impl FaceMetrics {
     pub fn from_data(data: &[u8], index: u32, size: DesiredSize) -> Result<FaceMetrics, FaceError> {
-        FaceMetrics::from_data_in(data, index, size, Engine::HERE)
-    }
-
-    pub fn from_data_in(
-        data: &[u8],
-        index: u32,
-        size: DesiredSize,
-        engine: Engine,
-    ) -> Result<FaceMetrics, FaceError> {
         let font = FontRef::from_index(data, index).map_err(FaceError::Font)?;
-        FaceMetrics::from_font_in(&font, size, engine)
+        FaceMetrics::from_font(&font, size)
     }
 
     pub fn from_font(font: &FontRef, size: DesiredSize) -> Result<FaceMetrics, FaceError> {
-        FaceMetrics::from_font_in(font, size, Engine::HERE)
-    }
-
-    pub fn from_font_in(
-        font: &FontRef,
-        size: DesiredSize,
-        engine: Engine,
-    ) -> Result<FaceMetrics, FaceError> {
         let head = font.head().map_err(|_| FaceError::MissingTable("head"))?;
         let hhea = font.hhea().map_err(|_| FaceError::MissingTable("hhea"))?;
         let os2 = font.os2().ok();
         let post = font.post().ok();
 
         let units_per_em = f64::from(head.units_per_em());
-        let exact = f64::from(size.pixels());
-        let px_per_em = match engine {
-            Engine::FreeType => f64::from(size.freetype_ppem()),
-            Engine::CoreText => exact,
-        };
+        let px_per_em = f64::from(size.pixels());
         let px_per_unit = px_per_em / units_per_em;
         let px = |units: f64| units * px_per_unit;
-        let px_exact = |units: f64| units * exact / units_per_em;
 
         let (ascent, descent, line_gap) = {
             let hhea_metrics = (
@@ -183,12 +137,10 @@ impl FaceMetrics {
         let (mut ascii_top, mut ascii_bottom): (f64, f64) = (0.0, 0.0);
         for ch in ' '..='~' {
             let gid = charmap.map(ch).unwrap_or(GlyphId::NOTDEF);
-            max_advance = max_advance.max(px_exact(f64::from(
-                glyphs.advance_width(gid).unwrap_or(0.0),
-            )));
+            max_advance = max_advance.max(px(f64::from(glyphs.advance_width(gid).unwrap_or(0.0))));
             if let Some(b) = glyphs.bounds(gid) {
-                ascii_top = ascii_top.max(px_exact(f64::from(b.y_max)));
-                ascii_bottom = ascii_bottom.min(px_exact(f64::from(b.y_min)));
+                ascii_top = ascii_top.max(px(f64::from(b.y_max)));
+                ascii_bottom = ascii_bottom.min(px(f64::from(b.y_min)));
             }
         }
         let ascii_height = Some(ascii_top - ascii_bottom).filter(|h| *h > 0.0);
@@ -197,10 +149,10 @@ impl FaceMetrics {
             .map('水')
             .filter(|gid| *gid != GlyphId::NOTDEF)
             .and_then(|gid| {
-                let advance = px_exact(f64::from(glyphs.advance_width(gid)?));
+                let advance = px(f64::from(glyphs.advance_width(gid)?));
                 let width = glyphs
                     .bounds(gid)
-                    .map_or(0.0, |b| px_exact(f64::from(b.x_max - b.x_min)));
+                    .map_or(0.0, |b| px(f64::from(b.x_max - b.x_min)));
                 (width <= advance).then_some(advance)
             });
 
@@ -239,32 +191,17 @@ mod tests {
 
     #[test]
     fn desired_size_pixels() {
-        assert_eq!(
-            DesiredSize::new(14.0, 1.0).pixels(),
-            14.0 * DEFAULT_DPI / 72.0
-        );
-        let retina = DesiredSize::new(14.0, 2.0);
-        assert_eq!(retina.ydpi, (2.0 * DEFAULT_DPI) as u16);
-        assert_eq!(retina.pixels(), 2.0 * 14.0 * DEFAULT_DPI / 72.0);
+        for (scale, dpi, pixels) in [
+            (1.0, 72, 18.0),
+            (1.333, 96, 24.0),
+            (1.5, 108, 27.0),
+            (2.0, 144, 36.0),
+        ] {
+            let size = DesiredSize::new(18.0, scale);
+            assert_eq!((size.xdpi, size.ydpi), (dpi, dpi), "at {scale}");
+            assert_eq!(size.pixels(), pixels, "at {scale}");
+        }
         assert_eq!(DesiredSize::new(17.0 * 1.1, 1.0).points, 18.7_f32);
-    }
-
-    #[test]
-    fn freetype_ppem_rounds_the_26_6_size_to_a_pixel() {
-        let at = |points: f32, dpi: u16| {
-            DesiredSize {
-                points,
-                xdpi: dpi,
-                ydpi: dpi,
-            }
-            .freetype_ppem()
-        };
-        assert_eq!(at(20.4, 96), 27.0);
-        assert_eq!(at(20.4, 192), 54.0);
-        assert_eq!(at(18.7, 96), 25.0);
-        assert_eq!(at(18.7, 192), 50.0);
-        assert_eq!(at(14.0, 96), 19.0);
-        assert_eq!(at(14.0, 192), 37.0);
     }
 
     #[test]

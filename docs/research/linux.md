@@ -198,12 +198,10 @@ write shifted copies into the state folder. Once discovery returns faces they wo
 panels). On Linux they go in `~/.local/share/fonts/` followed by `fc-cache -f`, and nothing of
 Herdr app's is involved. herdr-frontend still reads no font folder of its own.
 
-**Size.** Ghostty sizes text at 72 DPI on macOS and 96 DPI elsewhere, and Horde already followed
-it. At the same point size, Linux text is 4/3 as large relative to
-the UI's logical points. The defaults (17 pt × zoom 1.1) would draw a 25 px em at scale 1 on
-Linux, against an 18.7 pt one on macOS. Ghostty does the same. Eli decided (2026-11-30): Linux uses the same
-`settings.json` `font_size` as the Mac, with no per-machine or per-OS size or override; he adjusts
-it himself if he wants ([answer 3](#3-text-size)).
+**Size.** Ghostty sizes text at 72 DPI on macOS and 96 DPI elsewhere, so its Linux text is 4/3 as
+large at the same point size. Horde doesn't follow it: Eli wants the text the same size on Linux as
+on the Mac (2026-12-28). On 2026-11-30 he chose one settings file, with no per-machine or per-OS
+size or override ([answer 3](#3-text-size)).
 
 **Rendering.** `lib.rs` sets `FontSmoothing::Off` on every OS, because on macOS that's Ghostty's
 look. On Linux, Ghostty's text is FreeType's light hinting. Rune's `Hinted` mode is that pipeline for
@@ -488,8 +486,10 @@ for Linux as the reference:
   the window hasn't moved, and it fails if either happened. The command starts once the window has
   settled, so its grid is the tile's. A trap removes the output and the window.
 - **The scale is a whole number**, 2 by default (`GHOSTTY_DIFF_SCALE=1` for 1x), and Ghostty draws
-  at it (`GDK_SCALE`), so neither side is resampled. The cells are Ghostty's at 96 DPI: JetBrains
-  Mono 14 pt is 22 × 49 px at 2x and 11 × 25 at 1x.
+  at it (`GDK_SCALE`), so neither side is resampled. Ghostty's font size is 3/4 of Horde's, for its
+  96 DPI, and both are a whole number of pixels, which FreeType rounds Ghostty's to. The results
+  below are from before that, with Horde at 96 DPI too: JetBrains Mono 14 pt was 22 × 49 px at 2x
+  and 11 × 25 at 1x.
 - **Ours** draws the recorded bytes at the capture's scale over the same pixels, and `pixel-diff
   --scale` measures the cells at that scale. A headless snap draws one frame, and Rune's text
   takes only faces registered before it, so the app makes the face at the snap's scale, with its
@@ -565,10 +565,9 @@ CoreText face everywhere. Three changes, each measured with the Ghostty diff on 
   take the FreeType shift on Linux, which a monospace face's own
   rounded cell never leaves room for, so they're made only for a cell widened by
   `terminal_cell_width`.
-- **Cell metrics.** The font's tables are scaled by FreeType's whole-pixel ppem
-  as Ghostty's FreeType face scales
-  them; the advances keep the exact size. Operator Mono 20.4 pt at 1x is now Ghostty's 15 × 32
-  cell, not 15 × 33.
+- **Cell metrics.** The font's tables were scaled by FreeType's whole-pixel ppem, as Ghostty's
+  FreeType face scales them, which made Operator Mono 20.4 pt at 1x Ghostty's 15 × 32 cell, not
+  15 × 33. Since 2026-12-28 they take the exact size, so a cell is the Mac's.
 
 Text cells against Ghostty 1.3.1, before (`main`, the macOS look) and after:
 
@@ -654,8 +653,7 @@ it drew the prompt's file-type icons as empty boxes.
   installed one (Omarchy's `noto-fonts-emoji`), which draws as Ghostty's does.
 - **Size:** a fallback face is resized by its ideograph width against the terminal font's, as
   `Collection.scaleFactor` does, both measured as Ghostty's FreeType `getMetrics` measures them:
-  on light-hinted glyphs, advances in whole pixels, at FreeType's whole-pixel ppem. Measured
-  unhinted, CJK came out 7% small.
+  on light-hinted glyphs, advances in whole pixels. Measured unhinted, CJK came out 7% small.
 - **Outlines:** through skrifa. A glyph its constraint moves or sizes is unhinted, and any other
   is light-hinted (CFF by its own hinter, the rest autohinted). Its points are moved to the
   constrained box, centered by whole pixels in a cell wider than the face, and rasterized by
@@ -855,9 +853,10 @@ $ gsettings get org.gnome.desktop.interface text-scaling-factor
   so nothing else scales it. 13 pt is 17.3 logical pixels, or 23.1 device pixels at scale 1.333.
   On the Mac, 16 pt at 72 DPI is 16 logical pixels. Eli's Linux text is about 8% larger in
   logical pixels than his Mac text, not 33% larger, as the same point size would make it.
-- **Decision (Eli, 2026-11-30): the same `font_size` as the Mac.** No per-machine or per-OS size,
-  override file or Linux key. Nothing OS- or device-specific in settings for now; he changes the
-  size himself if he wants.
+- **Decision (Eli, 2026-11-30): one settings file, with the same `font_size` as the Mac.** No
+  per-machine or per-OS size, override file or Linux key. Nothing OS- or device-specific in settings
+  for now.
+- **Decision (Eli, 2026-12-28): the same text size on Linux as on the Mac**, for the same settings.
 
 ### 4. Operator Mono
 

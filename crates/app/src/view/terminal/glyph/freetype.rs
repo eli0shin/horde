@@ -11,7 +11,7 @@ use skrifa::outline::{
 };
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
-use terminal::{DesiredSize, Metrics};
+use terminal::Metrics;
 
 use super::constraint::{self, Constraint, GlyphBox};
 use super::coverage::Coverage;
@@ -140,8 +140,6 @@ struct Faces {
     primary: Font,
     #[cfg_attr(target_os = "android", allow(dead_code))]
     measured: Measured,
-    #[cfg_attr(target_os = "android", allow(dead_code))]
-    ppem: f64,
     backup: Option<Font>,
     nerd: Font,
     emoji: OnceCell<Option<Font>>,
@@ -171,24 +169,22 @@ fn installed_emoji() -> Option<(PathBuf, u32)> {
 impl Faces {
     fn new(face: &Face) -> Option<Faces> {
         let px = face.pixels();
-        let ppem = f64::from(DesiredSize::new(face.points, face.scale).freetype_ppem());
         let primary = Font::new(
             face.regular_data().clone(),
             face.index(),
             px,
             "primary".into(),
         )?;
-        let measured = Measured::of(&primary, ppem).unwrap_or_default();
+        let measured = Measured::of(&primary).unwrap_or_default();
         let nerd = Font::new(NERD.clone(), 0, px, "nerd".into())?;
         let backup = face.backup().and_then(|_| {
             let font = Font::new(BACKUP.clone(), 0, px, "backup".into())?;
-            Some(resized(font, &measured, ppem))
+            Some(resized(font, &measured))
         });
         let emoji_text = Font::new(EMOJI_TEXT.clone(), 0, px, "emoji-text".into());
         Some(Faces {
             primary,
             measured,
-            ppem,
             backup,
             nerd,
             emoji: OnceCell::new(),
@@ -276,7 +272,7 @@ impl Faces {
             let font = if font.color {
                 font
             } else {
-                resized(font, &self.measured, self.ppem)
+                resized(font, &self.measured)
             };
             self.fallbacks.push(font);
             return Some(Which::Fallback(self.fallbacks.len() - 1));
@@ -285,8 +281,8 @@ impl Faces {
     }
 }
 
-fn resized(font: Font, primary: &Measured, ppem: f64) -> Font {
-    let scale = Measured::of(&font, ppem).map_or(1.0, |m| scale_factor(primary, &m));
+fn resized(font: Font, primary: &Measured) -> Font {
+    let scale = Measured::of(&font).map_or(1.0, |m| scale_factor(primary, &m));
     Font {
         px: font.px * scale,
         hinting: RefCell::new(None),
@@ -307,7 +303,7 @@ struct Measured {
 }
 
 impl Measured {
-    fn of(font: &Font, ppem: f64) -> Option<Measured> {
+    fn of(font: &Font) -> Option<Measured> {
         let fref = font.font()?;
         let outlines = fref.outline_glyphs();
         let advances = fref.glyph_metrics(Size::new(font.px as f32), LocationRef::default());
@@ -339,7 +335,7 @@ impl Measured {
             }
         }
         let upem = f64::from(fref.head().ok()?.units_per_em());
-        let per_unit = ppem / upem;
+        let per_unit = font.px / upem;
         let os2 = fref.os2().ok().filter(|t| t.version() >= 2);
         let (cap_height, ex_height) = match os2 {
             Some(t) => (
@@ -353,9 +349,9 @@ impl Measured {
         };
         let ic_width = glyph('水')
             .and_then(|((x0, _, x1, _), advance)| (x1 - x0 <= advance).then_some(advance));
-        let m = fref.metrics(Size::new(ppem as f32), LocationRef::default());
+        let m = fref.metrics(Size::new(font.px as f32), LocationRef::default());
         Some(Measured {
-            px_per_em: ppem,
+            px_per_em: font.px,
             cell_width: max,
             ascii_height: Some(top - bottom).filter(|h| *h > 0.0),
             cap_height,
