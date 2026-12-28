@@ -22,15 +22,8 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
                 .child(bar)
         });
     // Takes a finger that nothing over it takes.
-    let behind = el()
-        .key("mobile-behind")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-    // A handle in the first column is cut off at the terminal's edge, and a finger meant for it can
-    // land beside the terminal.
-    let behind = match s.mobile().and_then(|mobile| mobile.selection.as_ref()) {
-        Some(_) => behind,
-        None => swipes(s, behind),
-    };
+    let behind =
+        swipes(s, el().key("mobile-behind")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     col()
         .key("mobile-root")
         .w_full()
@@ -59,7 +52,10 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
 /// Rune gives `el` a sideways finger before anything inside it, so never put this around what
 /// scrolls or drags sideways, nor around a terminal, whose scroll may start at a slant.
 pub fn swipes(s: &State, el: El) -> El {
-    if s.mobile().is_none() || s.sidebar.shown().is_some() {
+    // A selection's handle is cut off at the terminal's edge, and a finger meant for it can land
+    // just outside.
+    let free = |mobile: &Mobile| mobile.selection.is_none() && s.sidebar.shown().is_none();
+    if !s.mobile().is_some_and(free) {
         return el;
     }
     let (anywhere, _) = s.view_size();

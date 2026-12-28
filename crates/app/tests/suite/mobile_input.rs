@@ -3352,12 +3352,26 @@ fn a_swipe_right_that_drags_a_selections_handle_or_a_divider_opens_nothing() {
         assert!(width(rt, "pane-pn-1") > wide, "{what}: it moved");
 
         let pane = rt.presented("pane-pn-1").unwrap().0;
-        let word = (pane[0] + 30.0, pane[1] + pane[3] / 3.0);
-        touch_now(rt, 1, TouchPhase::Started, word.0, word.1);
-        hold(rt, 0.8);
-        touch_now(rt, 1, TouchPhase::Ended, word.0, word.1);
-        rt.state.settle();
+        let select = |rt: &mut Runtime<State>, y: f32| {
+            touch_now(rt, 1, TouchPhase::Started, pane[0] + 30.0, y);
+            hold(rt, 0.8);
+            touch_now(rt, 1, TouchPhase::Ended, pane[0] + 30.0, y);
+            rt.state.settle();
+            frames(rt, 3);
+            rt.state.mobile_selection_ends("pn-1").expect("a selection")
+        };
+        let (_, row) = rt.state.face(2.0).cell_pt();
+        let first = select(rt, pane[1] + row);
+        assert!(first.start.1 < row, "{what}: the first row, {first:?}");
+        for (x, _) in [first.start, first.end] {
+            sideways(rt, (pane[0] + x.max(2.0), pane[1] - 1.0));
+            assert!(!sidebar_shown(rt), "{what}: just above a handle");
+        }
+        rt.update(|s, tx| s.mobile_back(tx));
         frames(rt, 3);
+        assert!(rt.state.mobile().unwrap().selection.is_none(), "{what}");
+
+        select(rt, pane[1] + pane[3] / 3.0);
         for handle in ["mobile-handle-start", "mobile-handle-end"] {
             let (x, y) = rt
                 .find(handle)
