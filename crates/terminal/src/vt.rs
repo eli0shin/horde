@@ -109,10 +109,8 @@ pub enum Event {
     Bell,
     Title(String),
     Pwd(String),
-    Clipboard {
-        location: ClipboardLocation,
-        text: Option<String>,
-    },
+    /// Text to copy, whichever of the clipboards that OSC 52 names it was for.
+    Clipboard(String),
     Notification {
         title: String,
         body: String,
@@ -123,13 +121,6 @@ pub enum Event {
     SizeReportsOn,
     /// `None` once a repaint or a reset leaves what the program said out of date.
     Prompt(Option<Prompt>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClipboardLocation {
-    Standard,
-    Selection,
-    Primary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1485,15 +1476,10 @@ unsafe extern "C" fn on_clipboard_write(
             } else if content.is_some_and(|c| c.data.len > effects.clipboard_max_bytes) {
                 GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED
             } else {
-                let text = content.map(|c| string(c.data));
-                effects.events.push(Event::Clipboard {
-                    location: match write.location {
-                        GHOSTTY_CLIPBOARD_LOCATION_SELECTION => ClipboardLocation::Selection,
-                        GHOSTTY_CLIPBOARD_LOCATION_PRIMARY => ClipboardLocation::Primary,
-                        _ => ClipboardLocation::Standard,
-                    },
-                    text,
-                });
+                let text = content.map(|c| string(c.data)).unwrap_or_default();
+                if !text.is_empty() {
+                    effects.events.push(Event::Clipboard(text));
+                }
                 GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS
             }
         } else {

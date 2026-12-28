@@ -573,6 +573,65 @@ fn pastes_follow_bracketed_paste_and_files_paste_as_their_paths() {
     assert_eq!(typed(&fake, from), b"\x1b[200~pwd\x1b[201~");
 }
 
+fn on_the_clipboard(board: &MemoryClipboard) -> Option<String> {
+    board.text().map(|text| text.to_string())
+}
+
+#[test]
+fn a_programs_copy_goes_on_the_one_clipboard_whatever_target_it_names() {
+    let (mut rt, fake, board) = runtime();
+    shell(&mut rt, &fake, "$ ");
+    // base64 of "to c", "to p" and so on.
+    for (target, base64, text) in [
+        ("c", "dG8gYw==", "to c"),
+        ("p", "dG8gcA==", "to p"),
+        ("s", "dG8gcw==", "to s"),
+        ("q", "dG8gcQ==", "to q"),
+        ("0", "dG8gMA==", "to 0"),
+        ("", "dG8gbm9uZQ==", "to none"),
+    ] {
+        board.set_text("older");
+        let copy = format!("\x1b]52;{target};{base64}\x07");
+        program(&mut rt, &fake, copy.as_bytes());
+        assert_eq!(
+            on_the_clipboard(&board).as_deref(),
+            Some(text),
+            "target {target:?}"
+        );
+    }
+}
+
+#[test]
+fn a_program_can_neither_read_nor_empty_the_clipboard() {
+    let (mut rt, fake, board) = runtime();
+    shell(&mut rt, &fake, "$ ");
+    board.set_text("his");
+    let from = mark(&fake);
+    program(&mut rt, &fake, b"\x1b]52;c;?\x07\x1b]52;c;\x07");
+    assert_eq!(fake.sent_to("t1").len(), from, "an answer went out");
+    assert_eq!(on_the_clipboard(&board).as_deref(), Some("his"));
+}
+
+#[test]
+fn ctrl_v_and_cmd_v_paste_what_a_program_just_copied() {
+    let (mut rt, fake, board) = runtime();
+    shell(&mut rt, &fake, "$ ");
+    for mods in [with(|m| m.ctrl = true), with(|m| m.cmd = true)] {
+        board.set_text("older");
+        program(&mut rt, &fake, b"\x1b]52;c;ZnJvbSBwaQ==\x07");
+        let from = mark(&fake);
+        press(
+            &mut rt,
+            Key::Text("v".into()),
+            mods,
+            PhysicalKeyCode::KeyV,
+            Some('v'),
+        );
+        frames(&mut rt, 3);
+        assert_eq!(typed(&fake, from), b"from pi", "{mods:?}");
+    }
+}
+
 #[test]
 fn a_file_dropped_on_a_pane_types_its_path() {
     let (mut rt, fake, _) = runtime();

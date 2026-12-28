@@ -267,7 +267,7 @@ panel buttons ([`14-panels--01-a-shell-tab`](images/parity/14-panels--01-a-shell
 | The wheel scrolls the pane under the pointer, without focusing it, the window in the background too | Pass | Was a regression from Herdr app: only the focused pane of the window in front passed the wheel to its program. |
 | Links: Cmd-click URLs, paths through nvim-links, addresses peek | Pass | Plain clicks on another machine's links open here |
 | File links open in Neovim (local and remote) | Pass | |
-| OSC 52 writes (≤ 1 MiB, reads never), `minimum_contrast`, drag and drop (remote: copied there) | Pass | |
+| OSC 52 writes (≤ 1 MiB, reads never), `minimum_contrast`, drag and drop (remote: copied there) | Pass | A program's copy goes on the clipboard of the machine Horde runs on, wherever the program runs, and whether it names the clipboard, primary or selection target (ticket 204; until then Horde dropped it) |
 | Kitty graphics | Pass, Intentional | Drawn as Ghostty draws them (ticket 042, `docs/research/terminal-rendering.md` §2 "Kitty graphics"). `just ghostty-diff images` puts every image on Ghostty's pixels. Intentional: pixels show as sRGB, as kitty shows them and as Ghostty intends; Ghostty.app shows them as Display P3 values, so saturated images look more vivid there (`docs/research/renderer-gates.md` "Kitty graphics") |
 | Select all (palette) | Pass | [`17-terminal--09-select-all`](images/parity/17-terminal--09-select-all.jpg). Ghostty's select all ends at the last cell with text, the prompt row included. Herdr app's selection stops a row short in the screenshot |
 
