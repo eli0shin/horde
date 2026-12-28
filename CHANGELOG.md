@@ -1,5 +1,15 @@
 # herdr-frontend
 
+## 0.31.0
+
+### Minor Changes
+
+- [#342](https://github.com/eli0shin/horde/pull/342) [`035cd1a`](https://github.com/eli0shin/horde/commit/035cd1a6b89921b8b5f300accbe773fd7a0ab95c) Thanks [@eli0shin](https://github.com/eli0shin)! - Terminal text on Linux is the same size as on the Mac for the same `font_size` and `zoom`. It was a third bigger. On Linux and Android, a line's height also matches the Mac's, where it could be a pixel off.
+
+### Patch Changes
+
+- [#341](https://github.com/eli0shin/horde/pull/341) [`fc7bc05`](https://github.com/eli0shin/horde/commit/fc7bc05bf092b1a8ffd95e4d1d6ffb2d60bf496b) Thanks [@eli0shin](https://github.com/eli0shin)! - The outline around the selected agent in the sidebar shows on all four sides at every display scale and zoom.
+
 ## 0.30.0
 
 ### Minor Changes
