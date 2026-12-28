@@ -504,20 +504,11 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
             .radius(2.0)
             .fill(tone(c, status))
     });
-    let selected = r.focused.then(|| {
-        el().key("selected")
-            .pin(Some(-1.0), Some(-1.0), Some(-1.0), Some(-1.0))
-            .radius(8.0)
-            .border(1.0, a(c.working, 0x73))
-            .child(
-                el().key("wash")
-                    .w_full()
-                    .h_full()
-                    .radius(8.0)
-                    .fill(a(c.working, 0x12))
-                    .group_opacity(1.0, 0.0),
-            )
-    });
+    let (outline, wash) = if r.focused {
+        (a(c.working, 0x73), a(c.working, 0x12))
+    } else {
+        (Color::TRANSPARENT, Color::TRANSPARENT)
+    };
     let stem_top = if r.space.is_none() && r.ticket.is_none() {
         AGENT_ARM + ICON_SLOT / 2.0 + LINE_GAP
     } else {
@@ -531,13 +522,12 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
         .pr(ROW_PAD)
         .py(AGENT_PAD)
         .radius(8.0)
-        .border(1.0, Color::TRANSPARENT)
+        .border(1.0, outline)
         .border_layout()
+        .fill(wash)
         .hover_fill(c.hover)
-        .hover_group()
         .cursor(Cursor::Pointer)
         .on_press_tx(move |s: &mut State, tx| s.act(Action::FocusAgent(target.clone()), tx))
-        .children(selected)
         .children(edge)
         .children(guides(
             c,

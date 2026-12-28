@@ -34,6 +34,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-agents", shell_agents),
     ("shell-agents-grouped", shell_agents_grouped),
     ("shell-agents-tree", shell_agents_tree),
+    ("shell-agents-chief", shell_agents_chief),
     ("shell-sort-menu", shell_sort_menu),
     ("shell-agent-jump", shell_agent_jump),
     ("shell-peek", shell_peek),
@@ -167,6 +168,24 @@ fn shell_agents_tree(s: &mut State) {
     s.connect(Box::new(fixtures::agents_tree_core()));
     s.settle();
     s.step(0.0, model::Action::FocusAgent("t13".into()));
+    s.settle();
+}
+
+fn shell_agents_chief(s: &mut State) {
+    let fake = fixtures::agents_core();
+    let mut chief = fixtures::pi(
+        "t15",
+        herdr_proto::StatusState::Idle,
+        "π - Chief of Staff - notes",
+        serde_json::json!({}),
+    );
+    chief
+        .labels
+        .insert(model::agents::CHIEF_LABEL.into(), "1".into());
+    fake.update(chief);
+    s.connect(Box::new(fake));
+    s.settle();
+    s.step(0.0, model::Action::FocusAgent("t15".into()));
     s.settle();
 }
 
