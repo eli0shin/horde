@@ -797,6 +797,27 @@ impl State {
         }
     }
 
+    /// Whether this finger's swipe opened the sidebar. Its first `SWIPE` points of travel decide.
+    pub(crate) fn mobile_swiped_right(&mut self, d: &rune::Drag, tx: &mut rune::Tx) -> bool {
+        use crate::mobile::{Swipe, view::SWIPE};
+        let far = d.dx.hypot(d.dy) * self.zoom() >= SWIPE;
+        let popup = matches!(self.model.mode(), model::Mode::Popup(_));
+        let opens = d.dx > 2.0 * d.dy.abs() && self.sidebar.shown().is_none() && !popup;
+        let Some(mobile) = self.mobile.as_mut().filter(|mobile| mobile.finger) else {
+            return false;
+        };
+        if d.phase == rune::Phase::Down {
+            mobile.swipe = Swipe::Pending;
+        } else if far && !d.cancelled() && mobile.swipe == Swipe::Pending {
+            mobile.swipe = if opens { Swipe::Opened } else { Swipe::Other };
+            if opens {
+                self.mobile_sidebar(true, tx);
+                return true;
+            }
+        }
+        mobile.swipe == Swipe::Opened
+    }
+
     pub(crate) fn mobile_opened(&mut self) {
         if self.mobile_drawer() && self.sidebar.shown().is_some() {
             self.app_command(model::AppCommand::ToggleSidebar);

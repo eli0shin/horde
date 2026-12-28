@@ -3747,6 +3747,9 @@ impl State {
     }
 
     pub fn pane_drag(&mut self, pane: &str, d: &Drag, tx: &mut Tx) {
+        if pane != PEEK && self.mobile_swiped_right(d, tx) {
+            return;
+        }
         let Some(address) = self.surface_address(pane) else {
             return;
         };

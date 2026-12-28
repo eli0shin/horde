@@ -21,21 +21,14 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
                 .pb(if keyboard > 0.0 { 0.0 } else { bottom })
                 .child(bar)
         });
-    let root = col().key("mobile-root").w_full().h_full();
-    let edge = s.sidebar.shown().is_none() && s.mobile().is_some_and(|i| i.selection.is_none());
-    let root = if edge {
-        // Rune measures the band from the inset it was given, in the window's points.
-        let [_, _, _, given] = cx.safe_area();
-        let band = 24.0 + safe_area(s, cx)[3] - given;
-        root.on_edge_drag(rune::SwipeEdge::Left, band, |s: &mut State, d, tx| {
-            if d.phase == rune::Phase::Move && d.dx > SWIPE && s.sidebar.shown().is_none() {
-                s.mobile_sidebar(true, tx);
-            }
-        })
-    } else {
-        root
-    };
-    root.fill(s.chrome.chrome)
+    // Takes a finger that nothing over it takes.
+    let behind =
+        swipes(s, el().key("mobile-behind")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    col()
+        .key("mobile-root")
+        .w_full()
+        .h_full()
+        .fill(s.chrome.chrome)
         .pt(top)
         .pl(left)
         .pr(right)
@@ -44,6 +37,7 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
             (false, Some(_)) => 0.0,
             (false, None) => strip(s).map_or(0.0, |strip| strip.under(s.zoom())),
         })
+        .child(behind)
         .child(
             el().key("mobile-content")
                 .w_full()
@@ -53,6 +47,21 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
         )
         .children(bar)
         .children(column)
+}
+
+/// Rune gives `el` a sideways finger before anything inside it, so never put this around what
+/// scrolls or drags sideways, nor around a terminal, whose scroll may start at a slant.
+pub fn swipes(s: &State, el: El) -> El {
+    // A selection's handle is cut off at the terminal's edge, and a finger meant for it can land
+    // just outside.
+    let free = |mobile: &Mobile| mobile.selection.is_none() && s.sidebar.shown().is_none();
+    if !s.mobile().is_some_and(free) {
+        return el;
+    }
+    let (anywhere, _) = s.view_size();
+    el.on_edge_drag(rune::SwipeEdge::Left, anywhere, |s: &mut State, d, tx| {
+        s.mobile_swiped_right(d, tx);
+    })
 }
 
 fn strip(s: &State) -> Option<Strip> {
@@ -253,14 +262,15 @@ pub fn keybar(s: &State, mobile: &Mobile, keyboard_shown: bool) -> El {
                         .children(k.keys),
                 ),
         )
-        .child(
+        .child(swipes(
+            s,
             row()
                 .key("keybar-fixed")
                 .h(KEYBAR)
                 .px(6.0)
                 .items_center()
                 .child(k.toggle),
-        )
+        ))
 }
 
 const ABOVE_KEYBOARD: f32 = 4.0;
@@ -294,7 +304,8 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
         Side::Left => (Some(edge * size), None),
         Side::Right => (None, Some(edge * size)),
     };
-    Some(
+    Some(swipes(
+        s,
         col()
             .key("keybar")
             .pin(left, None, right, Some(bottom * size))
@@ -316,7 +327,7 @@ fn key_column(s: &State, mobile: &Mobile, strip: Strip, keyboard: f32) -> Option
                     .children(k.keys.into_iter().rev()),
             )
             .child(k.toggle),
-    )
+    ))
 }
 
 pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
@@ -451,7 +462,7 @@ pub fn sidebar_button(s: &State) -> El {
     use rune::col;
     let blue = s.chrome.working;
     let line = |w: f32| el().size(w, 2.0).radius(1.0).fill(blue);
-    el().key("mobile-sidebar-button")
+    swipes(s, el().key("mobile-sidebar-button"))
         .min_w(44.0)
         .h_full()
         .center()

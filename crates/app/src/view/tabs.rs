@@ -79,6 +79,10 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
     };
     strip
         .on_wheel(wheel)
+        .children(s.mobile().map(|_| {
+            let behind = el().key("tabs-behind");
+            crate::mobile::view::swipes(s, behind).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        }))
         .children(s.mobile().map(|_| crate::mobile::view::sidebar_button(s)))
         .child(wheel::notches_at_once(
             row()
@@ -272,8 +276,7 @@ fn machine(s: &State, space: &Space) -> El {
             .color(c.muted)
     };
     let name = word("tab-machine-name", name);
-    let machine = row()
-        .key("tab-machine")
+    let machine = crate::mobile::view::swipes(s, row().key("tab-machine"))
         .px(MACHINE_PAD)
         .gap(6.0)
         .items_center();
