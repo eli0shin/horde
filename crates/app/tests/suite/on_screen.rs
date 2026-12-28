@@ -700,8 +700,9 @@ while (1) {
 }
 "#;
 
-fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
-    let case = format!("floods {floods}, unconfirmed {unconfirmed}");
+/// `stall` is how long the machine stops the app while Pi answers.
+fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool, stall: Duration) {
+    let case = format!("floods {floods}, unconfirmed {unconfirmed}, stall {stall:?}");
     let Some(rig) = Rig::new(false) else {
         return;
     };
@@ -715,6 +716,8 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
     let quiet = rig.run("printf 'quiet\\n'; exec cat");
     rig.tabs(&[&pi, &quiet]);
     let mut rt = rig.phone();
+    // Pi answers in real time, and the time between two calls of `until` counts too.
+    rt.wall_start = Some(Instant::now() - Duration::from_secs_f64(rt.clock));
     let drawn = |rt: &Runtime<State>| {
         let pane = rt.state.viewers.get(&pi).and_then(|v| v.pane.as_ref());
         pane.map(|p| p.drawn().line(1)).unwrap_or_default()
@@ -767,6 +770,7 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
     show(&mut rt, "tb-0");
     let mut seen = vec![drawn(&rt)];
     types(&mut rt, &mut text, "+c");
+    std::thread::sleep(stall);
     until(&mut rt, "the letters typed as it came back", |rt| {
         seen.push(drawn(rt));
         text_of(rt, &pi).contains(&text)
@@ -788,6 +792,7 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
         assert_eq!(seen[0], "first+a+b", "{case}: a drawn letter went away");
     }
 
+    std::thread::sleep(stall);
     known(&mut rt, &text);
     std::fs::write(&hold, "").expect("hold Pi");
     types(&mut rt, &mut text, "+d");
@@ -805,7 +810,12 @@ fn letters_drawn_through_a_hidden_tab(floods: bool, unconfirmed: bool) {
 fn letters_drawn_in_a_prompt_stay_right_when_its_tab_was_hidden() {
     for floods in [false, true] {
         for unconfirmed in [false, true] {
-            letters_drawn_through_a_hidden_tab(floods, unconfirmed);
+            letters_drawn_through_a_hidden_tab(floods, unconfirmed, Duration::ZERO);
         }
     }
+}
+
+#[test]
+fn a_letter_typed_after_the_machine_stalled_is_drawn_at_once() {
+    letters_drawn_through_a_hidden_tab(true, false, Duration::from_millis(400));
 }
