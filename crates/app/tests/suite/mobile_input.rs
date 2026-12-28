@@ -3209,6 +3209,30 @@ fn a_swipe_right_from_anywhere_opens_the_sidebar() {
         for key in ["mobile-sidebar-button", "tab-machine", "keybar-keyboard"] {
             starts.push((key, rt.find(key).unwrap_or_else(|| panic!("{key}"))));
         }
+        let bar = rt.presented("tabs").unwrap().0;
+        let machine = rt.presented("tab-machine").unwrap().0;
+        let (bar_y, machine_x) = (bar[1] + bar[3] / 2.0, machine[0] + machine[2] / 2.0);
+        starts.extend([
+            ("the top bar's left end", (bar[0] + 1.0, bar_y)),
+            ("the top bar's right end", (bar[0] + bar[2] - 1.0, bar_y)),
+            ("above the machine's name", (machine_x, bar[1] + 1.0)),
+            ("below it", (machine_x, bar[1] + bar[3] - 1.0)),
+        ]);
+        let keys = rt.presented("keybar").unwrap().0;
+        let button = rt.presented("keybar-keyboard").unwrap().0;
+        let button_x = button[0] + button[2] / 2.0;
+        starts.extend([
+            (
+                "the key bar's right end",
+                (keys[0] + keys[2] - 1.0, keys[1] + keys[3] / 2.0),
+            ),
+            ("above the keyboard button", (button_x, keys[1] + 1.0)),
+            ("below it", (button_x, keys[1] + keys[3] - 1.0)),
+            (
+                "before the keyboard button",
+                (button[0] - 2.0, keys[1] + keys[3] / 2.0),
+            ),
+        ]);
         for (start, from) in starts {
             assert!(!sidebar_shown(rt), "{what}: closed before {start}");
             sideways(rt, from);
