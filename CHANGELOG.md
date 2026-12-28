@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.30.0
+
+### Minor Changes
+
+- [#339](https://github.com/eli0shin/horde/pull/339) [`fd55584`](https://github.com/eli0shin/horde/commit/fd555842ea88b08bb0afa08e00121c457d761195) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, iPad and Android, a swipe to the right that starts anywhere on the screen opens the Agents sidebar, not only one from the left edge, which a case can cover. A sideways swipe on the tabs or the key bar still scrolls them, and dragging a selection's handles or the line between two panes still moves those.
+
 ## 0.29.0
 
 ### Minor Changes
