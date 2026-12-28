@@ -138,7 +138,7 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
             Status::Connected if s.model.shown_tab().is_some() => String::new(),
             Status::Connected => "No spaces".to_owned(),
         };
-        return area
+        return crate::mobile::view::swipes(s, area)
             .fill(c.canvas)
             .center()
             .child(text(message).key("status").font(label(s)).color(c.muted));

@@ -268,10 +268,18 @@ pub struct Mobile {
     pub tapped_link: Option<String>,
     pub selection: Option<String>,
     pub handle: Option<(Handle, (f32, f32))>,
+    pub swipe: Swipe,
     pub tab_touch: Option<TabTouch>,
     pub strip_coast: Option<StripCoast>,
     pub host_opens_links: bool,
     pub requests: Vec<Request>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swipe {
+    Pending,
+    Opened,
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -391,6 +399,7 @@ impl Mobile {
             tapped_link: None,
             selection: None,
             handle: None,
+            swipe: Swipe::Pending,
             tab_touch: None,
             strip_coast: None,
             host_opens_links: false,

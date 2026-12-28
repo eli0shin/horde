@@ -272,8 +272,7 @@ fn machine(s: &State, space: &Space) -> El {
             .color(c.muted)
     };
     let name = word("tab-machine-name", name);
-    let machine = row()
-        .key("tab-machine")
+    let machine = crate::mobile::view::swipes(s, row().key("tab-machine"))
         .px(MACHINE_PAD)
         .gap(6.0)
         .items_center();

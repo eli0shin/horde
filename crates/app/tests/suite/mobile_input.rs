@@ -3138,19 +3138,293 @@ fn zoomed_a_held_tabs_menu_opens_under_the_finger() {
     }
 }
 
-#[test]
-fn zoomed_the_sidebars_edge_swipe_starts_as_near_the_edge_as_unzoomed() {
-    for steps in [-3, 0, 3] {
-        let (mut rt, _, _) = runtime_at(&format!("edge-zoom{steps}"), (874.0, 402.0));
-        rt.update(|s, _| s.zoom_by(steps));
-        rt.set_safe_area([0.0, 62.0, 21.0, 62.0]);
-        close_drawer(&mut rt);
-        frames(&mut rt, 3);
-        let zoom = rt.zoom();
-        let edge = 62.0 / zoom + 24.0;
-        swipe(&mut rt, 1, (edge + 2.0, 100.0), (120.0, 0.0));
-        assert!(rt.state.sidebar.shown().is_none(), "{zoom}: past the band");
-        swipe(&mut rt, 2, (edge - 2.0, 100.0), (120.0, 0.0));
-        assert!(rt.state.sidebar.shown().is_some(), "{zoom}: in the band");
+const SCREENS: [(&str, (f32, f32), [f32; 4]); 4] = [
+    ("phone", (402.0, 874.0), [62.0, 0.0, 34.0, 0.0]),
+    ("phone-sideways", (874.0, 402.0), [0.0, 62.0, 21.0, 62.0]),
+    ("pad", PAD, [24.0, 0.0, 20.0, 0.0]),
+    ("pad-portrait", PAD_PORTRAIT, [24.0, 0.0, 20.0, 0.0]),
+];
+
+fn every_screen(
+    name: &str,
+    core: fn() -> herdr_frontend::link::Fake,
+    check: impl Fn(&mut Runtime<State>, &str),
+) {
+    for (screen, size, safe) in SCREENS {
+        for steps in [-3, 0, 3] {
+            let what = format!("{name}-{screen}{steps}");
+            let (mut rt, _, _) = runtime_on(&what, size, core());
+            rt.update(|s, _| s.zoom_by(steps));
+            rt.set_safe_area(safe);
+            hide_sidebar(&mut rt);
+            check(&mut rt, &what);
+        }
     }
+}
+
+fn hide_sidebar(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.mobile_sidebar(false, tx));
+    frames(rt, 3);
+}
+
+fn sidebar_shown(rt: &Runtime<State>) -> bool {
+    rt.state.sidebar.shown().is_some()
+}
+
+/// `from` is in the view's points and `by` in the screen's, as a finger measures it.
+fn finger(rt: &mut Runtime<State>, from: (f32, f32), by: &[(f32, f32)]) {
+    let zoom = rt.zoom();
+    touch_now(rt, 1, TouchPhase::Started, from.0, from.1);
+    frames(rt, 1);
+    let mut at = from;
+    for (dx, dy) in by {
+        at = (from.0 + dx / zoom, from.1 + dy / zoom);
+        touch_now(rt, 1, TouchPhase::Moved, at.0, at.1);
+        frames(rt, 1);
+    }
+    touch_now(rt, 1, TouchPhase::Ended, at.0, at.1);
+    frames(rt, 3);
+}
+
+fn sideways(rt: &mut Runtime<State>, from: (f32, f32)) {
+    let by: Vec<_> = (1..=6).map(|i| (10.0 * i as f32, i as f32)).collect();
+    finger(rt, from, &by);
+}
+
+#[test]
+fn a_swipe_right_from_anywhere_opens_the_sidebar() {
+    every_screen("swipe-anywhere", fixtures::many_tabs_core, |rt, what| {
+        let (w, h) = rt.state.view_size();
+        let pane = rt.presented(&focused_pane_key(rt)).unwrap().0;
+        let middle = pane[1] + pane[3] / 2.0;
+        let mut starts = vec![
+            ("the left edge", (2.0, middle)),
+            ("the terminal's left", (pane[0] + 40.0, middle)),
+            ("the terminal's middle", (pane[0] + pane[2] / 2.0, middle)),
+            ("the terminal's right", (pane[0] + pane[2] - 5.0, middle)),
+            ("the terminal's top", (w / 2.0, pane[1] + 2.0)),
+            ("the terminal's bottom", (w / 2.0, pane[1] + pane[3] - 2.0)),
+            ("under the key bar", (w / 2.0, h - 2.0)),
+        ];
+        for key in ["mobile-sidebar-button", "tab-machine", "keybar-keyboard"] {
+            starts.push((key, rt.find(key).unwrap_or_else(|| panic!("{key}"))));
+        }
+        for (start, from) in starts {
+            assert!(!sidebar_shown(rt), "{what}: closed before {start}");
+            sideways(rt, from);
+            assert!(sidebar_shown(rt), "{what}: from {start}");
+            let mobile = rt.state.mobile().unwrap();
+            assert!(!mobile.keyboard, "{what}: {start}: not a tap");
+            assert!(mobile.coast.is_none(), "{what}: {start}: not a scroll");
+            hide_sidebar(rt);
+        }
+    });
+}
+
+#[test]
+fn a_swipe_right_opens_the_sidebar_with_no_terminal_to_start_on() {
+    let none = || herdr_frontend::link::Fake::new(serde_json::json!({"spaces": []}), Vec::new());
+    every_screen("swipe-empty", none, |rt, what| {
+        let (w, h) = rt.state.view_size();
+        for from in [rt.find("status").unwrap(), (w / 3.0, h / 3.0)] {
+            sideways(rt, from);
+            assert!(sidebar_shown(rt), "{what}: {from:?}");
+            hide_sidebar(rt);
+        }
+    });
+}
+
+#[test]
+fn a_swipe_right_on_the_duos_column_of_keys_opens_the_sidebar() {
+    for side in [Side::Left, Side::Right] {
+        for steps in [-3, 0, 3] {
+            let what = format!("swipe-column-{side:?}{steps}");
+            let (mut rt, _, _) = runtime_at(&what, (669.0, 474.0));
+            rt.update(|s, _| s.zoom_by(steps));
+            let strip = Strip::Side {
+                side,
+                edge: 27.667,
+                top: 95.667,
+                clear: 15.0,
+                bottom: 20.0,
+                round: Round::default(),
+            };
+            rt.update(|s, _| s.mobile_strip(Some(strip)));
+            hide_sidebar(&mut rt);
+            for key in ["keybar-esc", "keybar-keyboard"] {
+                let from = rt.find(key).unwrap();
+                sideways(&mut rt, from);
+                assert!(sidebar_shown(&rt), "{what}: {key}");
+                assert!(
+                    rt.state.take_mobile_requests().is_empty(),
+                    "{what}: {key} isn't pressed"
+                );
+                hide_sidebar(&mut rt);
+            }
+            let picker = model::Action::Open(model::Popup::SpacePicker);
+            rt.update(|s, tx| s.act(picker, tx));
+            frames(&mut rt, 2);
+            let from = rt.find("keybar-keyboard").unwrap();
+            sideways(&mut rt, from);
+            assert!(!sidebar_shown(&rt), "{what}: behind a popup");
+        }
+    }
+}
+
+#[test]
+fn a_swipe_right_that_scrolls_the_tabs_or_the_key_bar_opens_nothing() {
+    every_screen("swipe-strips", fixtures::many_tabs_core, |rt, what| {
+        let left = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0[0];
+        let middle = |rt: &Runtime<State>, key: &str| {
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            (x + w / 2.0, y + h / 2.0)
+        };
+        for (strip, first) in [("tab-scroll", "tab-tb-01"), ("keybar-keys", "keybar-esc")] {
+            let from = middle(rt, strip);
+            let rest = left(rt, first);
+            sideways(rt, from);
+            assert!(!sidebar_shown(rt), "{what}: {strip} at its start");
+            let back: Vec<_> = (1..=6).map(|i| (-20.0 * i as f32, 0.0)).collect();
+            finger(rt, from, &back);
+            frames(rt, 120);
+            let scrolled = left(rt, first);
+            // The key bar has nothing to scroll where every key fits.
+            assert!(
+                scrolled < rest - 20.0 || strip == "keybar-keys",
+                "{what}: {strip} scrolled"
+            );
+            sideways(rt, from);
+            assert!(!sidebar_shown(rt), "{what}: {strip}");
+            assert!(
+                left(rt, first) > scrolled || scrolled == rest,
+                "{what}: {strip} scrolled back"
+            );
+        }
+        let pill = middle(rt, "tab-tb-02");
+        let (x, y) = (
+            pill.0 - rt.presented("tab-tb-02").unwrap().0[2] / 2.0 - 1.5,
+            pill.1,
+        );
+        for from in [pill, (x, y)] {
+            sideways(rt, from);
+            assert!(!sidebar_shown(rt), "{what}: a tab, and between two");
+        }
+    });
+}
+
+#[test]
+fn a_swipe_right_that_drags_a_selections_handle_or_a_divider_opens_nothing() {
+    let words = || {
+        let fake = fixtures::demo_core();
+        let text = "hello world ".repeat(400).into_bytes();
+        fake.core().screens.insert("t1".into(), text);
+        fake
+    };
+    every_screen("swipe-handles", words, |rt, what| {
+        let divider = rt.find("divider-tb-work-0").unwrap();
+        let wide = width(rt, "pane-pn-1");
+        sideways(rt, divider);
+        assert!(!sidebar_shown(rt), "{what}: the divider");
+        assert!(width(rt, "pane-pn-1") > wide, "{what}: it moved");
+
+        let pane = rt.presented("pane-pn-1").unwrap().0;
+        let word = (pane[0] + 30.0, pane[1] + pane[3] / 3.0);
+        touch_now(rt, 1, TouchPhase::Started, word.0, word.1);
+        hold(rt, 0.8);
+        touch_now(rt, 1, TouchPhase::Ended, word.0, word.1);
+        rt.state.settle();
+        frames(rt, 3);
+        for handle in ["mobile-handle-start", "mobile-handle-end"] {
+            let (x, y) = rt
+                .find(handle)
+                .unwrap_or_else(|| panic!("{what}: {handle}"));
+            if pane[0] > 3.0 {
+                sideways(rt, (pane[0] - 3.0, y));
+                assert!(!sidebar_shown(rt), "{what}: just beside {handle}");
+            }
+            let from = (x.max(pane[0] + 2.0), y);
+            let before = rt.state.mobile_selection_ends("pn-1");
+            sideways(rt, from);
+            rt.state.settle();
+            frames(rt, 3);
+            let after = rt.state.mobile_selection_ends("pn-1");
+            assert!(after.is_some() && after != before, "{what}: {handle} moved");
+            assert!(!sidebar_shown(rt), "{what}: {handle}");
+        }
+        assert!(rt.state.mobile().unwrap().selection.is_some(), "{what}");
+        sideways(rt, (pane[0] + 30.0, pane[1] + pane[3] * 0.9));
+        assert!(sidebar_shown(rt), "{what}: beside the selection");
+    });
+}
+
+#[test]
+fn scrolls_taps_long_presses_and_pinches_open_nothing() {
+    every_screen("swipe-others", fixtures::many_tabs_core, |rt, what| {
+        let (x, y) = rt.find(&focused_pane_key(rt)).unwrap();
+        let line = |dx: f32, dy: f32| -> Vec<(f32, f32)> {
+            (1..=10)
+                .map(|i| (dx * i as f32 / 10.0, dy * i as f32 / 10.0))
+                .collect()
+        };
+        let then = |mut first: Vec<(f32, f32)>, more: &[(f32, f32)]| {
+            first.extend_from_slice(more);
+            first
+        };
+        for (scroll, by) in [
+            ("down", line(0.0, 100.0)),
+            ("up", line(0.0, -100.0)),
+            ("at a slant", line(70.0, 90.0)),
+            ("up at a slant", line(70.0, -90.0)),
+            (
+                "a sideways start",
+                then(vec![(9.0, 6.0)], &line(12.0, 100.0)),
+            ),
+            (
+                "back, then right",
+                then(line(0.0, 60.0), &[(0.0, 0.0), (50.0, 0.0), (90.0, 0.0)]),
+            ),
+        ] {
+            let last = by.last().unwrap().1 / rt.zoom();
+            finger(rt, (x, y), &by);
+            assert!(!sidebar_shown(rt), "{what}: {scroll}");
+            let mobile = rt.state.mobile().unwrap();
+            assert!(mobile.moved, "{what}: {scroll}");
+            assert!(
+                (mobile.dragged - last).abs() < 0.5,
+                "{what}: {scroll} scrolled"
+            );
+        }
+        finger(rt, (x, y), &line(-100.0, 0.0));
+        assert!(!sidebar_shown(rt), "{what}: a swipe left");
+
+        finger(rt, (x, y), &[]);
+        finger(rt, (x, y), &[(5.0, 1.0)]);
+        assert!(!sidebar_shown(rt), "{what}: a tap");
+        assert!(rt.state.mobile().unwrap().keyboard, "{what}: a tap");
+
+        touch_now(rt, 1, TouchPhase::Started, x, y);
+        hold(rt, 0.8);
+        for i in 1..=6 {
+            touch_now(rt, 1, TouchPhase::Moved, x + 20.0 * i as f32, y);
+            frames(rt, 1);
+        }
+        touch_now(rt, 1, TouchPhase::Ended, x + 120.0, y);
+        frames(rt, 3);
+        assert!(!sidebar_shown(rt), "{what}: a long press");
+        rt.update(|s, tx| s.mobile_back(tx));
+        frames(rt, 2);
+
+        touch_now(rt, 1, TouchPhase::Started, x, y);
+        touch_now(rt, 2, TouchPhase::Started, x - 40.0, y);
+        for i in 1..=6 {
+            let by = 20.0 * i as f32;
+            touch_now(rt, 1, TouchPhase::Moved, x + by, y);
+            touch_now(rt, 2, TouchPhase::Moved, x - 40.0 - by, y);
+            frames(rt, 1);
+        }
+        touch_now(rt, 1, TouchPhase::Ended, x + 120.0, y);
+        touch_now(rt, 2, TouchPhase::Ended, x - 160.0, y);
+        frames(rt, 3);
+        assert!(!sidebar_shown(rt), "{what}: a pinch");
+    });
 }
