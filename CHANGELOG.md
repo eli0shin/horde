@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.31.1
+
+### Patch Changes
+
+- [#345](https://github.com/eli0shin/horde/pull/345) [`a5cd372`](https://github.com/eli0shin/horde/commit/a5cd372d04d8328cd0dadde8a69adccae2ea36cb) Thanks [@eli0shin](https://github.com/eli0shin)! - Text a program copies in a terminal (OSC 52), such as Pi on another machine, goes on the clipboard of the machine Horde runs on, so the next paste has it.
+
 ## 0.31.0
 
 ### Minor Changes
