@@ -83,6 +83,7 @@ cat > "$app/Info.plist" <<PLIST
     <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
     <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>metal</string></array>
     <key>UIRequiresFullScreen</key><true/>
+    <key>UIRequiresFullScreen~iphone</key><false/>
     <key>UILaunchScreen</key><dict><key>UIColorName</key><string></string></dict>
     <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
     <key>UIUserInterfaceStyle</key><string>Dark</string>

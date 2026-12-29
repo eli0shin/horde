@@ -144,6 +144,11 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
 - **The keyboard's own dismiss key** puts it away for good: the app stops asking for it until a
   terminal is tapped again, and a text field that had the focus keeps it away until the next
   tap or another focus (scrolling the list behind it leaves it away).
+- **Turning, opening or closing the phone leaves the keyboard as it was**, up or down (ticket 205). iOS takes it away
+  and brings it back about a second later, as in any app, and says nothing that tells this from the person putting it
+  away, except that the window was about to change. So a keyboard that goes then counts as put away only if it isn't
+  back within 3 seconds. Closing it any sooner ends a Hordex dictation: Hordex hands over the words once its keyboard
+  is back.
 
 ## Touch
 
@@ -296,8 +301,11 @@ Both recipes need macOS with Xcode and its iOS SDK, and the Rust targets `aarch6
 
 The app's icon is the desktop's (`assets/icon/herdr-frontend.icon`), compiled for
 iPhone and iPad by `just icon` on a Mac and committed (`assets/icon/ios/`), since Linux can't compile it.
-The app is `com.eli0shin.horde`, one window scene, full screen, every orientation, iOS 18 and
-later. `NSLocalNetworkUsageDescription` explains the local network prompt the first SSH
+The app is `com.eli0shin.horde`, one window scene, iOS 18 and later. On iPad it's full screen, in
+every orientation. On iPhone it turns sideways both ways, and upside down on an open iPhone Duo. iOS
+turns no app upside down on a closed Duo, or on any other iPhone without a Home button. An app that
+sets `UIRequiresFullScreen` on iPhone doesn't turn upside down on the open Duo either, so only the
+iPad sets it. `NSLocalNetworkUsageDescription` explains the local network prompt the first SSH
 connection on Wi-Fi brings.
 
 ## TestFlight
