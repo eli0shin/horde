@@ -1,5 +1,13 @@
 # herdr-frontend
 
+## 0.32.1
+
+### Patch Changes
+
+- [#347](https://github.com/eli0shin/horde/pull/347) [`8e24715`](https://github.com/eli0shin/horde/commit/8e247150e11a02b7b2befedc26c6ab2b1962b607) Thanks [@eli0shin](https://github.com/eli0shin)! - Horde turns upside down on an open iPhone Duo. iOS doesn't allow it on a closed one.
+
+- [#347](https://github.com/eli0shin/horde/pull/347) [`8e24715`](https://github.com/eli0shin/horde/commit/8e247150e11a02b7b2befedc26c6ab2b1962b607) Thanks [@eli0shin](https://github.com/eli0shin)! - The on-screen keyboard stays up when you turn, open or close the phone, so a Hordex dictation isn't lost.
+
 ## 0.32.0
 
 ### Minor Changes
