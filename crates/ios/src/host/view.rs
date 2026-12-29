@@ -582,7 +582,7 @@ impl Host {
             && let Some((edges, secs)) = before
         {
             let hinge = super::strip::hinge(&self.view);
-            self.keyboard.left(edges, secs, hinge);
+            self.keyboard.left(edges, secs, hinge, Instant::now());
         }
         if !by_horde {
             self.keyboard_away();

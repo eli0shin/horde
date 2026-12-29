@@ -85,9 +85,9 @@ impl Keyboard {
     }
 
     /// The keyboard went away in `secs` from a frame with these top and bottom edges. As the phone
-    /// turns, iOS takes it away at once, from frames it never had.
-    pub fn left(&mut self, (top, bottom): (f32, f32), secs: f64, hinge: Option<f32>) {
-        if secs <= 0.0 {
+    /// turns, iOS takes it away from frames it never had, or had before the turn.
+    pub fn left(&mut self, (top, bottom): (f32, f32), secs: f64, hinge: Option<f32>, now: Instant) {
+        if secs <= 0.0 || self.may_return(now).is_some() {
             return;
         }
         let Some(kind) = self.stood.take() else {
@@ -168,7 +168,7 @@ mod tests {
         let apple = || kind(true, "en-US");
         assert_eq!(keyboard.place(495.5, HINGE, apple()), half(445.0));
         assert_eq!(keyboard.place(0.0, HINGE, kind(false, "en-US")), over(0.0));
-        keyboard.left((396.0, 0.0), 0.38, HINGE);
+        keyboard.left((396.0, 0.0), 0.38, HINGE, Instant::now());
         assert_eq!(keyboard.place(495.5, HINGE, apple()), half(396.0));
         let other = kind(true, "de-DE");
         assert_eq!(keyboard.place(495.5, HINGE, other), half(445.0));
@@ -191,6 +191,19 @@ mod tests {
     }
 
     #[test]
+    fn a_keyboard_that_leaves_as_the_phone_turns_teaches_nothing() {
+        let mut keyboard = Keyboard::default();
+        let hordex = || kind(false, HORDEX);
+        let start = Instant::now();
+        assert_eq!(keyboard.place(495.5, HINGE, hordex()), half(396.0));
+        keyboard.turns(start);
+        keyboard.left((327.0, 0.0), 0.38, HINGE, start);
+        assert_eq!(keyboard.place(495.5, HINGE, hordex()), half(396.0));
+        keyboard.left((350.0, 0.0), 0.38, HINGE, start + TURNS);
+        assert_eq!(keyboard.place(495.5, HINGE, hordex()), half(350.0));
+    }
+
+    #[test]
     fn a_frame_that_isnt_the_keyboard_standing_there_teaches_nothing() {
         let mut keyboard = Keyboard::default();
         let apple = || kind(false, "en-US");
@@ -203,12 +216,12 @@ mod tests {
             (495.3, 0.0, 0.0, HINGE),
         ] {
             assert_eq!(keyboard.place(495.5, HINGE, apple()), half(396.0));
-            keyboard.left((top, bottom), secs, hinge);
+            keyboard.left((top, bottom), secs, hinge, Instant::now());
             assert_eq!(keyboard.place(495.5, HINGE, apple()), half(396.0));
         }
         let mut open = Keyboard::default();
         let _ = open.place(311.0, None, apple());
-        open.left((311.0, 0.0), 0.38, HINGE);
+        open.left((311.0, 0.0), 0.38, HINGE, Instant::now());
         assert_eq!(open.place(495.5, HINGE, apple()), half(396.0));
     }
 }
