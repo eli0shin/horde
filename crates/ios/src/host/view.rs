@@ -43,7 +43,7 @@ use herdr_frontend::State;
 use herdr_frontend::mobile::{Device, Machine, MachineRow, Request};
 
 use herdr_frontend_mobile::boot::{self, Boot};
-use herdr_frontend_mobile::keyboard::{Keyboard, Kind};
+use herdr_frontend_mobile::keyboard::{Keyboard, Kind, SHORTCUTS_BAR};
 use herdr_frontend_mobile::network::Path;
 use herdr_frontend_mobile::prompt::{self, Field, Typed};
 use herdr_frontend_mobile::session::{Core, Waiting};
@@ -55,9 +55,6 @@ use super::trace::Trace;
 
 const REPEAT_DELAY: f64 = 0.375;
 const REPEAT_EVERY: f64 = 0.09;
-
-/// All an iPad shows of its keyboard while a hardware one is connected is shorter than this.
-const SHORTCUTS_BAR: f32 = 120.0;
 
 /// How Hordex knows Pi's prompt, and the box for an answer, which it treats the same.
 const PROMPT: &str = "com.eli0shin.horde.prompt";

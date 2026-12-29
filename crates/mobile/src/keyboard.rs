@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 /// All an iPad shows of its keyboard while a hardware one is connected is shorter than this.
-const SHORTCUTS_BAR: f32 = 120.0;
+pub const SHORTCUTS_BAR: f32 = 120.0;
 
 /// Measured half folded: Hordex and Apple's keyboard, and Apple's with its suggestions over it.
 const KEYS: f32 = 396.0;
