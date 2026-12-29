@@ -300,8 +300,8 @@ The app is `com.eli0shin.horde`, one window scene, iOS 18 and later. On iPad it'
 every orientation. On iPhone it turns every way iOS allows: sideways both ways, and upside down on
 an open iPhone Duo. iOS turns no app upside down on a closed Duo, or on any iPhone without a Home
 button. An app that sets `UIRequiresFullScreen` on iPhone doesn't turn upside down on the open Duo
-either, so only the iPad sets it. `NSLocalNetworkUsageDescription` explains the local network prompt the first SSH
-connection on Wi-Fi brings.
+either, so only the iPad sets it. `NSLocalNetworkUsageDescription` explains the local network
+prompt the first SSH connection on Wi-Fi brings.
 
 ## TestFlight
 
