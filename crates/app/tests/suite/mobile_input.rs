@@ -5,7 +5,7 @@ use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::Offline;
 use herdr_frontend::mobile::{
-    AppKey, Device, FONT_MAX, Machines, Mobile, Request, Round, Side, Strip,
+    AppKey, Device, FONT_MAX, Hold, Machines, Mobile, Modifier, Request, Round, Side, Strip,
 };
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
@@ -2953,6 +2953,96 @@ fn the_layout_follows_the_duo_as_it_opens_and_closes() {
     frames(&mut rt, 3);
     let tabs = placed(&rt, "tabs");
     assert!(near(tabs[1], 62.0) && rt.presented("keybar-tray").is_some());
+}
+
+const HINGE: f32 = 495.5;
+
+/// Half folded with the keyboard up, `keyboard` tall.
+fn half_fold(rt: &mut Runtime<State>, keyboard: f32) {
+    rt.set_keyboard_inset(HINGE);
+    rt.update(|s, _| s.mobile_bar_at(Some(keyboard)));
+    frames(rt, 3);
+}
+
+#[test]
+fn on_a_half_folded_duo_the_terminal_ends_at_the_hinge_and_the_key_bar_stands_on_the_keyboard() {
+    // Hordex and Apple's keyboard, and Apple's with suggestions.
+    for keyboard in [396.0, 445.0] {
+        for steps in [-1, 0, 1] {
+            let what = format!("duo-half{keyboard}{steps}");
+            let (mut rt, _, _) = runtime_at(&what, DUO_PORTRAIT);
+            rt.update(|s, _| s.zoom_by(steps));
+            open_duo_portrait(&mut rt);
+            half_fold(&mut rt, keyboard);
+            let hinge = DUO_PORTRAIT.1 - HINGE;
+            let pane = on_screen(&rt, &focused_pane_key(&rt));
+            assert!(near(pane[1] + pane[3], hinge), "{what}: {pane:?}");
+            let area = rt.state.model.geometry().area;
+            assert!(near(area.h * rt.state.zoom(), pane[3]), "{what}: {area:?}");
+            let tray = on_screen(&rt, "keybar-tray");
+            assert!(
+                near(tray[1] + tray[3], DUO_PORTRAIT.1 - keyboard),
+                "{what}: {tray:?}"
+            );
+            assert!(tray[1] >= hinge, "{what}: {tray:?} is under the hinge");
+            assert!(
+                near(tray[0], 0.0) && near(tray[2], DUO_PORTRAIT.0),
+                "{what}: {tray:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_key_bar_works_on_a_half_folded_duo() {
+    let (mut rt, _, _) = runtime_at("duo-half-keys", DUO_PORTRAIT);
+    open_duo_portrait(&mut rt);
+    tap(&mut rt, "keybar-keyboard");
+    half_fold(&mut rt, 396.0);
+    assert_eq!(label(&rt, "keybar-keyboard"), "hide keyboard");
+    let bar = placed(&rt, "keybar");
+    assert!(bar[1] > DUO_PORTRAIT.1 - HINGE, "{bar:?}");
+    tap(&mut rt, "keybar-ctrl");
+    let held = rt.state.mobile().unwrap().keybar.hold(Modifier::Ctrl);
+    assert!(matches!(held, Hold::Once(_)), "{held:?}");
+    tap(&mut rt, "keybar-esc");
+    let held = rt.state.mobile().unwrap().keybar.hold(Modifier::Ctrl);
+    assert_eq!(held, Hold::Off, "esc went with it");
+    tap(&mut rt, "keybar-keyboard");
+    assert!(!rt.state.mobile().unwrap().keyboard, "put away");
+}
+
+#[test]
+fn folding_and_unfolding_a_duo_with_the_keyboard_up_moves_the_key_bar_and_back() {
+    let (mut rt, _, _) = runtime_at("duo-half-and-back", DUO_PORTRAIT);
+    open_duo_portrait(&mut rt);
+    let away = placed(&rt, "keybar-tray");
+    rt.set_keyboard_inset(311.0);
+    frames(&mut rt, 3);
+    let open = placed(&rt, "keybar-tray");
+    let pane = placed(&rt, &focused_pane_key(&rt));
+    assert!(near(open[1] + open[3], 951.0 - 311.0), "{open:?}");
+    half_fold(&mut rt, 396.0);
+    assert!(placed(&rt, "keybar-tray")[1] < open[1]);
+    rt.set_keyboard_inset(311.0);
+    rt.update(|s, _| s.mobile_bar_at(None));
+    frames(&mut rt, 3);
+    assert_eq!(placed(&rt, "keybar-tray"), open);
+    assert_eq!(placed(&rt, &focused_pane_key(&rt)), pane);
+    rt.set_keyboard_inset(0.0);
+    frames(&mut rt, 3);
+    assert_eq!(placed(&rt, "keybar-tray"), away, "as with it never up");
+}
+
+#[test]
+fn a_key_bar_too_tall_for_the_room_under_the_hinge_stays_over_it() {
+    let (mut rt, _, _) = runtime_at("duo-half-tight", DUO_PORTRAIT);
+    open_duo_portrait(&mut rt);
+    half_fold(&mut rt, HINGE - 30.0);
+    let tray = placed(&rt, "keybar-tray");
+    assert!(near(tray[1] + tray[3], 951.0 - HINGE), "{tray:?}");
+    let pane = placed(&rt, &focused_pane_key(&rt));
+    assert!(near(pane[1] + pane[3], tray[1]), "{pane:?} {tray:?}");
 }
 
 #[test]

@@ -10,16 +10,21 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
     let column = mobile
         .zip(strip(s))
         .and_then(|(mobile, strip)| key_column(s, mobile, strip, cx.keyboard_inset()));
+    let apart = bar_apart(s, cx);
     let bar = mobile
         .filter(|_| column.is_none())
         .map(|mobile| keybar(s, mobile, keyboard > 0.0))
         .map(|bar| {
-            col()
+            let tray = col()
                 .key("keybar-tray")
                 .w_full()
                 .fill(tray())
                 .pb(if keyboard > 0.0 { 0.0 } else { bottom })
-                .child(bar)
+                .child(bar);
+            match apart {
+                Some(under) => tray.pin(Some(0.0), None, Some(0.0), Some(under)),
+                None => tray,
+            }
         });
     // Takes a finger that nothing over it takes.
     let behind =
@@ -90,6 +95,13 @@ fn keyboard_inset(s: &State, cx: &Cx<State>) -> f32 {
     cx.keyboard_inset() / s.zoom()
 }
 
+/// How far from the bottom the key bar stands with the terminal ending above it, not on it.
+fn bar_apart(s: &State, cx: &Cx<State>) -> Option<f32> {
+    let under = s.mobile()?.bar_at? / s.zoom();
+    let fits = under + KEYBAR <= keyboard_inset(s, cx);
+    (fits && !matches!(strip(s), Some(Strip::Side { .. }))).then_some(under)
+}
+
 pub(crate) fn bar_shown(s: &State) -> bool {
     s.mobile().is_some_and(|mobile| !mobile.hardware_keyboard) && s.keyboard_surface().is_some()
 }
@@ -109,7 +121,8 @@ pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
 
 pub fn below(s: &State, cx: &Cx<State>) -> f32 {
     let [_, _, bottom, _] = safe_area(s, cx);
-    let under = bar_shown(s) && !matches!(strip(s), Some(Strip::Side { .. }));
+    let under =
+        bar_shown(s) && !matches!(strip(s), Some(Strip::Side { .. })) && bar_apart(s, cx).is_none();
     let bar = if under { KEYBAR } else { 0.0 };
     bottom.max(keyboard_inset(s, cx)) + bar
 }

@@ -84,6 +84,13 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   keyboard hides it, and the terminal keeps its width.
 - **The strip along the top** (open in portrait): the top bar is centered on the clock's line, the machine's name just
   left of the time, and the terminal starts right below it. The key bar stays at the bottom.
+- **Half folded, with the hinge across the screen and the keyboard up**: the terminal takes the whole top half, down to
+  the hinge, and the key bar stands on the keyboard, on the bottom half (ticket 206). With the keyboard away the
+  terminal takes the whole screen. iOS reports the keyboard as the whole bottom half, however tall it is, and leaves
+  the space over it to the app. Hordex and Apple's keyboard are both 396 points tall there, and Apple's 445 with its
+  suggestions, in Pi's prompt; another height is known once that keyboard has been put away. An accessory view of the
+  keyboard's doesn't help: iOS puts it over the hinge. Horde never reloads the keyboard to ask for its height, since
+  Hordex ends a dictation when its keyboard is replaced.
 - **The screen's rounded corners hide no characters**: the terminal, the tab bar and the popups stay clear of the ones
   beside them, with as little blank space as that takes. The sharp corners along the closed phone's hinge get none,
   Eli decided (ticket 171).

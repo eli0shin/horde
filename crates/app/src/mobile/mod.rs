@@ -255,6 +255,9 @@ pub struct Mobile {
     pub keyboard: bool,
     pub hardware_keyboard: bool,
     pub strip: Option<Strip>,
+    /// How far from the window's bottom the key bar stands, when that isn't where the terminal ends:
+    /// on the keyboard of a half-folded iPhone Duo, whose terminal ends at the hinge.
+    pub bar_at: Option<f32>,
     pub dismissed: Option<String>,
     pub finger: bool,
     pub dragged: f32,
@@ -386,6 +389,7 @@ impl Mobile {
             keyboard: false,
             hardware_keyboard: false,
             strip: None,
+            bar_at: None,
             dismissed: None,
             finger: true,
             dragged: 0.0,

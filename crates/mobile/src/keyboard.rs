@@ -1,0 +1,181 @@
+//! Where the on-screen keyboard leaves the terminal and the key bar, in points from the window's
+//! bottom.
+//!
+//! While an iPhone Duo stands half folded, iOS reports the keyboard as the whole half under the
+//! hinge, whatever its height. It tells the height only as the keyboard goes away.
+
+use std::collections::HashMap;
+
+/// All an iPad shows of its keyboard while a hardware one is connected is shorter than this.
+const SHORTCUTS_BAR: f32 = 120.0;
+
+/// Measured half folded: Hordex and Apple's keyboard, and Apple's with its suggestions over it.
+const KEYS: f32 = 396.0;
+const SUGGESTING: f32 = 445.0;
+
+/// The language Hordex gives as its own, which has no suggestions over it.
+const HORDEX: &str = "mul";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Kind {
+    /// Typing goes to a box that takes corrections, for which Apple's keyboard has suggestions.
+    pub prompt: bool,
+    pub language: String,
+}
+
+impl Kind {
+    fn measured(&self) -> f32 {
+        if self.prompt && self.language != HORDEX {
+            SUGGESTING
+        } else {
+            KEYS
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+    /// Where the terminal ends.
+    pub inset: f32,
+    /// Where the key bar stands, when that's under the terminal's end.
+    pub bar_at: Option<f32>,
+}
+
+#[derive(Debug, Default)]
+pub struct Keyboard {
+    /// The last one up on the half-folded phone.
+    stood: Option<Kind>,
+    heights: HashMap<Kind, f32>,
+}
+
+impl Keyboard {
+    /// `covers` is what iOS says the keyboard covers, and `hinge` its top edge while the phone is
+    /// half folded with the hinge across the window.
+    pub fn place(&mut self, covers: f32, hinge: Option<f32>, kind: Kind) -> Place {
+        let Some(hinge) = hinge.filter(|_| covers > SHORTCUTS_BAR) else {
+            return Place {
+                inset: covers,
+                bar_at: None,
+            };
+        };
+        let height = self.heights.get(&kind).copied();
+        let bar_at = Some(height.unwrap_or_else(|| kind.measured()));
+        self.stood = Some(kind);
+        Place {
+            inset: hinge,
+            bar_at,
+        }
+    }
+
+    /// The keyboard went away in `secs` from a frame with these top and bottom edges. As the phone
+    /// turns, iOS takes it away at once, from frames it never had.
+    pub fn left(&mut self, (top, bottom): (f32, f32), secs: f64, hinge: Option<f32>) {
+        if secs <= 0.0 {
+            return;
+        }
+        let Some(kind) = self.stood.take() else {
+            return;
+        };
+        if hinge.is_some_and(|hinge| top < hinge) && top > SHORTCUTS_BAR && bottom.abs() < 1.0 {
+            self.heights.insert(kind, top);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HINGE: Option<f32> = Some(495.5);
+
+    fn kind(prompt: bool, language: &str) -> Kind {
+        Kind {
+            prompt,
+            language: language.to_owned(),
+        }
+    }
+
+    fn half(bar_at: f32) -> Place {
+        Place {
+            inset: 495.5,
+            bar_at: Some(bar_at),
+        }
+    }
+
+    fn over(inset: f32) -> Place {
+        Place {
+            inset,
+            bar_at: None,
+        }
+    }
+
+    #[test]
+    fn half_folded_the_terminal_ends_at_the_hinge_and_the_bar_stands_on_the_keyboard() {
+        let mut keyboard = Keyboard::default();
+        let hordex = || kind(false, HORDEX);
+        assert_eq!(keyboard.place(327.0, None, hordex()), over(327.0));
+        // Folding and turning, iOS can leave another pose's height behind.
+        for covers in [327.0, 495.5, 278.0] {
+            assert_eq!(keyboard.place(covers, HINGE, hordex()), half(396.0));
+        }
+        assert_eq!(keyboard.place(327.0, None, hordex()), over(327.0));
+    }
+
+    #[test]
+    fn half_folded_with_the_keyboard_away_nothing_is_kept_free() {
+        let mut keyboard = Keyboard::default();
+        for covers in [0.0, 55.0] {
+            let place = keyboard.place(covers, HINGE, kind(false, "en-US"));
+            assert_eq!(place, over(covers));
+        }
+    }
+
+    #[test]
+    fn the_bar_stands_over_apples_suggestions_and_hordex_has_none() {
+        let mut keyboard = Keyboard::default();
+        for (prompt, language, height) in [
+            (false, "en-US", 396.0),
+            (true, "en-US", 445.0),
+            (false, HORDEX, 396.0),
+            (true, HORDEX, 396.0),
+        ] {
+            let place = keyboard.place(495.5, HINGE, kind(prompt, language));
+            assert_eq!(place, half(height), "{prompt} {language}");
+        }
+    }
+
+    #[test]
+    fn a_keyboard_of_another_height_is_known_once_it_went_away() {
+        let mut keyboard = Keyboard::default();
+        // Suggestions turned off in iOS's settings.
+        let apple = || kind(true, "en-US");
+        assert_eq!(keyboard.place(495.5, HINGE, apple()), half(445.0));
+        assert_eq!(keyboard.place(0.0, HINGE, kind(false, "en-US")), over(0.0));
+        keyboard.left((396.0, 0.0), 0.38, HINGE);
+        assert_eq!(keyboard.place(495.5, HINGE, apple()), half(396.0));
+        let other = kind(true, "de-DE");
+        assert_eq!(keyboard.place(495.5, HINGE, other), half(445.0));
+    }
+
+    #[test]
+    fn a_frame_that_isnt_the_keyboard_standing_there_teaches_nothing() {
+        let mut keyboard = Keyboard::default();
+        let apple = || kind(false, "en-US");
+        for (top, bottom, secs, hinge) in [
+            (0.0, -396.0, 0.38, HINGE),
+            (495.5, 0.0, 0.38, HINGE),
+            (75.0, 0.0, 0.38, HINGE),
+            (350.0, 0.0, 0.38, None),
+            (213.3, 0.0, 0.0, HINGE),
+            (495.3, 0.0, 0.0, HINGE),
+        ] {
+            assert_eq!(keyboard.place(495.5, HINGE, apple()), half(396.0));
+            keyboard.left((top, bottom), secs, hinge);
+            assert_eq!(keyboard.place(495.5, HINGE, apple()), half(396.0));
+        }
+        let mut open = Keyboard::default();
+        let _ = open.place(311.0, None, apple());
+        open.left((311.0, 0.0), 0.38, HINGE);
+        assert_eq!(open.place(495.5, HINGE, apple()), half(396.0));
+    }
+}
