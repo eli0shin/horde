@@ -34,7 +34,7 @@ use objc2_ui_kit::{
     UITextPosition, UITextRange, UITextSelectionRect, UITextSmartDashesType,
     UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextSpellCheckingType,
     UITextStorageDirection, UITouch, UITouchType, UITraitEnvironment, UIUserInterfaceIdiom,
-    UIUserInterfaceStyle, UIView, UIViewController,
+    UIUserInterfaceStyle, UIView, UIViewController, UIViewControllerTransitionCoordinator,
 };
 use rune::embed::LayerHost;
 use rune::{GesturePhase, TouchPhase, WheelEvent};
@@ -584,12 +584,36 @@ impl Host {
             let hinge = super::strip::hinge(&self.view);
             self.keyboard.left(edges, secs, hinge);
         }
-        if points <= 0.0 && !by_horde && self.view.ivars().soft.get() && !hardware_keyboard() {
-            let rt = self.layer.runtime_mut();
-            let focused = rt.presented_focus_key().map(str::to_owned);
-            rt.state.mobile_keyboard_dismissed(focused.as_deref());
+        if !by_horde {
+            self.keyboard_away();
         }
         self.apply_keyboard_inset();
+    }
+
+    /// A keyboard away without Horde having asked was put away by the person, unless the phone is
+    /// turning and it comes back.
+    fn keyboard_away(&mut self) {
+        if self.keyboard_height > 0.0 || !self.view.ivars().soft.get() || hardware_keyboard() {
+            return;
+        }
+        if let Some(left) = self.keyboard.may_return(Instant::now())
+            && let Ok(when) = dispatch2::DispatchTime::try_from(left)
+        {
+            let _ = dispatch2::DispatchQueue::main().after(when, || {
+                super::with_host(|host| {
+                    host.keyboard_away();
+                    host.wake();
+                });
+            });
+            return;
+        }
+        let rt = self.layer.runtime_mut();
+        let focused = rt.presented_focus_key().map(str::to_owned);
+        rt.state.mobile_keyboard_dismissed(focused.as_deref());
+    }
+
+    fn turns(&mut self) {
+        self.keyboard.turns(Instant::now());
     }
 
     fn hardware_keyboard_changed(&mut self) {
@@ -636,6 +660,18 @@ define_class!(
                 view.start();
             }
             super::ask_host(Host::layout);
+        }
+
+        #[unsafe(method(viewWillTransitionToSize:withTransitionCoordinator:))]
+        fn view_will_transition(
+            &self,
+            size: CGSize,
+            coordinator: &ProtocolObject<dyn UIViewControllerTransitionCoordinator>,
+        ) {
+            super::with_host(Host::turns);
+            let _: () = unsafe {
+                msg_send![super(self), viewWillTransitionToSize: size, withTransitionCoordinator: coordinator]
+            };
         }
 
         #[unsafe(method(viewSafeAreaInsetsDidChange))]

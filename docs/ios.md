@@ -144,6 +144,11 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
 - **The keyboard's own dismiss key** puts it away for good: the app stops asking for it until a
   terminal is tapped again, and a text field that had the focus keeps it away until the next
   tap or another focus (scrolling the list behind it leaves it away).
+- **Turning, opening or closing the phone leaves the keyboard as it was**, up or down (ticket 205). iOS takes it away
+  and brings it back about a second later, as in any app, and says nothing that tells this from the person putting it
+  away, except that the window was about to change. So a keyboard that goes then counts as put away only if it isn't
+  back within 3 seconds. Closing it any sooner ends a Hordex dictation: Hordex hands over the words once its keyboard
+  is back.
 
 ## Touch
 

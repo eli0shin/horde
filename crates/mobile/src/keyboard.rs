@@ -5,6 +5,7 @@
 //! hinge, whatever its height. It tells the height only as the keyboard goes away.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// All an iPad shows of its keyboard while a hardware one is connected is shorter than this.
 pub const SHORTCUTS_BAR: f32 = 120.0;
@@ -12,6 +13,10 @@ pub const SHORTCUTS_BAR: f32 = 120.0;
 /// Measured half folded: Hordex and Apple's keyboard, and Apple's with its suggestions over it.
 const KEYS: f32 = 396.0;
 const SUGGESTING: f32 = 445.0;
+
+/// As the phone turns, opens or closes, iOS takes the keyboard away and brings it back about a second
+/// later. It takes it away the same way when the person does.
+const TURNS: Duration = Duration::from_secs(3);
 
 /// The language Hordex gives as its own, which has no suggestions over it.
 const HORDEX: &str = "mul";
@@ -46,6 +51,7 @@ pub struct Keyboard {
     /// The last one up on the half-folded phone.
     stood: Option<Kind>,
     heights: HashMap<Kind, f32>,
+    turned: Option<Instant>,
 }
 
 impl Keyboard {
@@ -65,6 +71,17 @@ impl Keyboard {
             inset: hinge,
             bar_at,
         }
+    }
+
+    /// The phone starts to turn, open or close.
+    pub fn turns(&mut self, now: Instant) {
+        self.turned = Some(now);
+    }
+
+    /// How long a keyboard that's away may still come back by itself, after a turn.
+    pub fn may_return(&self, now: Instant) -> Option<Duration> {
+        let left = TURNS.checked_sub(now.saturating_duration_since(self.turned?))?;
+        (!left.is_zero()).then_some(left)
     }
 
     /// The keyboard went away in `secs` from a frame with these top and bottom edges. As the phone
@@ -155,6 +172,22 @@ mod tests {
         assert_eq!(keyboard.place(495.5, HINGE, apple()), half(396.0));
         let other = kind(true, "de-DE");
         assert_eq!(keyboard.place(495.5, HINGE, other), half(445.0));
+    }
+
+    #[test]
+    fn a_keyboard_away_as_the_phone_turns_may_come_back_for_a_while() {
+        let mut keyboard = Keyboard::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(keyboard.may_return(at(0)), None, "put away");
+        keyboard.turns(at(1000));
+        assert_eq!(keyboard.may_return(at(1000)), Some(TURNS));
+        let left = keyboard.may_return(at(1450));
+        assert_eq!(left, Some(Duration::from_millis(2550)));
+        keyboard.turns(at(2000));
+        assert_eq!(keyboard.may_return(at(4000)), Some(Duration::from_secs(1)));
+        assert_eq!(keyboard.may_return(at(5000)), None, "it never came back");
+        assert_eq!(keyboard.may_return(at(60_000)), None, "put away");
     }
 
     #[test]
