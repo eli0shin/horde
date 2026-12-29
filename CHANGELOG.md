@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.32.0
+
+### Minor Changes
+
+- [#348](https://github.com/eli0shin/horde/pull/348) [`9f042c1`](https://github.com/eli0shin/horde/commit/9f042c18f1882294c0d84e789a0f7f093331fb7c) Thanks [@eli0shin](https://github.com/eli0shin)! - On a half-folded iPhone Duo with the keyboard up, the key bar stands on the keyboard and the terminal takes the whole top half, down to the hinge.
+
 ## 0.31.1
 
 ### Patch Changes
