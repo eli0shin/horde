@@ -1,7 +1,8 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadOnly, msg_send, sel};
-use objc2_foundation::NSObjectProtocol;
+use objc2_core_foundation::CGRect;
+use objc2_foundation::{NSArray, NSObjectProtocol};
 use objc2_ui_kit::{
     UICornerConfiguration, UICornerRadius, UIEdgeInsets, UIRectCorner, UIRectEdge,
     UITraitEnvironment, UIUserInterfaceLayoutDirection, UIView, UIViewAutoresizing,
@@ -31,6 +32,45 @@ pub fn corners(view: &UIView) -> Option<Retained<UIView>> {
     ));
     view.addSubview(&corners);
     Some(corners)
+}
+
+/// How far the hinge's top edge is from the bottom of `view`, while an iPhone Duo is half folded with
+/// the hinge across it, on iOS 27.1 and later.
+pub fn hinge(view: &UIView) -> Option<f32> {
+    let kinds = AnyClass::get(c"UIViewReservedRegionKind")?;
+    if !view.respondsToSelector(sel!(reservedRegionsOfKind:)) {
+        return None;
+    }
+    let kind: Retained<AnyObject> = unsafe { msg_send![kinds, divisionRegionKind] };
+    let regions: Retained<NSArray<AnyObject>> =
+        unsafe { msg_send![view, reservedRegionsOfKind: &*kind] };
+    regions.iter().find_map(|region| {
+        let active: bool = unsafe { msg_send![&*region, isActive] };
+        let frame: CGRect = unsafe { msg_send![&*region, frame] };
+        let across = frame.size.width > frame.size.height;
+        (active && across).then(|| (view.bounds().size.height - frame.origin.y) as f32)
+    })
+}
+
+/// A view that shows nothing and moves with the on-screen keyboard, so `view` is laid out again when
+/// the keyboard moves and iOS posts nothing, as it can when an iPhone Duo folds.
+pub fn follow_keyboard(view: &UIView) {
+    let follower = UIView::initWithFrame(UIView::alloc(view.mtm()), CGRect::default());
+    follower.setHidden(true);
+    follower.setTranslatesAutoresizingMaskIntoConstraints(false);
+    view.addSubview(&follower);
+    let guide = view.keyboardLayoutGuide();
+    let top = follower
+        .topAnchor()
+        .constraintEqualToAnchor(&guide.topAnchor());
+    top.setActive(true);
+}
+
+/// What the keyboard covers of `view`, by the guide that moves with it. The guide rests on the safe
+/// area with the keyboard away, and then says nothing.
+pub fn keyboard(view: &UIView) -> Option<f32> {
+    let covers = view.bounds().size.height - view.keyboardLayoutGuide().layoutFrame().origin.y;
+    (covers > view.safeAreaInsets().bottom + 1.0).then_some(covers as f32)
 }
 
 /// Where the phone keeps its clock and battery, on iOS 27.1 and later.

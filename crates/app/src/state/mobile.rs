@@ -276,6 +276,12 @@ impl State {
         }
     }
 
+    pub fn mobile_bar_at(&mut self, bottom: Option<f32>) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.bar_at = bottom;
+        }
+    }
+
     pub fn mobile_hardware_keyboard(&mut self, connected: bool) {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.hardware_keyboard = connected;

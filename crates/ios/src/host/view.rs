@@ -13,7 +13,8 @@ use objc2::{
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSArray, NSComparisonResult, NSDefaultRunLoopMode, NSDictionary, NSNotification,
-    NSNotificationCenter, NSObject, NSObjectProtocol, NSRange, NSRunLoop, NSSet, NSString, NSValue,
+    NSNotificationCenter, NSNumber, NSObject, NSObjectProtocol, NSRange, NSRunLoop, NSSet,
+    NSString, NSValue,
 };
 use objc2_game_controller::{
     GCKeyboard, GCKeyboardDidConnectNotification, GCKeyboardDidDisconnectNotification,
@@ -22,15 +23,18 @@ use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use objc2_ui_kit::{
     NSWritingDirection, UIApplication, UIBackgroundTaskIdentifier, UIBackgroundTaskInvalid,
     UICoordinateSpace, UIDevice, UIEvent, UIGestureRecognizerState, UIKeyInput,
-    UIKeyboardAppearance, UIKeyboardDidChangeFrameNotification, UIKeyboardFrameEndUserInfoKey,
-    UIKeyboardWillChangeFrameNotification, UIPanGestureRecognizer, UIPinchGestureRecognizer,
-    UIPress, UIPressesEvent, UIResponder, UIScrollTypeMask, UISwipeGestureRecognizer,
-    UISwipeGestureRecognizerDirection, UITextAutocapitalizationType, UITextAutocorrectionType,
-    UITextInlinePredictionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
-    UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection, UITextPosition, UITextRange,
-    UITextSelectionRect, UITextSmartDashesType, UITextSmartInsertDeleteType, UITextSmartQuotesType,
-    UITextSpellCheckingType, UITextStorageDirection, UITouch, UITouchType, UITraitEnvironment,
-    UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
+    UIKeyboardAnimationDurationUserInfoKey, UIKeyboardAppearance,
+    UIKeyboardDidChangeFrameNotification, UIKeyboardFrameBeginUserInfoKey,
+    UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UIPanGestureRecognizer,
+    UIPinchGestureRecognizer, UIPress, UIPressesEvent, UIResponder, UIScrollTypeMask,
+    UISwipeGestureRecognizer, UISwipeGestureRecognizerDirection, UITextAutocapitalizationType,
+    UITextAutocorrectionType, UITextInlinePredictionType, UITextInput,
+    UITextInputCurrentInputModeDidChangeNotification, UITextInputDelegate,
+    UITextInputStringTokenizer, UITextInputTokenizer, UITextInputTraits, UITextLayoutDirection,
+    UITextPosition, UITextRange, UITextSelectionRect, UITextSmartDashesType,
+    UITextSmartInsertDeleteType, UITextSmartQuotesType, UITextSpellCheckingType,
+    UITextStorageDirection, UITouch, UITouchType, UITraitEnvironment, UIUserInterfaceIdiom,
+    UIUserInterfaceStyle, UIView, UIViewController,
 };
 use rune::embed::LayerHost;
 use rune::{GesturePhase, TouchPhase, WheelEvent};
@@ -39,6 +43,7 @@ use herdr_frontend::State;
 use herdr_frontend::mobile::{Device, Machine, MachineRow, Request};
 
 use herdr_frontend_mobile::boot::{self, Boot};
+use herdr_frontend_mobile::keyboard::{Keyboard, Kind, SHORTCUTS_BAR};
 use herdr_frontend_mobile::network::Path;
 use herdr_frontend_mobile::prompt::{self, Field, Typed};
 use herdr_frontend_mobile::session::{Core, Waiting};
@@ -50,9 +55,6 @@ use super::trace::Trace;
 
 const REPEAT_DELAY: f64 = 0.375;
 const REPEAT_EVERY: f64 = 0.09;
-
-/// All an iPad shows of its keyboard while a hardware one is connected is shorter than this.
-const SHORTCUTS_BAR: f32 = 120.0;
 
 /// How Hordex knows Pi's prompt, and the box for an answer, which it treats the same.
 const PROMPT: &str = "com.eli0shin.horde.prompt";
@@ -75,6 +77,7 @@ pub struct Host {
     timer: Option<f64>,
     pinch_from: Option<f32>,
     keyboard_height: f32,
+    keyboard: Keyboard,
     held: Option<(keys::Press, u64)>,
     scrolled: (f32, f32),
     seen: (Vec<MachineRow>, u64),
@@ -214,15 +217,33 @@ impl Host {
         if news.text {
             self.view.text_changed();
         }
+        if news.traits {
+            self.apply_keyboard_inset();
+        }
     }
 
     fn apply_keyboard_inset(&mut self) {
-        let inset = if self.view.ivars().soft.get() {
+        let view = self.view.ivars();
+        let covers = if view.soft.get() {
             self.keyboard_height
         } else {
             0.0
         };
-        self.layer.runtime_mut().set_keyboard_inset(inset);
+        let kind = Kind {
+            prompt: view.field.borrow().traits().prompt,
+            language: self.view.language(),
+        };
+        let hinge = super::strip::hinge(&self.view);
+        let place = self.keyboard.place(covers, hinge, kind);
+        let rt = self.layer.runtime_mut();
+        rt.set_keyboard_inset(place.inset);
+        if rt
+            .state
+            .mobile()
+            .is_some_and(|mobile| mobile.bar_at != place.bar_at)
+        {
+            rt.update(|s, _| s.mobile_bar_at(place.bar_at));
+        }
         self.wake();
     }
 
@@ -261,7 +282,12 @@ impl Host {
             rt.update(|s, _| s.mobile_strip(strip));
         }
         rt.state.window_sized(size.0, size.1);
-        self.wake();
+        if self.keyboard_height > 0.0
+            && let Some(covers) = super::strip::keyboard(&self.view)
+        {
+            self.keyboard_height = covers;
+        }
+        self.apply_keyboard_inset();
     }
 
     pub fn background(&mut self, background: bool) {
@@ -550,8 +576,14 @@ impl Host {
         self.wake();
     }
 
-    fn keyboard_inset(&mut self, points: f32, by_horde: bool) {
+    fn keyboard_inset(&mut self, points: f32, before: Option<((f32, f32), f64)>, by_horde: bool) {
         self.keyboard_height = points;
+        if points <= 0.0
+            && let Some((edges, secs)) = before
+        {
+            let hinge = super::strip::hinge(&self.view);
+            self.keyboard.left(edges, secs, hinge);
+        }
         if points <= 0.0 && !by_horde && self.view.ivars().soft.get() && !hardware_keyboard() {
             let rt = self.layer.runtime_mut();
             let focused = rt.presented_focus_key().map(str::to_owned);
@@ -723,6 +755,11 @@ define_class!(
             if hardware_keyboard() {
                 self.keyboard_changed(note);
             }
+        }
+
+        #[unsafe(method(inputModeDidChange:))]
+        fn input_mode_did_change(&self, _note: &NSNotification) {
+            super::with_host(Host::apply_keyboard_inset);
         }
 
         #[unsafe(method(hardwareKeyboard:))]
@@ -1097,6 +1134,13 @@ impl MetalView {
         });
     }
 
+    /// The keyboard's in use.
+    fn language(&self) -> String {
+        self.textInputMode()
+            .and_then(|mode| mode.primaryLanguage())
+            .map_or_else(String::new, |language| language.to_string())
+    }
+
     fn delegate(&self) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
         self.ivars().delegate.borrow().as_ref()?.load()
     }
@@ -1148,6 +1192,7 @@ impl MetalView {
         if let Some(corners) = super::strip::corners(self) {
             let _ = self.ivars().corners.set(corners);
         }
+        super::strip::follow_keyboard(self);
         let layer = self.layer();
         let scale = self
             .window()
@@ -1210,6 +1255,12 @@ impl MetalView {
                 Some(UIKeyboardDidChangeFrameNotification),
                 None,
             );
+            center.addObserver_selector_name_object(
+                self.as_ref(),
+                sel!(inputModeDidChange:),
+                Some(UITextInputCurrentInputModeDidChangeNotification),
+                None,
+            );
         }
         unsafe {
             for name in [
@@ -1261,6 +1312,7 @@ impl MetalView {
             timer: None,
             pinch_from: None,
             keyboard_height: 0.0,
+            keyboard: Keyboard::default(),
             held: None,
             scrolled: (0.0, 0.0),
             seen: Default::default(),
@@ -1299,32 +1351,33 @@ impl MetalView {
     }
 
     fn keyboard_changed(&self, note: &NSNotification) {
-        let inset = self.keyboard_overlap(note);
+        let height = self.bounds().size.height as f32;
+        let end = self.keyboard_frame(note, unsafe { UIKeyboardFrameEndUserInfoKey });
+        let inset = end.map_or(0.0, |(top, _)| top.min(height).max(0.0));
+        let secs = note
+            .userInfo()
+            .and_then(|info| info.objectForKey(unsafe { UIKeyboardAnimationDurationUserInfoKey }))
+            .and_then(|secs| secs.downcast::<NSNumber>().ok())
+            .map_or(0.0, |secs| secs.doubleValue());
+        let before = self
+            .keyboard_frame(note, unsafe { UIKeyboardFrameBeginUserInfoKey })
+            .map(|edges| (edges, secs));
         let by_horde = super::host_busy();
-        super::with_host(move |host| host.keyboard_inset(inset, by_horde));
+        super::with_host(move |host| host.keyboard_inset(inset, before, by_horde));
     }
 
-    fn keyboard_overlap(&self, note: &NSNotification) -> f32 {
-        let Some(info) = note.userInfo() else {
-            return 0.0;
-        };
-        let key = unsafe { UIKeyboardFrameEndUserInfoKey };
-        let Some(value) = info
+    /// The top and bottom edges of a frame in `note`, from the view's bottom.
+    fn keyboard_frame(&self, note: &NSNotification, key: &NSString) -> Option<(f32, f32)> {
+        let value = note
+            .userInfo()?
             .objectForKey(key)
-            .and_then(|v| v.downcast::<NSValue>().ok())
-        else {
-            return 0.0;
-        };
+            .and_then(|v| v.downcast::<NSValue>().ok())?;
         let frame: CGRect = unsafe { msg_send![&*value, CGRectValue] };
-        let Some(window) = self.window() else {
-            return 0.0;
-        };
-        let screen = window.screen();
-        let space = screen.coordinateSpace();
+        let space = self.window()?.screen().coordinateSpace();
         let local = self.convertRect_fromCoordinateSpace(frame, &space);
-        let bounds = self.bounds();
-        let top = local.origin.y.max(0.0);
-        (bounds.size.height - top).max(0.0) as f32
+        let height = self.bounds().size.height;
+        let top = height - local.origin.y;
+        Some((top as f32, (top - local.size.height) as f32))
     }
 
     fn touches(&self, touches: &NSSet<UITouch>, phase: TouchPhase) {
