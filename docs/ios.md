@@ -297,11 +297,11 @@ Both recipes need macOS with Xcode and its iOS SDK, and the Rust targets `aarch6
 The app's icon is the desktop's (`assets/icon/herdr-frontend.icon`), compiled for
 iPhone and iPad by `just icon` on a Mac and committed (`assets/icon/ios/`), since Linux can't compile it.
 The app is `com.eli0shin.horde`, one window scene, iOS 18 and later. On iPad it's full screen, in
-every orientation. On iPhone it turns every way iOS allows: sideways both ways, and upside down on
-an open iPhone Duo. iOS turns no app upside down on a closed Duo, or on any iPhone without a Home
-button. An app that sets `UIRequiresFullScreen` on iPhone doesn't turn upside down on the open Duo
-either, so only the iPad sets it. `NSLocalNetworkUsageDescription` explains the local network
-prompt the first SSH connection on Wi-Fi brings.
+every orientation. On iPhone it turns sideways both ways, and upside down on an open iPhone Duo. iOS
+turns no app upside down on a closed Duo, or on any other iPhone without a Home button. An app that
+sets `UIRequiresFullScreen` on iPhone doesn't turn upside down on the open Duo either, so only the
+iPad sets it. `NSLocalNetworkUsageDescription` explains the local network prompt the first SSH
+connection on Wi-Fi brings.
 
 ## TestFlight
 
