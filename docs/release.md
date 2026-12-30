@@ -230,8 +230,9 @@ No Actions budget is needed while the repository is public.
   `bin/herdr-frontend` (a link to `horde`, the command's old name), the desktop entry
   `share/applications/com.eli0shin.horde.desktop` (named for the app id the window reports), its icon
   `share/icons/hicolor/scalable/apps/com.eli0shin.horde.svg` (the Icon Composer icon
-  `assets/icon/herdr-frontend.icon` flattened as its `icon.json` says, its fill and then its
-  layers from the bottom up, in a rounded tile, since Linux draws no mask of its own), and in `share/doc/horde/`
+  `assets/icon/herdr-frontend.icon` flattened by `scripts/linux-icon` as its `icon.json` says, its
+  fill and then its layers from the bottom up, in a rounded tile, since Linux draws no mask of its
+  own), and in `share/doc/horde/`
   `LICENSE`, `THIRD-PARTY-NOTICES.md` and every local file the notices link to, as the macOS
   bundle's `Resources` has them;
 - `horde-<version>-linux-x86_64.tar.gz.sha256`, its SHA-256 (`sha256sum -c` checks it).
@@ -242,6 +243,9 @@ No Actions budget is needed while the repository is public.
 - **The same tree gives the same bytes**: sorted names, no owner, the release commit's time.
 - **It's checked as a download would be**, including that the binary's own `--version` reports
   the version being released.
+- **Its icon is drawn with Qt**, which omarchy's bar uses and which skips a nested `<svg>` and a
+  `clip-path`. The `package linux` workflow runs `scripts/check-linux-icon` on the tarball's icon,
+  and fails unless Qt draws what's in `herdr-frontend.icon`.
 
 There's no signing on Linux. The checksum comes from the same release, which is the trust Eli's
 other Linux tools' installs have (`docs/research/linux.md` "Auto-update and `install.sh`").

@@ -4,6 +4,8 @@ on:
   pull_request:
     paths: &paths
       - scripts/release-linux
+      - scripts/linux-icon
+      - scripts/check-linux-icon
       - justfile
       - .github/actions/rust/**
       - .github/workflows/package-linux.yml
@@ -38,9 +40,15 @@ jobs:
       - name: packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev desktop-file-utils
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev desktop-file-utils \
+            python3-pyqt6.qtsvg
       - uses: ./.github/actions/rust
         with:
           cache: release-linux
       - name: package
         run: scripts/release-linux target/dist
+      - name: draw the icon with Qt
+        run: |
+          tar -xzOf target/dist/horde-*-linux-x86_64.tar.gz \
+            horde/share/icons/hicolor/scalable/apps/com.eli0shin.horde.svg >"$RUNNER_TEMP/icon.svg"
+          QT_QPA_PLATFORM=offscreen scripts/check-linux-icon "$RUNNER_TEMP/icon.svg"
