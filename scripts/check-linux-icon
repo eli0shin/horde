@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Draw a release's Linux icon with Qt and compare it with the Icon Composer icon.
+
+    scripts/check-linux-icon <com.eli0shin.horde.svg>
+
+Needs PyQt6 with QtSvg (Ubuntu: python3-pyqt6.qtsvg).
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QColor, QImage, QPainter
+from PyQt6.QtSvg import QSvgRenderer
+
+ICON = Path(__file__).resolve().parent.parent / "assets/icon/herdr-frontend.icon"
+TILE = QRectF(100, 100, 824, 824)
+CORNER = 185
+# 16 px is the size omarchy's bar draws.
+SIZES = [1024, 256, 48, 16]
+TOLERANCE = 3
+
+
+def blank(size):
+    image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    return image
+
+
+def painter(image):
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(image.width() / 1024, image.height() / 1024)
+    return p
+
+
+def load(path):
+    renderer = QSvgRenderer(str(path))
+    if not renderer.isValid():
+        sys.exit(f"check-linux-icon: Qt can't read {path}")
+    return renderer
+
+
+def expected(size, fill, layers):
+    image = blank(size)
+    p = painter(image)
+    p.fillRect(TILE, fill)
+    for layer in layers:
+        layer.render(p, TILE)
+    p.end()
+    mask = blank(size)
+    p = painter(mask)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(Qt.GlobalColor.black)
+    p.drawRoundedRect(TILE, CORNER, CORNER)
+    p.end()
+    p = QPainter(image)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+    p.drawImage(0, 0, mask)
+    p.end()
+    return image
+
+
+def drawn(size, icon):
+    image = blank(size)
+    p = painter(image)
+    icon.render(p, QRectF(0, 0, 1024, 1024))
+    p.end()
+    return image
+
+
+def pixels(image):
+    image = image.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+    data = image.constBits().asstring(image.sizeInBytes())
+    return [data[i : i + 4] for i in range(0, len(data), 4)]
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: scripts/check-linux-icon <icon.svg>")
+    icon = load(sys.argv[1])
+    spec = json.loads((ICON / "icon.json").read_text())
+    fill = QColor.fromRgbF(*map(float, spec["fill"]["solid"].removeprefix("srgb:").split(",")))
+    names = [layer["image-name"] for group in reversed(spec["groups"]) for layer in reversed(group["layers"])]
+    sources = [ICON / "Assets" / name for name in names]
+    layers = [load(source) for source in sources]
+    colors = {
+        QColor(color).getRgb()[:3]
+        for source in sources
+        for color in re.findall(r'(?:fill|stroke)="(#[0-9A-Fa-f]{6})"', source.read_text())
+    }
+
+    failures = []
+    for size in SIZES:
+        got, want = pixels(drawn(size, icon)), pixels(expected(size, fill, layers))
+        # Pixels the tile's outline crosses are left out: overlapping shapes soften it differently.
+        off = sum(
+            max(abs(a - b) for a, b in zip(g, w)) > TOLERANCE
+            for g, w in zip(got, want)
+            if w[3] in (0, 255)
+        )
+        print(f"{size} px: {off} of {size * size} pixels differ from {ICON.name}")
+        if off:
+            failures.append(f"{off} pixels are wrong at {size} px")
+        if size == SIZES[0]:
+            seen = {tuple(pixel[:3]) for pixel in got if pixel[3] == 255}
+            failures += [f"nothing is drawn in #{bytes(c).hex()}" for c in sorted(colors - seen)]
+    if failures:
+        sys.exit("check-linux-icon: " + "; ".join(failures))
+
+
+main()

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+fail() {
+    echo "linux-icon: $*" >&2
+    exit 1
+}
+
+icon=assets/icon/herdr-frontend.icon
+fill=$(jq -r '.fill.solid' "$icon/icon.json" | awk -F'[:,]' '$1 == "srgb" {
+    printf "#%02x%02x%02x", $2 * 255 + 0.5, $3 * 255 + 0.5, $4 * 255 + 0.5 }')
+[[ $fill =~ ^#[0-9a-f]{6}$ ]] || fail "$icon/icon.json has no solid sRGB fill"
+layers=$(jq -r '.groups | reverse | .[].layers | reverse | .[]."image-name"' "$icon/icon.json")
+[[ -n $layers ]] || fail "$icon/icon.json has no layers"
+
+# Qt draws neither a nested <svg> nor a clip-path, so each layer's shapes go straight into the one
+# <svg>, and a rect down the tile's whole left edge gets the tile's rounded corners as a path.
+inline='/^<\/?svg[ >]/ { next }
+    /^ *<rect x="100" y="100" width="[0-9]+" height="824" fill="[^"]*" \/>$/ {
+        printf "  <path d=\"M285 100 H%d V924 H285 A185 185 0 0 1 100 739 V285 A185 185 0 0 1 285 100 Z\" fill=\"%s\" />\n", 100 + $6, $10
+        next
+    }
+    { print }'
+echo '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">'
+echo "  <rect x=\"100\" y=\"100\" width=\"824\" height=\"824\" rx=\"185\" fill=\"$fill\" />"
+while IFS= read -r layer; do
+    svg=$icon/Assets/$layer
+    grep -q '^<svg .*viewBox="100 100 824 824">$' "$svg" ||
+        fail "$svg isn't drawn on the 824 px tile (viewBox \"100 100 824 824\")"
+    awk -F'"' "$inline" "$svg"
+done <<<"$layers"
+echo '</svg>'

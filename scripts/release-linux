@@ -47,27 +47,7 @@ mkdir -p "$root/bin" "$root/share/applications" "$root/share/icons/hicolor/scala
 cp "$binary" "$root/bin/horde"
 ln -s horde "$root/bin/herdr-frontend"
 
-icon=assets/icon/herdr-frontend.icon
-fill=$(jq -r '.fill.solid' "$icon/icon.json" | awk -F'[:,]' '$1 == "srgb" {
-    printf "#%02x%02x%02x", $2 * 255 + 0.5, $3 * 255 + 0.5, $4 * 255 + 0.5 }')
-[[ $fill =~ ^#[0-9a-f]{6}$ ]] || fail "$icon/icon.json has no solid sRGB fill"
-layers=$(jq -r '.groups | reverse | .[].layers | reverse | .[]."image-name"' "$icon/icon.json")
-[[ -n $layers ]] || fail "$icon/icon.json has no layers"
-tile='x="100" y="100" width="824" height="824"'
-{
-    echo '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">'
-    echo "  <clipPath id=\"tile\"><rect $tile rx=\"185\" /></clipPath>"
-    echo '  <g clip-path="url(#tile)">'
-    echo "    <rect $tile fill=\"$fill\" />"
-    while IFS= read -r layer; do
-        svg=$icon/Assets/$layer
-        grep -q 'viewBox="100 100 824 824"' "$svg" ||
-            fail "$svg isn't drawn on the 824 px tile (viewBox \"100 100 824 824\")"
-        sed -E "s|<svg [^>]*>|<svg $tile viewBox=\"100 100 824 824\">|" "$svg"
-    done <<<"$layers"
-    echo '  </g>'
-    echo '</svg>'
-} >"$root/share/icons/hicolor/scalable/apps/$app_id.svg"
+scripts/linux-icon >"$root/share/icons/hicolor/scalable/apps/$app_id.svg"
 
 cat >"$root/share/applications/$app_id.desktop" <<DESKTOP
 [Desktop Entry]
