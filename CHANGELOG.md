@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.32.2
+
+### Patch Changes
+
+- [#351](https://github.com/eli0shin/horde/pull/351) [`9798a3c`](https://github.com/eli0shin/horde/commit/9798a3c77eda647767d34ecb3b1e7873dd44a251) Thanks [@eli0shin](https://github.com/eli0shin)! - Horde's icon shows in omarchy's bar, and in other Linux apps that draw icons with Qt. It was a plain dark square there.
+
 ## 0.32.1
 
 ### Patch Changes
