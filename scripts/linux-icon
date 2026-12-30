@@ -24,7 +24,8 @@ inline='/^<\/?svg[ >]/ { next }
     }
     { print }'
 echo '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">'
-echo "  <rect x=\"100\" y=\"100\" width=\"824\" height=\"824\" rx=\"185\" fill=\"$fill\" />"
+# The tile is a path too: older Qt (6.4) cuts a rect's rx down to a whole percentage of its width.
+echo "  <path d=\"M285 100 H739 A185 185 0 0 1 924 285 V739 A185 185 0 0 1 739 924 H285 A185 185 0 0 1 100 739 V285 A185 185 0 0 1 285 100 Z\" fill=\"$fill\" />"
 while IFS= read -r layer; do
     svg=$icon/Assets/$layer
     grep -q '^<svg .*viewBox="100 100 824 824">$' "$svg" ||
