@@ -110,6 +110,10 @@ fn perform(env: &mut JNIEnv, effects: Vec<Effect>) {
                     &[JValue::Bool(on.into())],
                 );
             }
+            Effect::CloseButton(shown) => {
+                let args = [JValue::Bool(shown.into())];
+                call(env, &view, "showCloseButton", "(Z)V", &args);
+            }
             Effect::Copy(text) => call_with_text(env, &view, "copy", text),
             Effect::OpenSettings(pages) => {
                 let pages = serde_json::to_string(&pages).expect("pages always serialize");
@@ -357,6 +361,14 @@ extern "system" fn Java_com_eli0shin_horde_HordeView_nativeBackPressed(
     _: JObject,
 ) {
     with_host(&mut env, Host::back_pressed);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eli0shin_horde_HordeView_nativeClosePressed(
+    mut env: JNIEnv,
+    _: JObject,
+) {
+    with_host(&mut env, Host::close_pressed);
 }
 
 #[unsafe(no_mangle)]

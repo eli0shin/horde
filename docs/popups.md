@@ -172,6 +172,9 @@ in the terminal. The session can run on any machine; the picture opens where it 
 "Loading the picture…" shows once a picture has taken half a second. One that can't be shown says
 why, and is read again when the arrows come back to it.
 
+On iPhone, iPad and Android a tap opens one, and fingers do the rest ([`ios.md`](ios.md#pictures),
+[`android.md`](android.md#pictures)).
+
 ## Pane names
 
 The terminal menu's Rename is Herdr app's `pane.rename` (since 0.1.17; read at 0.1.18). The name is

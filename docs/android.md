@@ -24,3 +24,9 @@ had typed.
   opens Android's file picker, and says so when none of the picked files is a font.
 - **Machines**: a tap connects or reconnects, Edit opens the machine's form, and Delete Machine is
   in the form. There is no swipe.
+
+## Pictures
+
+A picture in a Pi session opens and moves under the fingers as on iPhone ([`ios.md`](ios.md#pictures)).
+Back closes it, by gesture or button, and so does the close button in the top left corner, an
+Android button with its ripple.

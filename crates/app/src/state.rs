@@ -368,6 +368,17 @@ impl Viewer {
         cell.hyperlink.then_some((col, row))
     }
 
+    fn picture_at(&self, x: f32, y: f32) -> bool {
+        self.shown().is_some_and(|s| {
+            s.images.iter().any(|p| {
+                let left = p.col as f32 * s.cell_width as f32 + p.offset_x as f32;
+                let top = p.row as f32 * s.cell_height as f32 + p.offset_y as f32;
+                (left..left + p.width as f32).contains(&x)
+                    && (top..top + p.height as f32).contains(&y)
+            })
+        })
+    }
+
     fn url_text_at(&self, x: f32, y: f32) -> bool {
         let (Some(s), Some((col, row))) = (self.shown(), self.cell_at(x, y)) else {
             return false;

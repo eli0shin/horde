@@ -28,6 +28,7 @@ pub enum Effect {
     Keyboard(bool),
     Copy(String),
     KeepFromBack(Vec<i32>),
+    CloseButton(bool),
     OpenSettings(Vec<Page>),
     SettingsChanged,
     PickFonts,
@@ -74,6 +75,7 @@ pub struct Host {
     pinch: Pinch,
     pinched_from: f32,
     kept_from_back: Vec<i32>,
+    close_button: bool,
     keyboard: bool,
     hardware_keyboard: bool,
     focused: bool,
@@ -122,6 +124,7 @@ impl Host {
             pinch: Pinch::default(),
             pinched_from: 0.0,
             kept_from_back: Vec::new(),
+            close_button: false,
             keyboard: false,
             hardware_keyboard: false,
             focused: false,
@@ -141,6 +144,7 @@ impl Host {
     pub fn view_replaced(&mut self) {
         self.keyboard = false;
         self.kept_from_back.clear();
+        self.close_button = false;
         self.pinch = Pinch::default();
     }
 
@@ -210,6 +214,7 @@ impl Host {
 
     pub fn insets(&mut self, insets: Insets) {
         let hidden = self.insets.keyboard > 0.0 && insets.keyboard <= 0.0;
+        let shown = self.insets.keyboard <= 0.0 && insets.keyboard > 0.0;
         self.insets = insets;
         if hidden
             && self.focused
@@ -221,6 +226,18 @@ impl Host {
             let rt = layer.runtime_mut();
             let focused = rt.presented_focus_key().map(str::to_owned);
             rt.state.mobile_keyboard_dismissed(focused.as_deref());
+        }
+        // Turning the phone takes the keyboard away for a moment, and Android brings it back unasked.
+        if shown
+            && self.focused
+            && !self.keyboard
+            && !self.hardware_keyboard
+            && let Some(layer) = &mut self.layer
+        {
+            self.keyboard = true;
+            let rt = layer.runtime_mut();
+            let focused = rt.presented_focus_key().map(str::to_owned);
+            rt.state.mobile_keyboard_returned(focused.as_deref());
         }
         self.apply_insets();
     }
@@ -383,6 +400,12 @@ impl Host {
             return;
         };
         let rt = layer.runtime_mut();
+        if rt.state.model.pictures().is_some() {
+            self.pinch = Pinch::default();
+            self.session.touch(rt, id, phase, at, time);
+            self.wake();
+            return;
+        }
         match self.pinch.touch(id, phase, at, sample_ends) {
             Step::Pass => self.session.touch(rt, id, phase, at, time),
             Step::Began(fingers) => {
@@ -420,6 +443,13 @@ impl Host {
     pub fn back_pressed(&mut self) {
         if let Some(layer) = &mut self.layer {
             layer.runtime_mut().update(|s, tx| s.mobile_back(tx));
+        }
+        self.wake();
+    }
+
+    pub fn close_pressed(&mut self) {
+        if let Some(layer) = &mut self.layer {
+            layer.runtime_mut().update(|s, tx| s.close_picture(tx));
         }
         self.wake();
     }
@@ -506,6 +536,11 @@ impl Host {
         if want != self.keyboard {
             self.keyboard = want;
             self.effects.push(Effect::Keyboard(want));
+        }
+        let picture = rt.state.model.pictures().is_some();
+        if picture != self.close_button {
+            self.close_button = picture;
+            self.effects.push(Effect::CloseButton(picture));
         }
         if frame.drew
             && terminal_shown(&rt.state)

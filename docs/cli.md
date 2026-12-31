@@ -134,8 +134,7 @@ Horde reads the list and the pictures through herdr-core, with `dd` in `machine.
 time, so a big picture on a slow line doesn't hold up the terminals. It reads the picture that
 shows, then the ones beside it, so the files have to stay until the program is done with them.
 
-A Horde from before this, and any other viewer, ignores the label. On iPhone, iPad and Android the
-window ignores it too, until ticket 213.
+A Horde from before this, and any other viewer, ignores the label.
 
 ### What each tool calls
 
