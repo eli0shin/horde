@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.35.0
+
+### Minor Changes
+
+- [#357](https://github.com/eli0shin/horde/pull/357) [`a54312e`](https://github.com/eli0shin/horde/commit/a54312ee28d51eef59ac11eb2d79a15c8c6573c1) Thanks [@eli0shin](https://github.com/eli0shin)! - Click a picture in a Pi session to open it over Horde at full size, on the Mac and Linux. Cmd+scroll, the zoom keys or, on the Mac, a pinch zoom it, dragging or scrolling moves around it, the arrows show the other pictures, and `q` or Esc closes it.
+
 ## 0.34.0
 
 ### Minor Changes
