@@ -13,7 +13,7 @@ case $(uname -s) in
         ;;
     Linux)
         if [[ -z ${CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER:-} ]]; then
-            env=$(scripts/darwin-sdk)
+            env=$(scripts/darwin-sdk target/darwin-sdk)
             while IFS='=' read -r key value; do export "$key=$value"; done <<<"$env"
             rustup target add aarch64-apple-darwin >&2
         fi

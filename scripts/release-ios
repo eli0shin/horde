@@ -31,7 +31,7 @@ load_env() {
     while IFS='=' read -r key value; do export "$key=$value"; done <<<"$env"
 }
 if [[ -z ${XTL_XCODE_APP:-} ]]; then
-    load_env scripts/ios-sdk
+    load_env scripts/ios-sdk target/ios-sdk
     rustup target add aarch64-apple-ios >&2
 fi
 [[ -n ${RCODESIGN:-} ]] || load_env scripts/rcodesign target/rcodesign
