@@ -431,6 +431,50 @@ fn a_finger_that_goes_up_after_sliding_along_crosses_a_row() {
 }
 
 #[test]
+fn a_slide_along_after_going_up_or_down_stays_on_its_row() {
+    let text = "some words that wrap ".repeat(24);
+    let (before, after) = text.split_at(250);
+    let mut rows_changed = 0;
+    for way in [-1.0, 1.0] {
+        for far in 14..=64 {
+            for (side, drift) in [(-1.0, -0.4), (-1.0, 0.4), (1.0, -0.4), (1.0, 0.4)] {
+                let up = (1..=far).map(|i| (0.0, way * i as f32 / 32.0));
+                let end = way * far as f32 / 32.0;
+                let along = (1..=40).map(|i| {
+                    let rows = i as f32 / 32.0;
+                    (side * rows * CELL.1 / CELL.0, end + drift * rows)
+                });
+                let points: Vec<(f32, f32)> = up.chain(along).collect();
+                let mut phone = with_lines(1, before, after);
+                let befores = slides(&mut phone, 38, &points);
+                let at: Vec<f32> = befores.iter().map(|b| b.len() as f32).collect();
+                let slide = &at[far - 1..];
+                rows_changed += usize::from((slide[0] - 250.0).abs() > 20.0);
+                for step in slide.windows(2) {
+                    let went = (step[1] - step[0]) * side;
+                    assert!(
+                        (0.0..=1.0).contains(&went),
+                        "{end}, {side}, {drift}: {went}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(rows_changed > 300, "{rows_changed}");
+}
+
+#[test]
+fn a_finger_that_turns_back_from_the_middle_of_a_row_changes_rows_at_its_edge() {
+    let text = "some words that wrap ".repeat(24);
+    let (before, after) = text.split_at(250);
+    let mut phone = with_lines(1, before, after);
+    let points = [(0.0, -0.45), (0.0, -1.0), (0.0, -0.55), (0.0, -0.45)];
+    let befores = slides(&mut phone, 38, &points);
+    let at: Vec<usize> = befores.iter().map(String::len).collect();
+    assert_eq!(at, [250, 213, 213, 250]);
+}
+
+#[test]
 fn a_finger_that_goes_up_and_back_down_leaves_the_cursor_where_it_was() {
     let text = "some words that wrap ".repeat(24);
     let (before, after) = text.split_at(250);

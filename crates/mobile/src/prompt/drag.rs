@@ -13,19 +13,33 @@ pub struct Drag {
     from: (f32, f32),
     /// Its last stretch, about half a row's height long.
     path: VecDeque<(f32, f32)>,
-    /// Whether it went more sideways than up or down over that stretch.
-    along: bool,
+    way: Way,
+    /// The edge of its row that the finger is still by since it came in: -1 the top, 1 the bottom.
+    entered_by: f32,
     cell: (f32, f32),
     /// The most characters in a row.
     width: u16,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Vertical,
+    /// Vertical until a moment ago.
+    Turning,
+    Along,
+}
+
+/// How far into a row the finger is still by the edge it came in by, and how far past that edge it
+/// then takes to go back. In rows.
+const RETURN: f32 = 0.2;
 
 impl Drag {
     pub fn new(at: (f32, f32), cell: (f32, f32), width: u16) -> Option<Drag> {
         (cell.0 > 0.0 && cell.1 > 0.0).then(|| Drag {
             from: at,
             path: [at].into(),
-            along: false,
+            way: Way::Vertical,
+            entered_by: 0.0,
             cell,
             width,
         })
@@ -47,11 +61,18 @@ impl Drag {
         let col = cursor - rows[row].start;
 
         // A thumb swings in an arc, so what it drifts up or down on its way along isn't meant.
-        if self.goes_along(at) {
-            self.from.1 = at.1;
+        // One going up or down often stops just by an edge of the row, and the least drift as it
+        // turns along would cross it.
+        self.way = self.goes(at);
+        if self.way == Way::Along {
+            (self.from.1, self.entered_by) = (at.1, 0.0);
         }
+        let past = (at.1 - self.from.1) / self.cell.1;
+        let back = past * self.entered_by > 0.0;
+        let enough = if back { 0.5 + RETURN } else { 0.5 };
+        let crosses = self.way != Way::Turning && past.abs() >= enough;
+        let down = row as isize + if crosses { past.round() as isize } else { 0 };
         let gone = |from: f32, at: f32, cell: f32| ((at - from) / cell).round() as isize;
-        let down = row as isize + gone(self.from.1, at.1, self.cell.1);
         let along = col as isize + gone(self.from.0, at.0, self.cell.0);
         let new_row = down.clamp(0, rows.len() as isize - 1) as usize;
         let most = along.clamp(0, self.width as isize) as usize;
@@ -61,6 +82,12 @@ impl Drag {
             self.from.1 = at.1;
         } else {
             self.from.1 += (new_row as f32 - row as f32) * self.cell.1;
+        }
+        if new_row != row {
+            self.entered_by = if new_row < row { 1.0 } else { -1.0 };
+        }
+        if 0.5 - (at.1 - self.from.1) / self.cell.1 * self.entered_by >= RETURN {
+            self.entered_by = 0.0;
         }
         if along != most as isize {
             self.from.0 = at.0 - (most - new_col) as f32 * self.cell.0;
@@ -73,15 +100,30 @@ impl Drag {
 
     /// Until the finger is half a row from where it was, it goes on as before: turning back, it's
     /// near where it came from, which says nothing of its way.
-    fn goes_along(&mut self, at: (f32, f32)) -> bool {
+    fn goes(&mut self, at: (f32, f32)) -> Way {
         self.path.push_back(at);
-        let far = |from: &(f32, f32)| (at.0 - from.0).hypot(at.1 - from.1) >= self.cell.1 / 2.0;
-        if let Some(last) = self.path.iter().rposition(far) {
-            self.path.drain(..last);
-            let from = self.path[0];
-            self.along = (at.0 - from.0).abs() >= (at.1 - from.1).abs();
+        let row = self.cell.1;
+        let last = |path: &VecDeque<(f32, f32)>, rows: f32| {
+            let far = |from: &(f32, f32)| (at.0 - from.0).hypot(at.1 - from.1) >= rows * row;
+            path.iter().rposition(far)
+        };
+        let along = |from: (f32, f32)| (at.0 - from.0).abs() >= (at.1 - from.1).abs();
+        if let Some(from) = last(&self.path, 0.5) {
+            self.path.drain(..from);
+            if along(self.path[0]) {
+                return Way::Along;
+            }
+        } else if self.way == Way::Along {
+            return Way::Along;
         }
-        self.along
+        let mut lately = [0.15, 0.05]
+            .iter()
+            .filter_map(|&rows| last(&self.path, rows));
+        if lately.any(|from| along(self.path[from])) {
+            Way::Turning
+        } else {
+            Way::Vertical
+        }
     }
 }
 
