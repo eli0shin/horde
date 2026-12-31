@@ -188,6 +188,7 @@ pub struct Vt {
     mouse: GhosttyMouseEncoder,
     mouse_event: GhosttyMouseEvent,
     selector: select::Selector,
+    pub(crate) select_seq: u64,
     option_as_alt: OptionAsAlt,
     hold_timeout: Duration,
     rows_by_id: HashMap<RowId, Arc<Row>>,
@@ -329,6 +330,7 @@ impl Vt {
                 mouse,
                 mouse_event,
                 selector: select::Selector::new(),
+                select_seq: 0,
                 option_as_alt: config.option_as_alt,
                 hold_timeout: config.render_hold_timeout,
                 rows_by_id: HashMap::new(),
@@ -598,6 +600,7 @@ impl Vt {
     }
 
     pub fn snapshot(&mut self) -> Snapshot {
+        self.drop_lost_selection();
         unsafe {
             self.refresh_find();
             self.refresh_copy_search();
@@ -772,6 +775,8 @@ impl Vt {
                 nudge: smooth.nudge,
                 scrolled: smooth.scrolled,
                 moving: self.moving_end(),
+                selected: self.has_selection(),
+                select_seq: self.select_seq,
                 dirty: if full {
                     Dirty::Full
                 } else if rebuilt {

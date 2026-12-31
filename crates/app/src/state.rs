@@ -3004,6 +3004,7 @@ impl State {
                 }
             }
         }
+        self.mobile_follow_selection();
         for address in yanked {
             self.step(self.now, Event::CopyYanked(address));
             changed = true;
@@ -3888,7 +3889,7 @@ impl State {
                         .terminal
                         .mouse(report(MouseAction::Motion, Some(*held), true)),
                     Some((a, Gesture::Select)) if *a == address => {
-                        viewer.terminal.select(select(SelectAction::Drag))
+                        viewer.terminal.select(select(SelectAction::Drag));
                     }
                     _ => {}
                 }

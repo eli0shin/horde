@@ -8,19 +8,24 @@ use super::find::Finder;
 use super::{Vt, read_meta, set, terminal_get};
 use crate::snapshot::{ActiveScreen, CopyView, Cursor, CursorStyle, Match};
 
-struct Tracked(GhosttyTrackedGridRef);
+pub(super) struct Tracked(GhosttyTrackedGridRef);
 
 impl Tracked {
-    fn new(term: GhosttyTerminal, at: Pos) -> Option<Tracked> {
+    pub(super) fn new(term: GhosttyTerminal, at: Pos) -> Option<Tracked> {
         let mut out: GhosttyTrackedGridRef = ptr::null_mut();
         let result = unsafe { ghostty_terminal_grid_ref_track(term, screen_point(at), &mut out) };
         (result == GHOSTTY_SUCCESS && !out.is_null()).then_some(Tracked(out))
     }
 
-    fn get(&self, tag: GhosttyPointTag) -> Option<Pos> {
+    pub(super) fn get(&self, tag: GhosttyPointTag) -> Option<Pos> {
         let mut at = GhosttyPointCoordinate::default();
         let result = unsafe { ghostty_tracked_grid_ref_point(self.0, tag, &mut at) };
         (result == GHOSTTY_SUCCESS).then(|| Pos::new(at.y as usize, usize::from(at.x)))
+    }
+
+    /// Whether its cell is still in the terminal, on the screen or in the scrollback.
+    pub(super) fn is_there(&self) -> bool {
+        unsafe { ghostty_tracked_grid_ref_has_value(self.0) }
     }
 
     fn set(&mut self, term: GhosttyTerminal, at: Pos) {

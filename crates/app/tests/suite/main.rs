@@ -30,6 +30,7 @@ mod migrate;
 mod mobile_input;
 mod mobile_pictures;
 mod mobile_questions;
+mod mobile_selection;
 mod multi_viewer;
 mod no_animations;
 mod on_screen;

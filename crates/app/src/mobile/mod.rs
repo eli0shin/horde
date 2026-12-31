@@ -270,6 +270,11 @@ pub struct Mobile {
     pub flung: Option<f32>,
     pub tapped_link: Option<String>,
     pub selection: Option<String>,
+    /// Whether the terminal has shown it.
+    pub selected: bool,
+    /// The last long press, touch on a handle or move of one, which the terminal hasn't shown until
+    /// its snapshot has this.
+    pub select_seq: u64,
     pub handle: Option<(Handle, (f32, f32))>,
     pub swipe: Swipe,
     pub tab_touch: Option<TabTouch>,
@@ -402,6 +407,8 @@ impl Mobile {
             flung: None,
             tapped_link: None,
             selection: None,
+            selected: false,
+            select_seq: 0,
             handle: None,
             swipe: Swipe::Pending,
             tab_touch: None,

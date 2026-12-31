@@ -91,7 +91,7 @@ enum Request {
     Input(Vec<u8>),
     Automatic(Vec<u8>),
     Mark(u64),
-    Select(SelectEvent),
+    Select(SelectEvent, u64),
     ClearSelection,
     SelectAll,
     Copy(Option<KeyEvent>),
@@ -149,6 +149,7 @@ pub struct Terminal {
     output: Receiver<Output>,
     worker: Option<JoinHandle<()>>,
     scrolls: AtomicU64,
+    selects: AtomicU64,
 }
 
 impl Terminal {
@@ -203,6 +204,7 @@ impl Terminal {
             output,
             worker: Some(worker),
             scrolls: AtomicU64::new(0),
+            selects: AtomicU64::new(0),
         }
     }
 
@@ -298,8 +300,11 @@ impl Terminal {
         self.send(Request::Mark(at));
     }
 
-    pub fn select(&self, event: SelectEvent) {
-        self.send(Request::Select(event));
+    /// Numbers the event, for [`Snapshot::select_seq`].
+    pub fn select(&self, event: SelectEvent) -> u64 {
+        let seq = self.selects.fetch_add(1, Ordering::Relaxed) + 1;
+        self.send(Request::Select(event, seq));
+        seq
     }
 
     pub fn clear_selection(&self) {
@@ -676,8 +681,9 @@ impl Worker {
                 self.out(Output::Mark(at));
                 false
             }
-            Request::Select(event) => {
+            Request::Select(event, seq) => {
                 self.vt.select(&event, Instant::now());
+                self.vt.select_seq = seq;
                 true
             }
             Request::ClearSelection => {
