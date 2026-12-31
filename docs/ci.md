@@ -301,6 +301,8 @@ Its three steps each paid for a full compile (25+ minutes on PR #159's run 46794
   mtime, and Cargo rebuilds a path crate whose sources are newer than its build, so caching the
   workspace's own crates would restore nothing usable. rust-cache also sets `CARGO_INCREMENTAL=0`:
   with no incremental state carried between runs, there's nothing to reuse.
+- **Runners don't use the machine-wide store of dependencies** (`README.md`): `scripts/rustc-wrapper`
+  steps aside there, because rust-cache already brings them.
 - **apt's downloads are cached**, keyed on the runner image's version
   and the package list. One run's 21 MB took 5 minutes from a slow Ubuntu mirror; a cached run
   downloads only the packages whose version changed.

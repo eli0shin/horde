@@ -1,5 +1,0 @@
-{
-  "setup": {
-    "command": "\"$REPOS_MAIN_WORKTREE/scripts/clone-target\" || true"
-  }
-}

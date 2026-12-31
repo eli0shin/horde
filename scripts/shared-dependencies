@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Keeps one copy of every compiled dependency on this machine, for all of its checkouts.
+
+usage: scripts/shared-dependencies take|keep <target directory>
+"""
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+UNUSED_DAYS = 30
+MAC = sys.platform == "darwin"
+COPY = ["cp", "-c", "-p", "-R"] if MAC else ["cp", "-p", "-R", "--reflink=auto"]
+HASH = re.compile(r"-([0-9a-f]{16})(?:\.|$)")
+
+
+def store_directory():
+    if os.environ.get("HORDE_DEPENDENCIES_DIR"):
+        return Path(os.environ["HORDE_DEPENDENCIES_DIR"])
+    caches = Path.home() / "Library/Caches" if MAC else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return caches / "horde-dependencies"
+
+
+def own_packages():
+    packages = (ROOT / "Cargo.lock").read_text().split("[[package]]")[1:]
+    return {re.search(r'^name = "(.+)"', p, re.M)[1] for p in packages if not re.search(r"^source = ", p, re.M)}
+
+
+def mtime(path):
+    try:
+        return path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return 0
+
+
+def names(directory):
+    try:
+        return os.listdir(directory)
+    except FileNotFoundError:
+        return []
+
+
+def unit_hash(name):
+    found = HASH.search(name)
+    return found and found[1]
+
+
+@contextmanager
+def locked(path, how):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as file:
+        fcntl.flock(file, how)
+        yield
+
+
+class Unit:
+    def __init__(self, record, built, text):
+        self.record = record
+        self.built = built
+        self.fingerprint = int.from_bytes(bytes.fromhex(text), "little")
+
+    def dependencies(self):
+        return [dependency[3] for dependency in json.loads(Path(f"{self.record}.json").read_text())["deps"]]
+
+
+class Builds:
+    """The finished units in a directory laid out like Cargo's target directory."""
+
+    def __init__(self, root):
+        self.root = root
+        self.units = {}
+        for fingerprints in [*root.glob("*/.fingerprint"), *root.glob("*/*/.fingerprint")]:
+            kind = str(fingerprints.parent.relative_to(root))
+            for name in names(fingerprints):
+                unit = self.read(fingerprints / name)
+                if unit:
+                    self.units[kind, name] = unit
+        self.by_fingerprint = {unit.fingerprint: key for key, unit in self.units.items()}
+
+    @staticmethod
+    def read(directory):
+        listing = set(names(directory))
+        record = next((directory / name for name in listing if f"{name}.json" in listing), None)
+        try:
+            text = record and record.read_text()
+            return Unit(record, mtime(record), text) if text else None
+        except FileNotFoundError:
+            return None
+
+    def has(self, key):
+        return (self.root / key[0] / ".fingerprint" / key[1]).exists()
+
+
+def choose(source, destination, roots, own=(), replace=False):
+    """The units to copy, and every unit the roots need.
+
+    A unit goes only where the very dependencies it was compiled against are, because rustc refuses
+    any other build of them.
+    """
+    copied, needed, decided = set(), set(), {}
+
+    def goes(key):
+        if key not in decided:
+            decided[key] = False
+            decided[key] = decide(key)
+        return decided[key]
+
+    def decide(key):
+        unit = source.units[key]
+        dependencies = [source.by_fingerprint.get(fingerprint) for fingerprint in unit.dependencies()]
+        complete = all([dependency is not None and goes(dependency) for dependency in dependencies])
+        if key[1].rpartition("-")[0] in own:
+            return False
+        needed.add(key)
+        there = destination.units.get(key)
+        if there and there.built == unit.built:
+            return True
+        if not complete:
+            return False
+        if destination.has(key) and not (replace and (not there or there.fingerprint != unit.fingerprint)):
+            return False
+        copied.add(key)
+        return True
+
+    for key in roots:
+        goes(key)
+    return copied, needed
+
+
+def built_on(replaced, builds):
+    """The other units that need a replaced one, directly or not. Cargo would compile them again."""
+    stale = set(replaced)
+    while True:
+        more = {
+            key
+            for key, unit in builds.units.items()
+            if key not in stale and any(builds.by_fingerprint.get(needed) in stale for needed in unit.dependencies())
+        }
+        if not more:
+            return stale - set(replaced)
+        stale |= more
+
+
+def copy_all(paths, source, destination):
+    destination.mkdir(parents=True, exist_ok=True)
+    for start in range(0, len(paths), 500):
+        subprocess.run([*COPY, *paths[start : start + 500], str(destination)], cwd=source, check=True)
+
+
+def remove(directory, hashes):
+    for folder in [".fingerprint", "build", "deps"]:
+        for name in names(directory / folder):
+            if unit_hash(name) in hashes:
+                path = directory / folder / name
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
+def copy(keys, source, destination):
+    for kind in {kind for kind, _ in keys}:
+        units = [name for other, name in keys if other == kind]
+        hashes = {unit_hash(name) for name in units}
+        old, new = source.root / kind, destination.root / kind
+        remove(new, hashes)
+        for folder in ["deps", "build"]:
+            copy_all([name for name in names(old / folder) if unit_hash(name) in hashes], old / folder, new / folder)
+        # Cargo believes a fingerprint, so it arrives whole and after everything it vouches for.
+        part = new / ".fingerprint.part"
+        shutil.rmtree(part, ignore_errors=True)
+        copy_all(units, old / ".fingerprint", part)
+        (new / ".fingerprint").mkdir(exist_ok=True)
+        for name in units:
+            unit = Builds.read(part / name)
+            if unit and unit.built == source.units[kind, name].built:
+                (part / name).rename(new / ".fingerprint" / name)
+        shutil.rmtree(part)
+
+
+def tag(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    file = directory / "CACHEDIR.TAG"
+    if not file.exists():
+        file.write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
+
+
+def drop_unused(store):
+    oldest = time.time() - UNUSED_DAYS * 24 * 60 * 60
+    for fingerprints in [*store.glob("*/.fingerprint"), *store.glob("*/*/.fingerprint")]:
+        kind = fingerprints.parent
+        used = {unit_hash(name) for name in names(fingerprints) if (fingerprints / name).stat().st_mtime >= oldest}
+        present = {unit_hash(name) for folder in [".fingerprint", "build", "deps"] for name in names(kind / folder)}
+        remove(kind, present - used)
+
+
+def take(target, store):
+    state = target / ".shared-dependencies"
+    changed, taken, kept = store / "changed", state / "taken", state / "kept"
+    tag(target)
+    if not changed.exists():
+        return
+    with locked(state / "lock", fcntl.LOCK_EX), locked(store / "lock", fcntl.LOCK_SH):
+        if mtime(taken) > mtime(changed):
+            return
+        if not kept.exists():
+            kept.touch()
+        link = state / "changed"
+        if not link.is_symlink() or os.readlink(link) != str(changed):
+            link.unlink(missing_ok=True)
+            link.symlink_to(changed)
+        source = Builds(store)
+        copied, _ = choose(source, Builds(target), source.units)
+        copy(copied, source, Builds(target))
+        taken.touch()
+
+
+def keep(target, store):
+    state = target / ".shared-dependencies"
+    tag(store)
+    with locked(state / "lock", fcntl.LOCK_EX), locked(store / "lock", fcntl.LOCK_EX):
+        started = time.time_ns()
+        source, destination = Builds(target), Builds(store)
+        last = mtime(state / "kept")
+        built = [key for key, unit in source.units.items() if unit.built > last]
+        copied, needed = choose(source, destination, built, own_packages(), replace=True)
+        stale = built_on(copied & destination.units.keys(), destination) - copied
+        for kind in {kind for kind, _ in stale}:
+            remove(store / kind, {unit_hash(name) for other, name in stale if other == kind})
+        copy(copied, source, destination)
+        for kind, name in needed:
+            if destination.has((kind, name)):
+                os.utime(store / kind / ".fingerprint" / name)
+        drop_unused(store)
+        if copied:
+            (store / "changed").touch()
+        (state / "kept").touch()
+        os.utime(state / "kept", ns=(started, started))
+
+
+def keep_after_build(arguments, store):
+    os.setsid()
+    os.nice(10)
+    os.closerange(3, 256)
+    output = Path(arguments[arguments.index("--out-dir") + 1]).absolute()
+    kind = next(folder for folder in output.parents if (folder / ".fingerprint").exists())
+    target = kind.parent.parent if "--target" in arguments else kind.parent
+    waiting = target / ".shared-dependencies/waiting"
+    waiting.parent.mkdir(exist_ok=True)
+    sys.stderr = open(waiting.with_name("log"), "a")
+    try:
+        with locked(waiting, fcntl.LOCK_EX | fcntl.LOCK_NB):
+            build = next(lock for lock in [kind / ".cargo-build-lock", kind / ".cargo-lock"] if lock.exists())
+            with locked(build, fcntl.LOCK_SH):
+                pass
+    except BlockingIOError:
+        return
+    keep(target, store)
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in ("take", "keep", "keep-after-build"):
+        sys.exit(__doc__)
+    store = store_directory()
+    if sys.argv[1] == "take":
+        take(Path(sys.argv[2]).absolute(), store)
+    elif sys.argv[1] == "keep":
+        keep(Path(sys.argv[2]).absolute(), store)
+    else:
+        keep_after_build(sys.argv[2:], store)
+
+
+if __name__ == "__main__":
+    main()

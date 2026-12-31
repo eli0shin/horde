@@ -1,0 +1,26 @@
+#!/bin/sh
+# GitHub's runners have caches of their own (docs/ci.md "Caches").
+[ -n "${GITHUB_ACTIONS:-}" ] && exec "$@"
+
+scripts=${0%/*}
+root=${scripts%/*}
+case " $* " in
+    *" -vV ")
+        if [ -z "${OUT_DIR:-}" ]; then
+            # Cargo remembers the version until this file changes, and dependencies have to be in place
+            # before every build, so this makes it ask every time.
+            touch "$0"
+            target=${CARGO_TARGET_DIR:-$root/target}
+            state=$target/.shared-dependencies
+            if [ ! "$state/taken" -nt "$state/changed" ] && mkdir -p "$state"; then
+                "$scripts/shared-dependencies" take "$target" </dev/null >>"$state/log" 2>&1
+            fi
+        fi
+        ;;
+    *" --out-dir "*)
+        case ${CARGO_MANIFEST_DIR:-} in
+            "$root" | "$root"/*) "$scripts/shared-dependencies" keep-after-build "$@" </dev/null >/dev/null 2>&1 & ;;
+        esac
+        ;;
+esac
+exec "$@"
