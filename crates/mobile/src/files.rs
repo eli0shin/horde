@@ -1,4 +1,5 @@
-pub const MAX_BYTES: u64 = herdr_frontend::link::PUT_MAX_BYTES;
+/// What an image is made to fit. Agents scale a bigger one down anyway.
+pub const MAX_BYTES: u64 = 8 << 20;
 
 const READABLE: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 

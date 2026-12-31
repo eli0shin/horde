@@ -8,7 +8,7 @@ use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSData, NSError, NSItemProvider, NSString, NSURL};
 use objc2_ui_kit::{UIImage, UIPasteboard};
 
-use herdr_frontend::link::Upload;
+use herdr_frontend::link::{Opened, Upload};
 use herdr_frontend_mobile::files;
 
 pub fn paste(address: String, image_only: bool, era: u64) -> Option<String> {
@@ -175,36 +175,38 @@ pub fn send_paths(address: String, era: u64, paths: Vec<PathBuf>) {
 }
 
 fn from_path(path: &Path, item: &Item) -> Option<Upload> {
-    let file = std::fs::File::open(path).ok()?;
-    let mut data = Vec::new();
-    file.take(if item.image {
-        u64::MAX
-    } else {
-        files::MAX_BYTES + 1
-    })
-    .read_to_end(&mut data)
-    .ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let named = |extension| {
+        files::file_name(
+            item.suggested.as_deref(),
+            name.as_deref(),
+            &files::nameless(),
+            extension,
+        )
+    };
+    if !item.image {
+        return Some(Upload::Open {
+            name: named(None),
+            file: Opened::new(file),
+        });
+    }
+    let mut data = Vec::new();
+    file.read_to_end(&mut data).ok()?;
     let extension = path
         .extension()
         .map(|e| e.to_string_lossy().into_owned())
         .unwrap_or_default();
     let too_big = data.len() as u64 > files::MAX_BYTES;
-    let jpeg = (item.image && (!files::readable_image(&extension) || too_big))
+    let jpeg = (!files::readable_image(&extension) || too_big)
         .then(|| jpeg_that_fits(&data))
         .flatten();
-    let (mut data, extension) = match jpeg {
+    let (data, extension) = match jpeg {
         Some(jpeg) => (jpeg, Some("jpg")),
         None => (data, None),
     };
-    data.truncate(files::MAX_BYTES as usize + 1);
     Some(Upload::Bytes {
-        name: files::file_name(
-            item.suggested.as_deref(),
-            name.as_deref(),
-            &files::nameless(),
-            extension,
-        ),
+        name: named(extension),
         data: data.into(),
     })
 }

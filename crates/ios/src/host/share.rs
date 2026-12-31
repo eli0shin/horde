@@ -81,9 +81,15 @@ fn pick_photos(root: &UIViewController, target: Target) {
         let config = PHPickerConfiguration::new();
         config.setSelectionLimit(0);
         config.setSelection(PHPickerConfigurationSelection::Ordered);
-        config.setFilter(Some(&PHPickerFilter::imagesFilter()));
+        let kinds = [
+            PHPickerFilter::imagesFilter(),
+            PHPickerFilter::videosFilter(),
+        ];
+        config.setFilter(Some(&PHPickerFilter::anyFilterMatchingSubfilters(
+            &NSArray::from_retained_slice(&kinds),
+        )));
         config.setPreferredAssetRepresentationMode(
-            PHPickerConfigurationAssetRepresentationMode::Compatible,
+            PHPickerConfigurationAssetRepresentationMode::Current,
         );
         config
     };

@@ -155,6 +155,23 @@ pub fn view(s: &crate::State, [top, right, bottom]: [f32; 3]) -> Option<El> {
                         .color(chrome.foreground),
                 )
         });
+        let stop = s.send_shown_by(id).map(|_| {
+            row()
+                .key(format!("toast-{id}-stop"))
+                .h(44.0)
+                .px(14.0)
+                .items_center()
+                .radius(6.0)
+                .fill(chrome.raised)
+                .hover_fill(chrome.hover)
+                .cursor(Cursor::Pointer)
+                .on_press_tx(move |s: &mut crate::State, _| s.stop_send(id))
+                .child(
+                    text("Stop")
+                        .font(s.ui_font(13.0, 500.0))
+                        .color(chrome.foreground),
+                )
+        });
         let body = body.map(|body| row().gap(8.0).items_center().child(body).children(copy));
         row()
             .key(format!("toast-{id}"))
@@ -188,6 +205,7 @@ pub fn view(s: &crate::State, [top, right, bottom]: [f32; 3]) -> Option<El> {
                     )
                     .children(body),
             )
+            .children(stop)
     });
     Some(
         col()

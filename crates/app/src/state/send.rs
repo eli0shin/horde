@@ -24,6 +24,7 @@ struct Batch {
     sent: u64,
     total: u64,
     toast: Option<u64>,
+    stopped: bool,
 }
 
 impl State {
@@ -76,6 +77,7 @@ impl State {
                 sent: 0,
                 total: 0,
                 toast: None,
+                stopped: false,
             },
         );
         self.link.put(id, address, uploads);
@@ -109,11 +111,32 @@ impl State {
         self.sent_failures(address, failed);
     }
 
+    pub(crate) fn send_shown_by(&self, toast: u64) -> Option<u64> {
+        let mut batches = self.sends.batches.iter();
+        batches
+            .find(|(_, b)| b.toast == Some(toast))
+            .map(|(id, _)| *id)
+    }
+
+    pub fn stop_send(&mut self, toast: u64) {
+        if let Some(id) = self.send_shown_by(toast)
+            && let Some(batch) = self.sends.batches.get_mut(&id)
+        {
+            batch.stopped = true;
+            self.link.stop_put(id);
+            self.toasts.release(toast);
+            self.redraw = true;
+        }
+    }
+
     pub(super) fn end_sends(&mut self, why: &str) {
         for (_, batch) in std::mem::take(&mut self.sends.batches) {
             if let Some(toast) = batch.toast {
                 self.toasts.release(toast);
                 self.redraw = true;
+            }
+            if batch.stopped {
+                continue;
             }
             let failed: Vec<PutFailed> = batch
                 .names
@@ -221,13 +244,13 @@ mod tests {
     fn failures_say_which_file_and_why() {
         let one = failed_toast(
             &PutFailed {
-                name: "big.mov".into(),
-                why: "it's over 8 MB".into(),
+                name: "photos".into(),
+                why: "it's a folder".into(),
             },
             "devbox",
         );
         assert_eq!(one.level, Level::Error);
-        assert_eq!(one.title, "Couldn't send big.mov to devbox");
-        assert_eq!(one.body, "It's over 8 MB");
+        assert_eq!(one.title, "Couldn't send photos to devbox");
+        assert_eq!(one.body, "It's a folder");
     }
 }

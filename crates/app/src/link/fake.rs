@@ -33,6 +33,7 @@ pub struct FakeCore {
     pub put_fails: BTreeMap<String, String>,
     pub hold_puts: bool,
     held_puts: Vec<News>,
+    pub stopped_puts: Vec<u64>,
     pub writes: usize,
     pub exec: Option<Result<ExecResult, RpcError>>,
     pub exec_by: BTreeMap<Vec<String>, Result<ExecResult, RpcError>>,
@@ -852,6 +853,7 @@ impl Link for Fake {
             .map(|upload| match upload {
                 Upload::File(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
                 Upload::Bytes { data, .. } => data.len() as u64,
+                Upload::Open { file, .. } => file.metadata().map_or(0, |m| m.len()),
             })
             .sum();
         core.puts.push((address.to_owned(), uploads));
@@ -874,6 +876,10 @@ impl Link for Fake {
             });
             core.news.push_back(done);
         }
+    }
+
+    fn stop_put(&mut self, id: u64) {
+        self.core().stopped_puts.push(id);
     }
 
     fn network_changed(&mut self) {

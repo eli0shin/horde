@@ -3,7 +3,7 @@ use std::io::Read;
 use std::os::fd::FromRawFd;
 use std::sync::{Mutex, PoisonError};
 
-use herdr_frontend::link::Upload;
+use herdr_frontend::link::{Opened, Upload};
 use herdr_frontend_mobile::files::{MAX_BYTES, Picture, jpeg_that_fits};
 use herdr_frontend_mobile::session::Waiting;
 use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
@@ -92,12 +92,25 @@ fn upload(
         .new_string(&mime)
         .map(|mime| text(env, attachments, "extension", &mime))
         .unwrap_or_default();
+    if kind == Kind::File {
+        let name = files::name(&given, &mime, &extension, false);
+        let file = open(env, attachments, uri).ok_or_else(|| name.clone())?;
+        if file.metadata().is_ok_and(|m| m.is_file()) {
+            let file = Opened::new(file);
+            return Ok(Some(Upload::Open { name, file }));
+        }
+        let data = read_all_of(file).ok_or_else(|| name.clone())?;
+        return Ok(Some(Upload::Bytes {
+            name,
+            data: data.into(),
+        }));
+    }
     let whole = match kind {
         Kind::UnreadableImage => None,
         _ => bytes(env, attachments, uri),
     };
     let fits = |data: &Vec<u8>| data.len() as u64 <= MAX_BYTES;
-    let jpeg = if kind == Kind::File || whole.as_ref().is_some_and(fits) {
+    let jpeg = if whole.as_ref().is_some_and(fits) {
         None
     } else {
         decode(env, vm, attachments, uri).and_then(jpeg_that_fits)
@@ -127,7 +140,7 @@ fn text(env: &mut JNIEnv, attachments: &GlobalRef, method: &str, of: &JString) -
         .unwrap_or_default()
 }
 
-fn bytes(env: &mut JNIEnv, attachments: &GlobalRef, uri: &JString) -> Option<Vec<u8>> {
+fn open(env: &mut JNIEnv, attachments: &GlobalRef, uri: &JString) -> Option<File> {
     let called = env
         .call_method(
             attachments,
@@ -137,12 +150,17 @@ fn bytes(env: &mut JNIEnv, attachments: &GlobalRef, uri: &JString) -> Option<Vec
         )
         .and_then(|v| v.i());
     let fd = settled(env, "open", called)?;
+    Some(unsafe { File::from_raw_fd(fd) })
+}
+
+fn read_all_of(mut file: File) -> Option<Vec<u8>> {
     let mut data = Vec::new();
-    unsafe { File::from_raw_fd(fd) }
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut data)
-        .ok()?;
+    file.read_to_end(&mut data).ok()?;
     Some(data)
+}
+
+fn bytes(env: &mut JNIEnv, attachments: &GlobalRef, uri: &JString) -> Option<Vec<u8>> {
+    read_all_of(open(env, attachments, uri)?)
 }
 
 struct Photo<'a> {

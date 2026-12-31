@@ -33,20 +33,23 @@ the machine's.
 - **Share** (the key bar's box with an arrow out of it) opens a menu by the key, Photos or Files,
   then that picker, each presented with no animation:
   - Photos (`PHPickerViewController`, run outside the app, so it needs no access to the
-    library): images, as many as are picked, numbered as they're picked and sent in that
-    order (its ordered selection), as JPEG where they're HEIC (its compatible representation).
+    library): images and videos, as many as are picked, numbered as they're picked and sent in
+    that order (its ordered selection). It hands over what the library has (its current
+    representation), so an HEVC recording arrives as HEVC; the compatible one may convert it first.
+    Photos still offers a HEIC photo as JPEG too, and that's the one read.
   - Files (`UIDocumentPickerViewController`, import mode): any files, as many as are picked,
     under their own names; Files' copies in the app are removed once read. An image among them
     goes by its extension, as a paste's image goes by its type.
 - Each item is read as a file of the item's own type: not what Photos (its id in
   the library) or Files (its node for the file) add beside it. An image is read as PNG, JPEG,
   GIF or WebP when the item has one; else (HEIC, TIFF) it's made into a JPEG, since agents
-  can't read the others. Any other file goes as it is.
+  can't read the others. Any other file, a video included, goes as it is. Agents take frames from
+  a video with `ffmpeg`, which reads the iPhone's HEVC.
 - Pasting from another app needs the person's leave: iOS asks each time ("Allow Paste") unless
   Settings › Apps › Horde › Paste from Other Apps allows it. When iOS refuses, a toast
   says so ("Pasting from other apps isn't allowed") and where to allow it.
 - An image over 8 MB is made a JPEG at lower qualities, then smaller, until it fits; agents
-  scale images down anyway. A file over 8 MB isn't sent, and says so.
+  scale images down anyway.
 - A file goes under the item's own name, else the name of the copy iOS hands over, with the
   copy's extension when the name has none, and `herdr-paste-<nanoseconds>` with neither; an image made a JPEG ends in `.jpg`.
 - The items of one paste go as one batch, in order. Items still
@@ -62,15 +65,19 @@ the machine's.
 
 herdr-core does the moving: Horde never dials another machine.
 
-- **A terminal on the connected core** (`t4`, iOS's usual case) gets each file in pieces of
-  256 KB: `terminal.put_begin`, `terminal.put_chunk` for each piece, `terminal.put_finish`. The
-  schema calls these "between cores", but a client's framed connection may use them too, for a
-  terminal on the core it's connected to. Each piece is its own call, so keys typed meanwhile
-  go out between pieces on a slow SSH line, and each answer moves the progress on. A piece that
-  fails gives the transfer up (`terminal.put_abort`), so the core removes what came.
-- **A terminal on a machine the core added** (`devbox/t4`) gets each file in one
-  `terminal.put`, which the core relays in pieces of its own. The call may take 5 minutes, as
-  the relay runs at the other machine's line. Its progress moves once per file.
+Every file goes in pieces of 256 KB. `terminal.put` puts the first beside the terminal, and
+`machine.exec` on the terminal's machine adds each of the others to it (`cat >>`) and answers with
+the size so far, which has to be what was sent. So a terminal on the connected core (`t4`, iOS's
+usual case) and one on a machine the core added (`devbox/t4`) work alike.
+
+- Each piece is its own call, so keys typed meanwhile go out between pieces on a slow SSH line, and
+  each answer moves the progress on. A piece may take 2 minutes, so a weak cellular line doesn't
+  fail one.
+- The path is pasted once all of the file is there. A send that fails removes what came, unless the
+  connection dropped: then that part stays until the terminal is removed.
+- herdr-core has pieces of its own (`terminal.put_begin`, `put_chunk`, `put_finish`), about 2 seconds
+  faster for 8 MB on a fast line. They take 8 MB at most, and the core deletes what came when the last
+  piece never does, where a stopped send keeps it.
 
 Where a file lands is the core's choice: a folder of the terminal's own,
 `~/.local/state/herdr-core/<session>/files/<terminal>/<name>` on the terminal's machine. The
@@ -80,13 +87,32 @@ The folder goes when the terminal is removed: it outlives a killed program and g
 
 ## Limits and what shows
 
-- At most 8 MB per file, the core's limit. A larger file isn't read or sent.
+- No limit on a file's size. A file is read from disk as it's sent, never held whole.
+  (Android holds it when the app it's picked from streams it instead of handing over a file.)
 - An upload that has gone on for half a second shows an in-app toast, "Sending shot.png to
   devbox" (or "Sending 3 files to devbox"), with how far it got in plain numbers ("1.5 of
   6.4 MB", or KB under a megabyte). It stays until the upload ends, and then goes. A quicker
   upload is pasted before that, with no toast. A click puts the toast away early; the upload
   goes on.
-- A file that can't be sent says why in an error toast ("Couldn't send big.mov to devbox" over
-  "It's over 8 MB"; or a folder, a file that can't be read, the core's reason, a dropped
+- **Stop**, on that toast, ends the upload once the piece on its way is there. Eli, December 2026:
+  "don't remove what was already sent and still paste paths for any full files that were sent". So
+  the unfinished file's part stays on the machine, under the file's name, and its path isn't pasted.
+  `ffmpeg` can't open that part of an iPhone's recording: a `.mov` has its index at the end.
+- A file that can't be sent says why in an error toast ("Couldn't send photos to devbox" over
+  "It's a folder"; or a file that can't be read, the core's reason, a dropped
   connection), one toast for each file. The files that did land are still pasted.
 - No native notification and no sound, as everywhere (`AGENTS.md`).
+
+## Why a video isn't made smaller first
+
+Ticket 214 compared sending a screen recording as it is with converting it on the phone. Eli's
+recordings are about 14.5 MB for 45 seconds. Fitting 3 minutes in 8 MB leaves 0.37 Mbit/s, and
+small text already broke up at 0.6 Mbit/s in H.264. As it is, simulated lines took this long
+(those marked * are worked out, not timed):
+
+| Recording | Size | 100 Mbit/s | 5 Mbit/s up | 1 Mbit/s up |
+|---|---|---|---|---|
+| 15 s | 4.8 MB | 3 s | 14 s | 58 s |
+| 45 s | 14.5 MB | 10 s | 43 s | 2 min 55 s |
+| 1 min | 19 MB | 13 s | 57 s | 4 min* |
+| 3 min | 58 MB | 39 s | 3 min 43 s | 12 min* |
