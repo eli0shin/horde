@@ -653,9 +653,14 @@ impl State {
                 }
             }
             rune::Phase::Move => {
-                viewer
-                    .terminal
-                    .select(SelectEvent::new(SelectAction::Drag, fx, fy));
+                let select_seq =
+                    viewer
+                        .terminal
+                        .select(SelectEvent::new(SelectAction::Drag, fx, fy));
+                // It selects again if the text went just before it.
+                if let Some(mobile) = self.mobile.as_mut() {
+                    mobile.select_seq = select_seq;
+                }
             }
             _ => {
                 viewer

@@ -29,8 +29,8 @@ struct LastRow([Tracked; 2]);
 impl LastRow {
     fn is_gone(&self) -> bool {
         let top_left = |mark: &Tracked| mark.get(GHOSTTY_POINT_TAG_SCREEN) == Some(Pos::new(0, 0));
-        // A screen without scrollback moves what's on a row it scrolls away to the top left, and
-        // doesn't say so.
+        // Without scrollback, a mark on the top row goes to the top left when a new line scrolls that
+        // row away. Other ways to lose a row, such as `CSI S`, leave its column, and it isn't noticed.
         !self.0.iter().any(Tracked::is_there) || self.0.iter().all(top_left)
     }
 }

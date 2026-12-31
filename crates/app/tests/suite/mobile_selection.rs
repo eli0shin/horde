@@ -114,6 +114,19 @@ fn a_key_typed_ends_the_selection() {
     ended(&rt);
 }
 
+/// Whether the selection is still there after the terminal shows none as of an event.
+fn stays_as_of(rt: &mut Runtime<State>, select_seq: u64) -> bool {
+    let address = rt.state.model.world().address_of(PANE).unwrap().to_owned();
+    let viewer = rt.state.viewers.get_mut(&address).unwrap();
+    let snapshot = &mut viewer.pane.as_mut().unwrap().snapshot;
+    snapshot.selected = false;
+    snapshot.select_seq = select_seq;
+    rt.update(|s, tx| {
+        s.pump(tx.clock());
+    });
+    rt.state.mobile().unwrap().selection.is_some()
+}
+
 /// It sends a press, which clears the selection, and then a drag, which selects again.
 #[test]
 fn a_touched_handle_stays_when_the_terminal_shows_the_press_alone() {
@@ -122,20 +135,26 @@ fn a_touched_handle_stays_when_the_terminal_shows_the_press_alone() {
     settle(&mut rt);
     let (x, y) = rt.find("mobile-handle-end").unwrap();
     touch_now(&mut rt, 2, TouchPhase::Started, x + 12.0, y);
-    frames(&mut rt, 2);
-    let address = rt.state.model.world().address_of(PANE).unwrap().to_owned();
-    let mut shows = |select_seq: u64| {
-        let viewer = rt.state.viewers.get_mut(&address).unwrap();
-        let snapshot = &mut viewer.pane.as_mut().unwrap().snapshot;
-        snapshot.selected = false;
-        snapshot.select_seq = select_seq;
-        rt.update(|s, tx| {
-            s.pump(tx.clock());
-        });
-        rt.state.mobile().unwrap().selection.is_some()
-    };
-    assert!(shows(3), "the long press was 1 and 2, this one is 3");
-    assert!(!shows(4), "and its drag 4");
+    settle(&mut rt);
+    let sent = rt.state.mobile().unwrap().select_seq;
+    assert_eq!(sent, 4, "the long press was 1 and 2");
+    assert!(stays_as_of(&mut rt, 3));
+    assert!(!stays_as_of(&mut rt, 4));
+}
+
+#[test]
+fn a_moving_handle_stays_until_the_terminal_has_its_last_move() {
+    let (mut rt, _) = full_screen("selection-moving");
+    long_press(&mut rt, 0.5);
+    settle(&mut rt);
+    let (x, y) = rt.find("mobile-handle-end").unwrap();
+    touch_now(&mut rt, 2, TouchPhase::Started, x + 12.0, y);
+    touch_now(&mut rt, 2, TouchPhase::Moved, x + 60.0, y);
+    settle(&mut rt);
+    let sent = rt.state.mobile().unwrap().select_seq;
+    assert!(sent > 4, "{sent}");
+    assert!(stays_as_of(&mut rt, sent - 1), "the move selects again");
+    assert!(!stays_as_of(&mut rt, sent));
 }
 
 #[test]
