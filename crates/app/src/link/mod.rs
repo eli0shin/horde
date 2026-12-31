@@ -6,7 +6,6 @@ mod put;
 
 pub use fake::{Fake, FakeCore, printed};
 pub use live::Live;
-pub use put::MAX_BYTES as PUT_MAX_BYTES;
 
 use std::time::Duration;
 
@@ -91,6 +90,10 @@ pub trait Link {
     fn show(&mut self, params: TerminalAttach);
 
     fn put(&mut self, id: u64, address: &str, uploads: Vec<Upload>);
+
+    /// Ends a put once the piece on its way is there. What arrived stays, and its `News::Put` has the
+    /// files that came whole.
+    fn stop_put(&mut self, _id: u64) {}
 
     fn machine(&mut self, call: MachineCall);
 

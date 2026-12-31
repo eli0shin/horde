@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake};
@@ -39,6 +40,7 @@ pub struct Live {
     typed: HashMap<String, Mark>,
     ready: Vec<News>,
     puts: (Sender<News>, Receiver<News>),
+    stops: HashMap<u64, Arc<AtomicBool>>,
     wake: Option<rune::Waker>,
     earlier_login: EarlierLogin,
 }
@@ -92,6 +94,7 @@ impl Live {
             typed: HashMap::new(),
             ready: Vec::new(),
             puts: mpsc::channel(),
+            stops: HashMap::new(),
             wake: None,
             earlier_login: logout::earlier_login(),
         }
@@ -189,7 +192,12 @@ impl Link for Live {
 
     fn poll(&mut self, news: &mut Vec<News>) {
         news.append(&mut self.ready);
-        news.extend(self.puts.1.try_iter());
+        for item in self.puts.1.try_iter() {
+            if let News::Put { id, .. } = &item {
+                self.stops.remove(id);
+            }
+            news.push(item);
+        }
         let Some(supervisor) = &self.supervisor else {
             return;
         };
@@ -531,16 +539,24 @@ impl Link for Live {
             return;
         };
         let (news, wake, address) = (self.puts.0.clone(), self.wake.clone(), address.to_owned());
+        let stop = Arc::new(AtomicBool::new(false));
+        self.stops.insert(id, stop.clone());
         let _ = std::thread::Builder::new()
             .name("hc-put".into())
             .spawn(move || {
-                super::put::send(&connection, id, &address, &uploads, |item| {
+                super::put::send(&connection, id, &address, &uploads, &stop, |item| {
                     let _ = news.send(item);
                     if let Some(wake) = &wake {
                         wake();
                     }
                 });
             });
+    }
+
+    fn stop_put(&mut self, id: u64) {
+        if let Some(stop) = self.stops.get(&id) {
+            stop.store(true, Ordering::Relaxed);
+        }
     }
 }
 

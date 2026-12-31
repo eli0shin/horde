@@ -2,24 +2,18 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::os::unix::fs::FileExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
 use herdr_client::{Connection, Error};
-use herdr_proto::methods::{
-    MachineExec, TerminalPut, TerminalPutAbort, TerminalPutBegin, TerminalPutChunk,
-    TerminalPutFinish,
-};
+use herdr_proto::methods::{MachineExec, TerminalPut};
 
 use super::{News, Opened, PutFailed, Upload};
 
-pub const MAX_BYTES: u64 = 8 << 20;
+const PIECE: usize = 256 << 10;
 
-const CHUNK: usize = 256 << 10;
-
-const WHOLE_FILE: Duration = Duration::from_secs(300);
-
-const PIECE: Duration = Duration::from_secs(120);
+const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Adds its input to the file and says how big that made it.
 const APPEND: &str = r#"cat >> "$1" && wc -c < "$1""#;
@@ -29,6 +23,7 @@ pub fn send(
     id: u64,
     address: &str,
     uploads: &[Upload],
+    stop: &AtomicBool,
     mut report: impl FnMut(News),
 ) {
     let files: Vec<Result<(&Upload, String, u64), PutFailed>> = uploads
@@ -36,12 +31,6 @@ pub fn send(
         .map(|upload| check(upload).map(|(name, size)| (upload, name, size)))
         .collect();
     let total = files.iter().flatten().map(|(_, _, size)| size).sum();
-    let pieces = !address.contains('/')
-        && connection
-            .hello()
-            .methods
-            .iter()
-            .any(|m| m == "terminal.put_begin");
     report(News::Sending { id, sent: 0, total });
     let (mut sent, mut paths, mut failed) = (0, Vec::new(), Vec::new());
     for file in files {
@@ -52,30 +41,22 @@ pub fn send(
                 continue;
             }
         };
-        let progress = |n| {
-            report(News::Sending {
-                id,
-                sent: sent + n,
-                total,
-            })
-        };
+        if stop.load(Ordering::Relaxed) {
+            continue;
+        }
         let landed = Body::of(upload).and_then(|body| {
-            if size > MAX_BYTES {
-                appended(connection, address, &name, &body, size, progress)
-            } else {
-                let data = body.read(0, size as usize)?;
-                if pieces {
-                    in_pieces(connection, address, &name, &data, progress)
-                } else {
-                    whole(connection, address, &name, &data)
-                }
-                .map_err(|error| why(&error))
-            }
+            land(connection, address, &name, &body, size, stop, |n| {
+                report(News::Sending {
+                    id,
+                    sent: sent + n,
+                    total,
+                })
+            })
         });
         sent += size;
-        report(News::Sending { id, sent, total });
         match landed {
-            Ok(path) => paths.push(path),
+            Ok(Some(path)) => paths.push(path),
+            Ok(None) => {}
             Err(why) => failed.push(PutFailed { name, why }),
         }
     }
@@ -136,7 +117,8 @@ impl Body<'_> {
         })
     }
 
-    fn read(&self, offset: u64, len: usize) -> Result<Cow<'_, [u8]>, String> {
+    fn piece(&self, offset: u64, size: u64) -> Result<Cow<'_, [u8]>, String> {
+        let len = (size - offset).min(PIECE as u64) as usize;
         let file: &File = match self {
             Body::Memory(data) => return Ok(data[offset as usize..][..len].into()),
             Body::Path(file) => file,
@@ -151,126 +133,73 @@ impl Body<'_> {
             Err(e) => Err(unreadable(e)),
         }
     }
-
-    fn piece(&self, offset: u64, size: u64) -> Result<Cow<'_, [u8]>, String> {
-        self.read(offset, (size - offset).min(CHUNK as u64) as usize)
-    }
 }
 
-fn whole(connection: &Connection, address: &str, name: &str, data: &[u8]) -> Result<String, Error> {
-    let put = TerminalPut {
-        terminal: address.to_owned(),
-        name: name.to_owned(),
-        data: base64::engine::general_purpose::STANDARD.encode(data),
-        ..Default::default()
-    };
-    connection
-        .call_timeout(put, Some(WHOLE_FILE))
-        .wait()
-        .map(|r| r.path)
-}
-
-fn in_pieces(
-    connection: &Connection,
-    terminal: &str,
-    name: &str,
-    data: &[u8],
-    mut progress: impl FnMut(u64),
-) -> Result<String, Error> {
-    let transfer = herdr_shared::fresh_id("");
-    connection
-        .call(TerminalPutBegin {
-            terminal: terminal.to_owned(),
-            name: name.to_owned(),
-            bytes: data.len() as u64,
-            transfer: transfer.clone(),
-            ..Default::default()
-        })
-        .wait()?;
-    let sent = (|| {
-        let mut offset = 0;
-        for piece in data.chunks(CHUNK) {
-            let got = connection
-                .call_timeout(
-                    TerminalPutChunk {
-                        transfer: transfer.clone(),
-                        offset,
-                        data: base64::engine::general_purpose::STANDARD.encode(piece),
-                        ..Default::default()
-                    },
-                    Some(PIECE),
-                )
-                .wait()?;
-            offset = got.bytes;
-            progress(offset);
-        }
-        connection
-            .call(TerminalPutFinish {
-                transfer: transfer.clone(),
-                ..Default::default()
-            })
-            .wait()
-            .map(|r| r.path)
-    })();
-    if sent.is_err() {
-        drop(connection.call(TerminalPutAbort {
-            transfer,
-            ..Default::default()
-        }));
-    }
-    sent
-}
-
-/// For a file over what herdr-core puts beside a terminal: its first piece is put there, and a
-/// program on the terminal's machine adds the others to it.
-fn appended(
+/// Puts the file's first piece beside the terminal, where a program on that machine adds the others
+/// to it. herdr-core's own pieces take 8 MB at most, and it drops them when the last one never comes.
+/// `None` when it was stopped before all of it was there.
+fn land(
     connection: &Connection,
     address: &str,
     name: &str,
     body: &Body,
     size: u64,
+    stop: &AtomicBool,
     mut progress: impl FnMut(u64),
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let first = body.piece(0, size)?;
-    let path = whole(connection, address, name, &first).map_err(|error| why(&error))?;
+    let put = TerminalPut {
+        terminal: address.to_owned(),
+        name: name.to_owned(),
+        data: base64::engine::general_purpose::STANDARD.encode(&first),
+        ..Default::default()
+    };
+    let path = connection
+        .call_timeout(put, Some(PIECE_TIMEOUT))
+        .wait()
+        .map_err(|e| why(&e))?
+        .path;
     let run = |argv: &[&str]| MachineExec {
         argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
         on: herdr_shared::machine_of(address).map(str::to_owned),
+        timeout: Some(PIECE_TIMEOUT.as_secs_f64()),
         ..Default::default()
     };
-    let sent = (|| {
-        let mut offset = first.len() as u64;
+    let add = |piece: &[u8], so_far: u64| {
+        let mut append = run(&["/bin/sh", "-c", APPEND, "sh", &path]);
+        append.set_input(piece);
+        let ran = connection
+            .call_timeout(append, Some(PIECE_TIMEOUT))
+            .wait()
+            .map_err(|e| why(&e))?;
+        let said = ran.stderr_text();
+        match (ran.succeeded(), said.trim()) {
+            (true, _) if ran.stdout_text().trim().parse() == Ok(so_far) => Ok(()),
+            (true, _) => Err("something else changed it while it was being sent".to_owned()),
+            (false, "") => Err("its machine couldn't write it".to_owned()),
+            (false, said) => Err(said.to_owned()),
+        }
+    };
+    let mut offset = first.len() as u64;
+    progress(offset);
+    while offset < size {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let added = body.piece(offset, size).and_then(|piece| {
+            let so_far = offset + piece.len() as u64;
+            add(&piece, so_far).map(|()| so_far)
+        });
+        match added {
+            Ok(so_far) => offset = so_far,
+            Err(why) => {
+                drop(connection.call(run(&["/bin/rm", "-f", "--", &path])));
+                return Err(why);
+            }
+        }
         progress(offset);
-        while offset < size {
-            let piece = body.piece(offset, size)?;
-            offset += piece.len() as u64;
-            let mut append = run(&["/bin/sh", "-c", APPEND, "sh", &path]);
-            append.set_input(&piece);
-            let ran = connection
-                .call_timeout(append, Some(PIECE))
-                .wait()
-                .map_err(|e| why(&e))?;
-            if !ran.succeeded() {
-                let said = ran.stderr_text();
-                return Err(match said.trim() {
-                    "" => "its machine couldn't write it".into(),
-                    said => said.to_owned(),
-                });
-            }
-            if ran.stdout_text().trim().parse() != Ok(offset) {
-                return Err("something else changed it while it was being sent".to_owned());
-            }
-            progress(offset);
-        }
-        Ok(())
-    })();
-    match sent {
-        Ok(()) => Ok(path),
-        Err(why) => {
-            drop(connection.call(run(&["/bin/rm", "-f", "--", &path])));
-            Err(why)
-        }
     }
+    Ok(Some(path))
 }
 
 fn why(error: &Error) -> String {

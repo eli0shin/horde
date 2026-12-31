@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use crate::support::IsolatedCore;
 use herdr_client::{ConnectOptions, Connection};
 use herdr_frontend::fixtures::machines_core;
-use herdr_frontend::link::{Fake, Link, Live, News, Opened, Out, PUT_MAX_BYTES, PutFailed, Upload};
+use herdr_frontend::link::{Fake, Link, Live, News, Opened, Out, PutFailed, Upload};
 use herdr_frontend::{SIZE, State, app};
 use herdr_proto::methods::TerminalRun;
 use rune::{ClipboardContent, Env, Runtime};
@@ -155,6 +155,61 @@ fn an_upload_that_takes_a_while_shows_how_far_it_got_until_it_lands() {
 }
 
 #[test]
+fn stop_ends_the_send_its_toast_is_about_and_pastes_what_came_whole() {
+    let (mut rt, fake) = runtime();
+    fake.core().hold_puts = true;
+    let from = fake.sent_to(THERE).len();
+    let upload = |name: &str| Upload::Bytes {
+        name: name.into(),
+        data: vec![7u8; 3 << 20].into(),
+    };
+    rt.update(|s: &mut State, _| s.send(THERE, vec![upload("a.mov"), upload("b.mov")]));
+    frames(&mut rt, 40);
+    assert_eq!(toasts(&rt).len(), 1);
+    let id = rt.state.toasts.shown[0].id;
+    let key = format!("toast-{id}-stop");
+    let elements = rt.elements();
+    let stop = elements.iter().find(|e| e.path.ends_with(&key));
+    let [x, y, w, h] = stop.expect("a Stop button").rect;
+    assert!(
+        w.round() >= 44.0 && h.round() >= 44.0,
+        "a finger hits it: {w} by {h}"
+    );
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    frames(&mut rt, 60);
+    assert_eq!(fake.core().stopped_puts, [1]);
+    assert_eq!(toasts(&rt), [], "it goes at once and stays away");
+
+    fake.core().finish_puts();
+    frames(&mut rt, 3);
+    assert!(typed(&fake, THERE, from).contains("/there/a.mov /there/b.mov "));
+    assert_eq!(toasts(&rt), []);
+}
+
+#[test]
+fn a_click_beside_stop_only_puts_the_toast_away() {
+    let (mut rt, fake) = runtime();
+    fake.core().hold_puts = true;
+    let upload = Upload::Bytes {
+        name: "a.mov".into(),
+        data: vec![7u8; 3 << 20].into(),
+    };
+    rt.update(|s: &mut State, _| s.send(THERE, vec![upload]));
+    frames(&mut rt, 40);
+    let id = rt.state.toasts.shown[0].id;
+    let title = format!("toast-{id}-title");
+    let elements = rt.elements();
+    let title = elements.iter().find(|e| e.path.ends_with(&title)).unwrap();
+    let [x, y, _, h] = title.rect;
+    rt.pointer_down(x + 5.0, y + h / 2.0);
+    rt.pointer_up(x + 5.0, y + h / 2.0);
+    frames(&mut rt, 60);
+    assert_eq!(toasts(&rt), []);
+    assert_eq!(fake.core().stopped_puts, Vec::<u64>::new());
+}
+
+#[test]
 fn a_terminal_on_this_computer_gets_its_paths_with_nothing_sent() {
     let (mut rt, fake) = runtime();
     rt.update(|s: &mut State, _| {
@@ -228,7 +283,7 @@ fn pattern(n: usize) -> Vec<u8> {
 }
 
 #[test]
-fn files_land_beside_the_terminal_in_pieces_here_and_whole_on_another_machine() {
+fn files_land_beside_the_terminal_in_pieces_here_and_on_another_machine() {
     let Some(here) = IsolatedCore::new() else {
         return;
     };
@@ -276,9 +331,7 @@ fn files_land_beside_the_terminal_in_pieces_here_and_whole_on_another_machine() 
         paths[0]
     );
     assert_eq!(std::fs::read(&paths[0]).unwrap(), data);
-    assert!(sent.len() > 3, "a few pieces: {sent:?}");
-    assert!(sent.windows(2).all(|w| w[0] <= w[1]), "{sent:?}");
-    assert_eq!(sent.last(), Some(&(data.len() as u64)));
+    assert_eq!(sent, [0, 256 << 10, 512 << 10, 600 << 10]);
     assert_eq!(
         failed,
         [PutFailed {
@@ -310,7 +363,7 @@ fn files_land_beside_the_terminal_in_pieces_here_and_whole_on_another_machine() 
     assert_eq!(std::fs::read(&paths[0]).unwrap(), image);
 
     let recording = scratch.join("recording.mov");
-    let data = pattern(PUT_MAX_BYTES as usize + 700_001);
+    let data = pattern((8 << 20) + 700_001);
     std::fs::write(&recording, &data).unwrap();
     for (address, core) in [(&local, &here), (&remote, &there)] {
         let opened = Upload::Open {
@@ -405,4 +458,55 @@ fn a_big_file_that_fails_on_the_way_leaves_nothing_behind() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(small.exists());
+}
+
+#[test]
+fn a_stopped_send_keeps_what_came_and_says_which_files_came_whole() {
+    let Some(core) = IsolatedCore::new() else {
+        return;
+    };
+    let conn = Connection::open(&core.transport(), &ConnectOptions::default()).expect("connect");
+    let terminal = shell(&conn, None);
+    let mut link = live(&core);
+    let upload = |name: &str, data: Vec<u8>| Upload::Bytes {
+        name: name.into(),
+        data: data.into(),
+    };
+    let whole = pattern(300 << 10);
+    let long = pattern(64 << 20);
+    link.put(
+        1,
+        &terminal,
+        vec![
+            upload("whole.txt", whole.clone()),
+            upload("long.mov", long.clone()),
+            upload("after.txt", whole.clone()),
+        ],
+    );
+    let deadline = Instant::now() + WAIT;
+    let (paths, failed) = 'sent: loop {
+        let mut news = Vec::new();
+        link.poll(&mut news);
+        for item in news {
+            match item {
+                News::Sending { sent, .. } if sent > whole.len() as u64 => link.stop_put(1),
+                News::Put { paths, failed, .. } => break 'sent (paths, failed),
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "timed out stopping");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(failed, []);
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    let landed = PathBuf::from(&paths[0]);
+    assert!(std::fs::read(&landed).unwrap() == whole);
+    let part = std::fs::read(landed.with_file_name("long.mov")).expect("the part stays");
+    assert!(
+        !part.is_empty() && part.len() < long.len(),
+        "{}",
+        part.len()
+    );
+    assert!(long.starts_with(&part));
+    assert!(!landed.with_file_name("after.txt").exists());
 }

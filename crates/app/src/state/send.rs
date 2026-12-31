@@ -109,6 +109,22 @@ impl State {
         self.sent_failures(address, failed);
     }
 
+    /// The send a toast is about, while it can still be stopped.
+    pub(crate) fn send_shown_by(&self, toast: u64) -> Option<u64> {
+        let mut batches = self.sends.batches.iter();
+        batches
+            .find(|(_, b)| b.toast == Some(toast))
+            .map(|(id, _)| *id)
+    }
+
+    pub fn stop_send(&mut self, toast: u64) {
+        if let Some(id) = self.send_shown_by(toast) {
+            self.link.stop_put(id);
+            self.toasts.release(toast);
+            self.redraw = true;
+        }
+    }
+
     pub(super) fn end_sends(&mut self, why: &str) {
         for (_, batch) in std::mem::take(&mut self.sends.batches) {
             if let Some(toast) = batch.toast {
