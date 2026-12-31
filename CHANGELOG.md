@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.34.0
+
+### Minor Changes
+
+- [#354](https://github.com/eli0shin/horde/pull/354) [`f06cdda`](https://github.com/eli0shin/horde/commit/f06cdda52e4eb0a3981271df5923fe78765160cf) Thanks [@eli0shin](https://github.com/eli0shin)! - Holding the space bar and dragging moves the cursor in Pi's prompt on iPhone and iPad, through all its lines, with Hordex and with Apple's keyboard, and what you type next goes in there. It keeps up on a slow connection. The arrows on the key bar no longer turn off corrections there until Pi answers.
+
 ## 0.33.0
 
 ### Minor Changes
