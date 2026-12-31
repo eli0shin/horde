@@ -317,16 +317,19 @@ pub fn slides<H: Horde>(phone: &mut Rig<H>, width: u16, points: &[(f32, f32)]) -
     phone.field.borrow_mut().grab((0.0, 0.0), CELL, width);
     let mut befores = Vec::new();
     for &(cols, rows) in points {
-        let at = (cols * CELL.0, rows * CELL.1);
-        let typed = phone.field.borrow_mut().drag(at);
-        if let Some(typed) = typed {
-            phone.horde.enter(&phone.field, typed);
-        }
-        phone.frame();
+        slides_to(phone, (cols * CELL.0, rows * CELL.1));
         befores.push(phone.sides().0);
     }
     phone.field.borrow_mut().let_go();
     befores
+}
+
+fn slides_to<H: Horde>(phone: &mut Rig<H>, at: (f32, f32)) {
+    let typed = phone.field.borrow_mut().drag(at);
+    if let Some(typed) = typed {
+        phone.horde.enter(&phone.field, typed);
+    }
+    phone.frame();
 }
 
 #[test]
@@ -382,6 +385,73 @@ fn a_finger_going_up_and_down_crosses_the_rows_of_a_long_line() {
         "one two three four five six",
     ];
     assert_eq!(slides(&mut phone, 9, &points), expected);
+}
+
+/// Frames that Pi's answers take, one after another. They arrive in bunches.
+const UNEVEN: [usize; 7] = [2, 45, 8, 3, 30, 60, 1];
+
+#[test]
+fn a_thumbs_arc_on_apples_keyboard_never_takes_the_cursor_back() {
+    let wrapped = "some words that wrap ".repeat(12);
+    let lines = "a line of some thirty letters\n".repeat(8);
+    for text in [wrapped, lines] {
+        let (before, after) = text.split_at(145);
+        let mut phone = with_lines(5, before, after);
+        phone.field.borrow_mut().grab((0.0, 0.0), CELL, 38);
+        for swing in 0..4 {
+            for step in 1..=60 {
+                let left = if swing % 2 == 0 { step } else { 60 - step } as f32;
+                let was = phone.sides().0.len() as isize;
+                phone.lag = UNEVEN[step % UNEVEN.len()];
+                slides_to(&mut phone, (-2.0 * left, 0.8 * left));
+                let went = phone.sides().0.len() as isize - was;
+                let went = if swing % 2 == 0 { -went } else { went };
+                assert!((0..=1).contains(&went), "{swing}, {step}: {went}");
+            }
+            let left = if swing % 2 == 0 { 15 } else { 0 };
+            assert_eq!(phone.sides().0.len(), 145 - left);
+        }
+        phone.field.borrow_mut().let_go();
+        phone.wait();
+        phone.both_have(before, after);
+    }
+}
+
+#[test]
+fn a_finger_that_goes_up_after_sliding_along_crosses_a_row() {
+    let mut phone = Phone::new(5);
+    // In rows of 9: "one two ", "three ", "four five ", "six".
+    phone.pi_has("one two three four five six", "");
+    let along = (1..=12).map(|i| (i as f32 * -0.25, i as f32 * -0.05));
+    let up = (1..=8).map(|i| (-3.0, -0.6 - i as f32 * 0.125));
+    let points: Vec<(f32, f32)> = along.chain(up).collect();
+    let befores = slides(&mut phone, 9, &points);
+    assert_eq!(befores[11], "one two three four five ");
+    assert_eq!(befores[19], "one two three ");
+}
+
+#[test]
+fn late_and_uneven_answers_never_move_the_cursor_during_a_drag() {
+    let wrapped = "some words that wrap ".repeat(40);
+    let lines = "a line of it\n\n".repeat(40);
+    for text in [wrapped, lines] {
+        let (before, after) = text.split_at(300);
+        let mut phone = with_lines(5, before, after);
+        for (i, by) in [-1, 1, -3, 2, -1, -5, 4, 3]
+            .into_iter()
+            .cycle()
+            .take(600)
+            .enumerate()
+        {
+            phone.lag = UNEVEN[i % UNEVEN.len()];
+            assert_eq!(phone.moves(by), by, "move {i}");
+        }
+        phone.wait();
+        assert_eq!((&*phone.before, &*phone.after), (before, after));
+        let (shown, rest) = phone.sides();
+        assert!(before.ends_with(&shown) && after.starts_with(&rest));
+        assert_eq!(phone.news, []);
+    }
 }
 
 #[test]

@@ -117,6 +117,8 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
     around the cursor, and one from before 2026-12-31 says it of the cursor's line only. A drag stays in that line until
     that Pi is reloaded.
   - Up and Down are never pressed for it: they can swap the prompt for an earlier one.
+  - Only a finger going more up or down than sideways changes rows: a thumb's arc drifts enough to cross one. Apple's
+    keyboard leaves that to the app, and Hordex decides it itself (ticket 215).
   - A shell and any other program get no drag: they don't say what their text is, so the keyboard has none to move in.
 - **A held hardware key repeats** after macOS's delay and at its rate (UIKit sends one press and
   no repeats), as on the desktop.

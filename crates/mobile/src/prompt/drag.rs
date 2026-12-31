@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -6,10 +7,12 @@ use herdr_frontend::state::typing::units;
 
 /// A finger that drags the cursor from the space bar. iOS says how far it has gone, not past which
 /// characters.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Drag {
     /// Where the finger was, or would have been, with the cursor where it is.
     from: (f32, f32),
+    /// Its last stretch, about a row's height long.
+    path: VecDeque<(f32, f32)>,
     cell: (f32, f32),
     /// The most characters in a row.
     width: u16,
@@ -17,8 +20,12 @@ pub struct Drag {
 
 impl Drag {
     pub fn new(at: (f32, f32), cell: (f32, f32), width: u16) -> Option<Drag> {
-        let from = at;
-        (cell.0 > 0.0 && cell.1 > 0.0).then_some(Drag { from, cell, width })
+        (cell.0 > 0.0 && cell.1 > 0.0).then(|| Drag {
+            from: at,
+            path: [at].into(),
+            cell,
+            width,
+        })
     }
 
     /// Where in `text` the cursor goes from `cursor`. At an edge the finger drags on nothing, so
@@ -36,6 +43,10 @@ impl Drag {
         let row = row.unwrap_or_default();
         let col = cursor - rows[row].start;
 
+        // A thumb swings in an arc, so what it drifts up or down on its way along isn't meant.
+        if self.goes_along(at) {
+            self.from.1 = at.1;
+        }
         let gone = |from: f32, at: f32, cell: f32| ((at - from) / cell).round() as isize;
         let down = row as isize + gone(self.from.1, at.1, self.cell.1);
         let along = col as isize + gone(self.from.0, at.0, self.cell.0);
@@ -55,6 +66,16 @@ impl Drag {
         }
         let to = rows[new_row].start + new_col;
         characters[..to].iter().map(|c| units(c)).sum()
+    }
+
+    fn goes_along(&mut self, at: (f32, f32)) -> bool {
+        self.path.push_back(at);
+        let far = |from: (f32, f32)| (at.0 - from.0).hypot(at.1 - from.1) >= self.cell.1;
+        while self.path.len() > 2 && far(self.path[1]) {
+            self.path.pop_front();
+        }
+        let from = self.path[0];
+        (at.0 - from.0).abs() >= (at.1 - from.1).abs()
     }
 }
 

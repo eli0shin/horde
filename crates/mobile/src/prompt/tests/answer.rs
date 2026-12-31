@@ -103,9 +103,16 @@ fn apples_keyboard_drags_the_cursor_through_the_lines_of_an_answer() {
     new_line(&mut phone);
     phone.types("then go");
     let width = width(&phone.horde.rt);
-    let points = [(-2.0, 0.0), (-2.0, -1.0), (-2.0, 0.0), (-9.0, -1.0)];
+    let points = [
+        (-2.0, 0.0),
+        (-2.0, -1.0),
+        (-2.0, 0.0),
+        (-2.0, -1.0),
+        (-9.0, -1.0),
+    ];
     let befores = slides(&mut phone, width, &points);
-    assert_eq!(befores, ["merge it\nthen ", "merge", "merge it\nthen ", ""]);
+    let lower = "merge it\nthen ";
+    assert_eq!(befores, [lower, "merge", lower, "merge", ""]);
     phone.types("so ");
     assert_eq!(answer(&phone), "so merge it\nthen go");
 }
