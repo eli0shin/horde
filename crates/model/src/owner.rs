@@ -13,7 +13,6 @@ pub(crate) struct Owner {
     pub(crate) claims: BTreeMap<String, Claim>,
     pub(crate) asked: BTreeMap<(String, &'static str), Option<String>>,
     pub(crate) away: bool,
-    pub(crate) no_pictures: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,10 +29,6 @@ impl Model {
 
     pub fn window_id(&self) -> &str {
         &self.owner.id
-    }
-
-    pub fn set_no_pictures(&mut self) {
-        self.owner.no_pictures = true;
     }
 
     pub fn set_away(&mut self, away: bool) {
@@ -114,9 +109,6 @@ impl Model {
             let Some((_, list)) = labels.and_then(labels::open_picture) else {
                 continue;
             };
-            if self.owner.no_pictures {
-                continue;
-            }
             let list = list.to_owned();
             self.open_pictures(machine_of(&address).map(str::to_owned), &list, fx);
         }

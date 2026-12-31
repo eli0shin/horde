@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
 
 public final class MainActivity extends Activity {
@@ -20,7 +21,10 @@ public final class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         picker = new Picker(this, saved);
         view = new HordeView(this, picker);
-        setContentView(view);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(view);
+        root.addView(view.close);
+        setContentView(root);
         view.requestFocus();
         networks = new Networks(this);
         // The on-screen keyboard takes Back at the default priority while it's up.

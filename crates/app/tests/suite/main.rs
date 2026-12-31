@@ -28,6 +28,7 @@ mod look;
 mod machines;
 mod migrate;
 mod mobile_input;
+mod mobile_pictures;
 mod mobile_questions;
 mod multi_viewer;
 mod no_animations;

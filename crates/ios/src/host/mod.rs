@@ -1,3 +1,4 @@
+mod close;
 mod loupe;
 mod path;
 mod send;

@@ -50,6 +50,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private final Runnable timer = this::nativeWake;
     private final Activity activity;
     private final Picker picker;
+    final CloseButton close;
     private boolean frameScheduled;
     private boolean keyboardShown;
     final SettingsScreens settings;
@@ -60,6 +61,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
         super(context);
         activity = context;
         this.picker = picker;
+        close = new CloseButton(context, this::nativeClosePressed);
         settings = new SettingsScreens(context);
         setFocusable(true);
         setFocusableInTouchMode(true);
@@ -87,6 +89,10 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
 
     void backPressed() {
         nativeBackPressed();
+    }
+
+    void showCloseButton(boolean shown) {
+        close.setVisibility(shown ? VISIBLE : GONE);
     }
 
     void windowFocused(boolean focused) {
@@ -438,6 +444,7 @@ final class HordeView extends SurfaceView implements SurfaceHolder.Callback, Cho
     private native void nativeInsets(int[] bars, int[] corners, int keyboard, float density);
     private native void nativeConfiguration(boolean dark, boolean hardwareKeyboard, int longPressMs);
     private native void nativeBackPressed();
+    private native void nativeClosePressed();
     private native void nativeFocus(boolean focused);
     private native void nativeTouch(int phase, int pointer, float x, float y, long timeMs, boolean sampleEnds);
     private native void nativeFlung(float velocity);
