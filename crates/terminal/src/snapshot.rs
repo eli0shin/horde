@@ -14,6 +14,12 @@ impl Rgb {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionEnd {
+    First,
+    Last,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub generation: u64,
@@ -26,6 +32,8 @@ pub struct Snapshot {
     pub below: Vec<Arc<Row>>,
     pub nudge: f32,
     pub scrolled: u64,
+    /// The end of the selection a drag is moving, once it's off the cell the drag is anchored at.
+    pub moving: Option<SelectionEnd>,
     pub dirty: Dirty,
     pub cursor: Cursor,
     pub colors: Colors,

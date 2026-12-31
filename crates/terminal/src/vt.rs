@@ -771,6 +771,7 @@ impl Vt {
                 below,
                 nudge: smooth.nudge,
                 scrolled: smooth.scrolled,
+                moving: self.moving_end(),
                 dirty: if full {
                     Dirty::Full
                 } else if rebuilt {
