@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.33.0
+
+### Minor Changes
+
+- [#353](https://github.com/eli0shin/horde/pull/353) [`4f8d360`](https://github.com/eli0shin/horde/commit/4f8d360fefb9ebb610a511cd2ea8f29c5179ea88) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone and iPad, dragging either end of a selection shows iOS's magnifier over the finger, and the menu with Copy and Paste has more room at its sides
+
 ## 0.32.2
 
 ### Patch Changes
