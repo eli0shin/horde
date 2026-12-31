@@ -109,7 +109,6 @@ impl State {
         self.sent_failures(address, failed);
     }
 
-    /// The send a toast is about, while it can still be stopped.
     pub(crate) fn send_shown_by(&self, toast: u64) -> Option<u64> {
         let mut batches = self.sends.batches.iter();
         batches

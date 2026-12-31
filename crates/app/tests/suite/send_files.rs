@@ -224,8 +224,12 @@ fn a_terminal_on_this_computer_gets_its_paths_with_nothing_sent() {
 const WAIT: Duration = Duration::from_secs(60);
 
 fn live(core: &IsolatedCore) -> Live {
+    live_waking(core, || {})
+}
+
+fn live_waking(core: &IsolatedCore, wake: impl Fn() + Send + Sync + 'static) -> Live {
     let mut link = Live::new(core.transport());
-    link.start(Arc::new(|| {}));
+    link.start(Arc::new(wake));
     let deadline = Instant::now() + WAIT;
     loop {
         let mut news = Vec::new();
@@ -509,4 +513,56 @@ fn a_stopped_send_keeps_what_came_and_says_which_files_came_whole() {
     );
     assert!(long.starts_with(&part));
     assert!(!landed.with_file_name("after.txt").exists());
+}
+
+#[test]
+fn a_piece_that_fails_after_stop_is_no_failure() {
+    let Some(core) = IsolatedCore::new() else {
+        return;
+    };
+    let conn = Connection::open(&core.transport(), &ConnectOptions::default()).expect("connect");
+    let terminal = shell(&conn, None);
+    let pipe = core.folder().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let landed = Arc::new(std::sync::OnceLock::<PathBuf>::new());
+    let (blocked, blocks) = std::sync::mpsc::channel();
+    // Between two pieces the file becomes a pipe, so the next piece waits there for a reader.
+    let mut link = live_waking(&core, {
+        let landed = landed.clone();
+        move || {
+            let sender = std::thread::current().name() == Some("hc-put");
+            if let Some(landed) = landed.get().filter(|p| sender && p.exists())
+                && std::fs::rename(&pipe, landed).is_ok()
+            {
+                let _ = blocked.send(());
+            }
+        }
+    });
+    let upload = |name: &str, size: usize| Upload::Bytes {
+        name: name.into(),
+        data: pattern(size).into(),
+    };
+    let (_, paths, _) = put(&mut link, &terminal, vec![upload("small.txt", 5)]);
+    let long = PathBuf::from(&paths[0]).with_file_name("long.mov");
+    landed.set(long.clone()).unwrap();
+    link.put(1, &terminal, vec![upload("long.mov", 1 << 20)]);
+    blocks.recv_timeout(WAIT).expect("the first piece landed");
+    let mut reader = std::fs::File::open(&long).unwrap();
+    link.stop_put(1);
+    std::fs::remove_file(&long).unwrap();
+    std::io::copy(&mut reader, &mut std::io::sink()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let mut news = Vec::new();
+        link.poll(&mut news);
+        if let Some(News::Put { paths, failed, .. }) =
+            news.into_iter().find(|n| matches!(n, News::Put { .. }))
+        {
+            assert_eq!((paths, failed), (vec![], vec![]));
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out stopping");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

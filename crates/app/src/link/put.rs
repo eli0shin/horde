@@ -15,7 +15,6 @@ const PIECE: usize = 256 << 10;
 
 const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Adds its input to the file and says how big that made it.
 const APPEND: &str = r#"cat >> "$1" && wc -c < "$1""#;
 
 pub fn send(
@@ -57,6 +56,7 @@ pub fn send(
         match landed {
             Ok(Some(path)) => paths.push(path),
             Ok(None) => {}
+            Err(_) if stop.load(Ordering::Relaxed) => {}
             Err(why) => failed.push(PutFailed { name, why }),
         }
     }
@@ -135,9 +135,8 @@ impl Body<'_> {
     }
 }
 
-/// Puts the file's first piece beside the terminal, where a program on that machine adds the others
-/// to it. herdr-core's own pieces take 8 MB at most, and it drops them when the last one never comes.
-/// `None` when it was stopped before all of it was there.
+/// herdr-core's own pieces take 8 MB at most, and it drops them when the last one never comes, so a
+/// program on the terminal's machine adds them here.
 fn land(
     connection: &Connection,
     address: &str,
@@ -192,6 +191,7 @@ fn land(
         });
         match added {
             Ok(so_far) => offset = so_far,
+            Err(_) if stop.load(Ordering::Relaxed) => return Ok(None),
             Err(why) => {
                 drop(connection.call(run(&["/bin/rm", "-f", "--", &path])));
                 return Err(why);
