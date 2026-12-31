@@ -204,6 +204,37 @@ fn a_picture_opens_fitted_to_the_whole_screen_and_swipes_show_the_others() {
 }
 
 #[test]
+fn a_swipe_goes_past_a_picture_that_is_loading_or_broken() {
+    let mut phone = Phone::new(PHONE, PHONE_SAFE, 0);
+    let pictures = [
+        ("/tmp/first.png", chart(2000, 500, [122, 162, 247])),
+        ("/tmp/broken.png", b"not a picture".to_vec()),
+        ("/tmp/last.png", chart(1200, 900, [247, 118, 142])),
+    ];
+    let (left, right) = ((-120.0, 0.0), (120.0, 0.0));
+    let middle = (PHONE.0 / 2.0, PHONE.1 / 2.0);
+    open_pictures(&phone.fake, "t1", "broken", 1, &pictures);
+    phone.settle();
+    assert!(phone.on_screen("picture-note").is_some(), "it says why");
+    phone.drag(middle, left);
+    assert_eq!(phone.shown(), "/tmp/last.png");
+    phone.drag(middle, right);
+    phone.drag(middle, right);
+    assert_eq!(phone.shown(), "/tmp/first.png");
+    phone.rt.update(|s, tx| s.close_picture(tx));
+
+    phone.fake.core().hold_files = true;
+    open_pictures(&phone.fake, "t1", "loading", 0, &pictures);
+    phone.settle();
+    phone.fake.release_next_file();
+    phone.settle();
+    assert_eq!(phone.shown(), "/tmp/first.png");
+    assert!(phone.on_screen("picture-image").is_none(), "still loading");
+    phone.drag(middle, left);
+    assert_eq!(phone.shown(), "/tmp/broken.png");
+}
+
+#[test]
 fn a_tap_a_short_or_upright_drag_and_a_held_finger_leave_the_picture_as_it_is() {
     let mut phone = Phone::showing(PHONE, PHONE_SAFE, 0);
     let before = phone.picture();

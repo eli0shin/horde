@@ -49,7 +49,7 @@ impl Viewer {
     }
 
     fn zoomed(&self) -> bool {
-        self.zoom.scale() > self.fit.get() * 1.01
+        !self.zoom.fitted() && self.zoom.scale() > self.fit.get() * 1.01
     }
 }
 
