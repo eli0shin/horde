@@ -350,7 +350,7 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
         return None;
     }
     let ends = s.mobile_selection_ends(pane);
-    let held = mobile.handle.map(|(which, _)| which);
+    let held = s.mobile_held(pane);
     let pane = pane.to_owned();
     let drag = move |s: &mut State, which, d: &rune::Drag, tx: &mut rune::Tx| {
         s.mobile_handle_drag(&pane, which, d, tx)

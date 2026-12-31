@@ -7,8 +7,8 @@ use super::{Attach, State};
 use crate::config::fonts::files::DEFAULT_NAME;
 use crate::config::{Config, SETTINGS};
 use crate::mobile::{
-    Asked, Device, Edit, Ends, Handle, Line, Link, Machine, MachineRow, Mobile, Modifier, Press,
-    Request, machines,
+    Asked, Device, Edit, Ends, Grab, Handle, Line, Link, Machine, MachineRow, Mobile, Modifier,
+    Press, Request, machines,
 };
 use terminal::{MouseAction, MouseButton, MouseEvent, SelectAction, SelectEvent};
 
@@ -16,6 +16,18 @@ use super::TerminalCommand;
 use crate::link::{Offline, Out};
 
 pub const NO_MACHINE: &str = "No machine";
+
+/// The selection's two edges: a row on screen, and the column to the right of the edge.
+fn selected(snap: &terminal::Snapshot) -> Option<[(usize, u16); 2]> {
+    let mut rows = snap
+        .screen
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| row.selection.map(|cols| (i, cols)));
+    let first = rows.next()?;
+    let last = rows.next_back().unwrap_or(first);
+    Some([(first.0, first.1.0), (last.0, last.1.1 + 1)])
+}
 
 impl State {
     pub fn mobile(&self) -> Option<&Mobile> {
@@ -541,14 +553,7 @@ impl State {
         let shown = viewer.pane.as_ref()?;
         let snap = &shown.snapshot;
         let face = self.face(self.scale);
-        let rows: Vec<(usize, (u16, u16))> = snap
-            .screen
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| r.selection.map(|cols| (i, cols)))
-            .collect();
-        let (first, (start_col, _)) = *rows.first()?;
-        let (last, (_, end_col)) = *rows.last()?;
+        let [(first, start_col), (last, end_col)] = selected(snap)?;
         let scale = self.scale;
         let left = shown.padding.left as f32;
         let top = shown.padding.top as f32 + shown.nudge_px(&face);
@@ -559,10 +564,27 @@ impl State {
                 (top + first as f32 * ch) / scale,
             ),
             end: (
-                (left + (f32::from(end_col) + 1.0) * cw) / scale,
+                (left + f32::from(end_col) * cw) / scale,
                 (top + last as f32 * ch) / scale,
             ),
             height: ch / scale,
+        })
+    }
+
+    fn mobile_selected(&self, pane: &str) -> Option<[(u64, u16); 2]> {
+        let address = self.surface_address(pane)?;
+        let snap = &self.viewers.get(&address)?.pane.as_ref()?.snapshot;
+        let above = snap.scrollbar.offset;
+        Some(selected(snap)?.map(|(row, col)| (above + row as u64, col)))
+    }
+
+    pub fn mobile_held(&self, pane: &str) -> Option<Handle> {
+        let grab = self.mobile.as_ref()?.grab?;
+        let [start, _] = self.mobile_selected(pane)?;
+        Some(if grab.fixed <= start {
+            Handle::End
+        } else {
+            Handle::Start
         })
     }
 
@@ -574,37 +596,41 @@ impl State {
         tx: &mut rune::Tx,
     ) {
         let let_go = !matches!(d.phase, rune::Phase::Down | rune::Phase::Move);
-        let Some(held) = self.mobile.as_mut().map(|mobile| match let_go {
-            true => mobile.handle.take(),
-            false => mobile.handle,
+        let Some(grab) = self.mobile.as_mut().map(|mobile| match let_go {
+            true => mobile.grab.take(),
+            false => mobile.grab,
         }) else {
             return;
         };
         let Some(address) = self.surface_address(pane) else {
             return;
         };
-        let Some(ends) = self.mobile_selection_ends(pane) else {
+        let (Some(ends), Some([start, end])) =
+            (self.mobile_selection_ends(pane), self.mobile_selected(pane))
+        else {
             return;
         };
         let mid = ends.height / 2.0;
-        let (tip, anchor) = match which {
+        let (tip, anchor, fixed) = match which {
             Handle::Start => (
                 (ends.start.0, ends.start.1 + mid),
                 (ends.end.0 - 0.5, ends.end.1 + mid),
+                end,
             ),
             Handle::End => (
                 (ends.end.0, ends.end.1 + mid),
                 (ends.start.0 + 0.5, ends.start.1 + mid),
+                start,
             ),
         };
-        let from = match (d.phase, held) {
+        let from = match (d.phase, grab) {
             (rune::Phase::Down, _) => {
                 if let Some(mobile) = self.mobile.as_mut() {
-                    mobile.handle = Some((which, tip));
+                    mobile.grab = Some(Grab { from: tip, fixed });
                 }
                 tip
             }
-            (_, Some((_, from))) => from,
+            (_, Some(grab)) => grab.from,
             (_, None) => return,
         };
         let finger = (from.0 + d.dx, from.1 + d.dy);
@@ -690,7 +716,7 @@ impl State {
     fn mobile_end_selection(&mut self) {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.selection = None;
-            mobile.handle = None;
+            mobile.grab = None;
         }
     }
 

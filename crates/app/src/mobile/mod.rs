@@ -43,6 +43,14 @@ pub enum Edit {
     More,
 }
 
+/// An end of a terminal's selection, dragged. It can go past the other, which stays at `fixed`: a row
+/// of the scrollback, and the column its edge is at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grab {
+    pub from: (f32, f32),
+    pub fixed: (u64, u16),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ends {
     pub start: (f32, f32),
@@ -270,7 +278,7 @@ pub struct Mobile {
     pub flung: Option<f32>,
     pub tapped_link: Option<String>,
     pub selection: Option<String>,
-    pub handle: Option<(Handle, (f32, f32))>,
+    pub grab: Option<Grab>,
     pub swipe: Swipe,
     pub tab_touch: Option<TabTouch>,
     pub strip_coast: Option<StripCoast>,
@@ -402,7 +410,7 @@ impl Mobile {
             flung: None,
             tapped_link: None,
             selection: None,
-            handle: None,
+            grab: None,
             swipe: Swipe::Pending,
             tab_touch: None,
             strip_coast: None,

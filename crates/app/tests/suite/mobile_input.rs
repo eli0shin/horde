@@ -649,15 +649,15 @@ fn a_selections_end_is_held_only_while_a_finger_drags_it() {
         let bar = format!("{key}-bar");
         for last in [TouchPhase::Ended, TouchPhase::Cancelled] {
             let (x, y) = rt.find(key).unwrap();
-            let x = x + outer;
+            let (x, to) = (x + outer, x + 3.0 * outer);
             touch_now(&mut rt, 2, TouchPhase::Started, x, y);
             frames(&mut rt, 2);
             assert_eq!(held_end(&rt), Some(placed(&rt, &bar)), "{key}: held");
-            touch_now(&mut rt, 2, TouchPhase::Moved, x + 30.0, y);
+            touch_now(&mut rt, 2, TouchPhase::Moved, to, y);
             rt.state.settle();
             frames(&mut rt, 2);
             assert_eq!(held_end(&rt), Some(placed(&rt, &bar)), "{key}: dragged");
-            touch_now(&mut rt, 2, last, x + 30.0, y);
+            touch_now(&mut rt, 2, last, to, y);
             frames(&mut rt, 2);
             assert_eq!(held_end(&rt), None, "{key}: {last:?}");
         }
@@ -668,7 +668,7 @@ fn a_selections_end_is_held_only_while_a_finger_drags_it() {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     frames(&mut rt, 2);
-    assert!(rt.state.mobile().unwrap().handle.is_some());
+    assert!(rt.state.mobile().unwrap().grab.is_some());
     assert_eq!(held_end(&rt), None, "the iPad's pointer");
     rt.pointer_up(x, y);
     rt.state.mobile_finger(true);
@@ -685,10 +685,85 @@ fn a_selections_end_is_held_only_while_a_finger_drags_it() {
     frames(&mut rt, 2);
     assert_eq!(held_end(&rt), None);
     assert_eq!(
-        rt.state.mobile().unwrap().handle,
+        rt.state.mobile().unwrap().grab,
         None,
         "let go once the program cleared the selection"
     );
+}
+
+/// Drags the end at `key` past the other, `rows` down and `cols` across, in a finger's small steps.
+/// The last character stays selected until the finger is 0.6 of a cell past it.
+fn drag_past(key: &str, outer: f32, rows: f32, cols: f32) {
+    let fake = fixtures::demo_core();
+    let text = "hello world ".repeat(400).into_bytes();
+    fake.core().screens.insert("t1".into(), text);
+    let what = format!("{key} by {rows}, {cols}");
+    let (mut rt, _, _) = runtime_on(&format!("past{outer}{rows}"), PAD, fake);
+    let pane = placed(&rt, "pane-pn-1");
+    let at = (pane[0] + pane[2] / 2.0, pane[1] + pane[3] / 2.0);
+    touch_now(&mut rt, 1, TouchPhase::Started, at.0, at.1);
+    hold(&mut rt, 0.8);
+    touch_now(&mut rt, 1, TouchPhase::Ended, at.0, at.1);
+    rt.state.settle();
+    frames(&mut rt, 3);
+    let (cell, row) = rt.state.face(2.0).cell_pt();
+    let bars = |rt: &Runtime<State>| {
+        ["start", "end"].map(|end| placed(rt, &format!("mobile-handle-{end}-bar")))
+    };
+    let [start, end] = bars(&rt);
+    let (moving, still) = if key == "mobile-handle-start" {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let (x, y) = rt.find(key).unwrap();
+    let x = x + outer;
+    touch_now(&mut rt, 2, TouchPhase::Started, x, y);
+    frames(&mut rt, 2);
+    assert_eq!(held_end(&rt), Some(moving), "{what}: held");
+    for i in 1..=40 {
+        let by = (cols * cell * i as f32 / 40.0, rows * row * i as f32 / 40.0);
+        touch_now(&mut rt, 2, TouchPhase::Moved, x + by.0, y + by.1);
+        rt.state.settle();
+        frames(&mut rt, 2);
+        let held = held_end(&rt).unwrap_or_else(|| panic!("{what}: held at step {i}"));
+        let finger = (moving[0] + by.0, moving[1] + by.1);
+        assert!(
+            (held[0] - finger.0).abs() <= 1.6 * cell + 1.0
+                && (held[1] - finger.1).abs() <= row + 1.0,
+            "{what}: {held:?} under the finger at {finger:?}, step {i}"
+        );
+    }
+    let [start, end] = bars(&rt);
+    let (moved, stayed) = if key == "mobile-handle-start" {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    assert_eq!(held_end(&rt), Some(moved), "{what}: past the other");
+    assert!(
+        (stayed[0] - still[0]).abs() < 1.0,
+        "{what}: {still:?} -> {stayed:?}"
+    );
+    assert!(
+        (stayed[1] - still[1]).abs() < 1.0,
+        "{what}: {still:?} -> {stayed:?}"
+    );
+    touch_now(&mut rt, 2, TouchPhase::Ended, x, y);
+    frames(&mut rt, 2);
+    assert_eq!(held_end(&rt), None, "{what}: let go");
+}
+
+#[test]
+fn the_start_dragged_past_the_end_stays_held() {
+    drag_past("mobile-handle-start", -12.0, 0.0, 12.0);
+    drag_past("mobile-handle-start", -12.0, 3.0, 2.0);
+}
+
+#[test]
+fn the_end_dragged_past_the_start_stays_held() {
+    drag_past("mobile-handle-end", 12.0, 0.0, -12.0);
+    drag_past("mobile-handle-end", 12.0, -3.0, -2.0);
 }
 
 #[cfg(unix)]
