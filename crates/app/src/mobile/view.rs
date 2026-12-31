@@ -350,6 +350,7 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
         return None;
     }
     let ends = s.mobile_selection_ends(pane);
+    let held = mobile.handle.map(|(which, _)| which);
     let pane = pane.to_owned();
     let drag = move |s: &mut State, which, d: &rune::Drag, tx: &mut rune::Tx| {
         s.mobile_handle_drag(&pane, which, d, tx)
@@ -358,6 +359,7 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
     Some(edit_layer(
         s,
         ends,
+        held,
         w,
         drag,
         &[
@@ -370,9 +372,13 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
     ))
 }
 
+/// The text at the end a finger is dragging, which iOS's magnifier follows.
+pub const HELD_END: &str = "mobile-held-end";
+
 pub fn edit_layer(
     s: &State,
     ends: Option<super::Ends>,
+    held: Option<super::Handle>,
     w: f32,
     drag: impl Fn(&mut State, super::Handle, &rune::Drag, &mut rune::Tx) + Clone + 'static,
     items: &[(&str, &str, super::Edit)],
@@ -383,6 +389,7 @@ pub fn edit_layer(
     use super::Handle;
     const KNOB: f32 = 10.0;
     const HIT: f32 = 36.0;
+    let held = held.filter(|_| s.mobile().is_some_and(|mobile| mobile.finger));
     let handle = |which: Handle, (x, y): (f32, f32), h: f32| {
         let drag = drag.clone();
         let name = if which == Handle::Start {
@@ -394,7 +401,8 @@ pub fn edit_layer(
         let bar = el()
             .key(format!("mobile-handle-{name}-bar"))
             .size(2.0, h)
-            .fill(blue());
+            .fill(blue())
+            .children((held == Some(which)).then(|| el().key(HELD_END).w_full().h_full()));
         let (top, column) = match which {
             Handle::Start => (y - KNOB, rune::col().items_center().child(knob).child(bar)),
             Handle::End => (y, rune::col().items_center().child(bar).child(knob)),
@@ -407,24 +415,28 @@ pub fn edit_layer(
             .on_drag(move |s: &mut State, d, tx| drag(s, which, d, tx))
             .child(column)
     };
+    const ITEM_PAD: f32 = 14.0;
+    const SEP: f32 = 1.0;
+    let font = s.ui_font(15.0, 400.0);
     let menu_fill = crate::view::sidebar::hex("#3A3A3C");
     let line = crate::view::sidebar::hex("#545458");
     let item = |key: &str, label: &str, which: super::Edit| {
         let edit = edit.clone();
         el().key(key.to_owned())
             .h(38.0)
-            .px(14.0)
+            .px(ITEM_PAD)
             .center()
             .label(label.to_owned())
             .on_press_tx(move |s: &mut State, tx| edit(s, which, tx))
-            .child(
-                text(label.to_owned())
-                    .font(s.ui_font(15.0, 400.0))
-                    .color(rune::Color::WHITE),
-            )
+            .child(text(label.to_owned()).font(font).color(rune::Color::WHITE))
     };
-    let sep = || el().size(1.0, 22.0).fill(line);
-    let menu_w = 75.0 * items.len() as f32;
+    let sep = || el().size(SEP, 22.0).fill(line);
+    let end_pad = rune::text::advance(" ", font);
+    let words: f32 = items
+        .iter()
+        .map(|(_, label, _)| rune::text::advance(label, font).ceil() + 2.0 * ITEM_PAD)
+        .sum();
+    let menu_w = words + SEP * items.len().saturating_sub(1) as f32 + 2.0 * end_pad;
     let (menu_x, menu_y) = match ends {
         Some(e) => {
             let mid = (e.start.0 + e.end.0) / 2.0;

@@ -542,6 +542,138 @@ fn a_long_press_selects_with_handles_and_the_edit_menu_copies() {
     assert!(rt.find("mobile-edit-menu").is_none());
 }
 
+/// The edit menu's buttons keep 14 points at each side of their words, a line between two, and the
+/// menu's ends a space's width more.
+pub(crate) fn edit_menu_has_room(rt: &Runtime<State>, words: &[&str], what: &str) {
+    let menu = rt.presented("mobile-edit-menu").expect(what).0;
+    let shown: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("mobile-edit-menu/") && e.text.is_some())
+        .collect();
+    let texts: Vec<_> = shown.iter().filter_map(|e| e.text.as_deref()).collect();
+    assert_eq!(texts, words, "{what}");
+    let space = rune::text::advance(" ", rt.state.ui_font(15.0, 400.0));
+    assert!(space > 3.0, "{what}: {space}");
+    let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+    let left = shown[0].rect[0] - menu[0];
+    let last = shown[shown.len() - 1].rect;
+    let right = menu[0] + menu[2] - last[0] - last[2];
+    assert!(near(left, 14.0 + space), "{what}: {left} at the left");
+    assert!(near(right, 14.0 + space), "{what}: {right} at the right");
+    for pair in shown.windows(2) {
+        let between = pair[1].rect[0] - pair[0].rect[0] - pair[0].rect[2];
+        assert!(near(between, 29.0), "{what}: {between} between two");
+    }
+    let (w, _) = rt.state.view_size();
+    assert!(
+        menu[0] >= 0.0 && menu[0] + menu[2] <= w,
+        "{what}: {menu:?} on the screen"
+    );
+}
+
+#[test]
+fn the_edit_menu_has_a_spaces_room_at_its_ends_at_every_zoom_and_edge() {
+    let words = || {
+        let fake = fixtures::demo_core();
+        let text = "hello world ".repeat(4000).into_bytes();
+        fake.core().screens.insert("t1".into(), text);
+        fake
+    };
+    for (name, size) in [("menu-room", PAD), ("menu-room-duo", (951.0, 669.0))] {
+        for steps in [-5, 0, 3] {
+            let (mut rt, _, _) = runtime_on(&format!("{name}{steps}"), size, words());
+            rt.update(|s, _| s.zoom_by(steps));
+            hide_sidebar(&mut rt);
+            let pane = rt.presented("pane-pn-1").unwrap().0;
+            for x in [10.0, pane[2] / 2.0, pane[2] - 20.0] {
+                let at = (pane[0] + x, pane[1] + pane[3] / 2.0);
+                touch_now(&mut rt, 1, TouchPhase::Started, at.0, at.1);
+                hold(&mut rt, 0.8);
+                touch_now(&mut rt, 1, TouchPhase::Ended, at.0, at.1);
+                rt.state.settle();
+                frames(&mut rt, 3);
+                let what = format!("{name} at {}, {x}", rt.state.zoom());
+                edit_menu_has_room(&rt, &["Copy", "Paste", "Select All", "More…"], &what);
+                rt.update(|s, tx| s.mobile_back(tx));
+                frames(&mut rt, 3);
+            }
+        }
+    }
+}
+
+pub(crate) fn held_end(rt: &Runtime<State>) -> Option<[f32; 4]> {
+    rt.presented(herdr_frontend::mobile::view::HELD_END)
+        .map(|(rect, _)| rect)
+}
+
+#[test]
+fn a_selections_end_is_held_only_while_a_finger_drags_it() {
+    let words = || {
+        let fake = fixtures::demo_core();
+        let text = "hello world ".repeat(400).into_bytes();
+        fake.core().screens.insert("t1".into(), text);
+        fake
+    };
+    let (mut rt, fake, _) = runtime_on("held", PAD, words());
+    let pane = rt.presented("pane-pn-1").unwrap().0;
+    let at = (pane[0] + pane[2] / 2.0, pane[1] + pane[3] / 3.0);
+    let select = |rt: &mut Runtime<State>| {
+        touch_now(rt, 1, TouchPhase::Started, at.0, at.1);
+        hold(rt, 0.8);
+        touch_now(rt, 1, TouchPhase::Ended, at.0, at.1);
+        rt.state.settle();
+        frames(rt, 3);
+    };
+    select(&mut rt);
+    assert_eq!(held_end(&rt), None, "a long press");
+    // Each on its outer side: a short selection's handles overlap.
+    for (key, outer) in [("mobile-handle-start", -12.0), ("mobile-handle-end", 12.0)] {
+        let bar = format!("{key}-bar");
+        for last in [TouchPhase::Ended, TouchPhase::Cancelled] {
+            let (x, y) = rt.find(key).unwrap();
+            let x = x + outer;
+            touch_now(&mut rt, 2, TouchPhase::Started, x, y);
+            frames(&mut rt, 2);
+            assert_eq!(held_end(&rt), Some(placed(&rt, &bar)), "{key}: held");
+            touch_now(&mut rt, 2, TouchPhase::Moved, x + 30.0, y);
+            rt.state.settle();
+            frames(&mut rt, 2);
+            assert_eq!(held_end(&rt), Some(placed(&rt, &bar)), "{key}: dragged");
+            touch_now(&mut rt, 2, last, x + 30.0, y);
+            frames(&mut rt, 2);
+            assert_eq!(held_end(&rt), None, "{key}: {last:?}");
+        }
+    }
+
+    let (x, y) = rt.find("mobile-handle-end").unwrap();
+    rt.state.mobile_finger(false);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    frames(&mut rt, 2);
+    assert!(rt.state.mobile().unwrap().handle.is_some());
+    assert_eq!(held_end(&rt), None, "the iPad's pointer");
+    rt.pointer_up(x, y);
+    rt.state.mobile_finger(true);
+
+    let (x, y) = rt.find("mobile-handle-end").unwrap();
+    touch_now(&mut rt, 2, TouchPhase::Started, x, y);
+    frames(&mut rt, 2);
+    assert!(held_end(&rt).is_some());
+    fake.output("t1", b"\x1bcgone");
+    rt.state.settle();
+    frames(&mut rt, 3);
+    assert_eq!(rt.state.mobile_selection_ends("pn-1"), None);
+    touch_now(&mut rt, 2, TouchPhase::Ended, x, y);
+    frames(&mut rt, 2);
+    assert_eq!(held_end(&rt), None);
+    assert_eq!(
+        rt.state.mobile().unwrap().handle,
+        None,
+        "let go once the program cleared the selection"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn letting_the_core_go_never_waits_for_a_connect_under_way() {

@@ -1,3 +1,4 @@
+mod loupe;
 mod path;
 mod send;
 mod settings;

@@ -354,7 +354,7 @@ fn marks(s: &State) -> Marks {
 }
 
 fn touch_layer(s: &State, spots: &Rc<Vec<Spot>>, cx: &Cx<State>) -> Option<El> {
-    s.reader_touch()?;
+    let held = s.reader_touch()?.held();
     let reader = cx.window_layout("reader")?;
     let at = |key: &str| {
         cx.window_layout(key)
@@ -387,6 +387,7 @@ fn touch_layer(s: &State, spots: &Rc<Vec<Spot>>, cx: &Cx<State>) -> Option<El> {
     Some(crate::mobile::view::edit_layer(
         s,
         ends,
+        held,
         reader[2],
         drag,
         &[

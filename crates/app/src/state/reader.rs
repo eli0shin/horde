@@ -386,6 +386,10 @@ impl Touch {
             kind: Visual::Chars,
         }
     }
+
+    pub fn held(&self) -> Option<Handle> {
+        self.grab.map(|(which, _)| which)
+    }
 }
 
 pub struct Copying {

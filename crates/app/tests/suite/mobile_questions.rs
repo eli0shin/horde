@@ -979,6 +979,41 @@ fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_conte
 }
 
 #[test]
+fn on_iphone_and_ipad_the_edit_menu_has_a_spaces_room_at_its_ends_and_a_dragged_end_is_held() {
+    use crate::mobile_input::{edit_menu_has_room, held_end};
+    for (name, size, safe) in [
+        ("room-phone", PHONE, PHONE_SAFE),
+        ("room-pad", PAD, PAD_SAFE),
+    ] {
+        for steps in [-3, 0, 3] {
+            let (mut rt, _fake) = runtime(&format!("{name}{steps}"), size, safe);
+            rt.update(|s, _| s.zoom_by(steps));
+            rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+            frames(&mut rt, 10);
+            let what = format!("{name} at {}", rt.state.zoom());
+            let (cell, line) = rt.state.face(2.0).cell_pt();
+            let first = first_paragraph(&rt);
+            for cells in [2.5, 20.5] {
+                long_press(&mut rt, (first[0] + cells * cell, first[1] + line / 2.0));
+                edit_menu_has_room(&rt, &["Copy", "Select All"], &what);
+            }
+            assert_eq!(held_end(&rt), None, "{what}: a long press");
+            for (key, outer) in [("mobile-handle-start", -12.0), ("mobile-handle-end", 12.0)] {
+                let (x, y) = rt.find(key).expect(key);
+                let x = x + outer;
+                rt.touch(2, TouchPhase::Started, x, y, 2.0);
+                frames(&mut rt, 1);
+                let bar = rt.presented(&format!("{key}-bar")).map(|(rect, _)| rect);
+                assert!(bar.is_some() && held_end(&rt) == bar, "{what}: {key}");
+                rt.touch(2, TouchPhase::Ended, x, y, 2.5);
+                frames(&mut rt, 2);
+                assert_eq!(held_end(&rt), None, "{what}: {key} let go");
+            }
+        }
+    }
+}
+
+#[test]
 fn on_ipad_copy_mode_a_long_press_and_ctrl_x_leave_the_answer_its_keys() {
     let (mut rt, fake) = runtime("copy-pad", PAD, PAD_SAFE);
     rt.state.mobile_hardware_keyboard(true);

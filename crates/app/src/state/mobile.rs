@@ -573,6 +573,13 @@ impl State {
         d: &rune::Drag,
         tx: &mut rune::Tx,
     ) {
+        let let_go = !matches!(d.phase, rune::Phase::Down | rune::Phase::Move);
+        let Some(held) = self.mobile.as_mut().map(|mobile| match let_go {
+            true => mobile.handle.take(),
+            false => mobile.handle,
+        }) else {
+            return;
+        };
         let Some(address) = self.surface_address(pane) else {
             return;
         };
@@ -590,18 +597,15 @@ impl State {
                 (ends.start.0 + 0.5, ends.start.1 + mid),
             ),
         };
-        let Some(mobile) = self.mobile.as_mut() else {
-            return;
-        };
-        let from = match d.phase {
-            rune::Phase::Down => {
-                mobile.handle = Some((which, tip));
+        let from = match (d.phase, held) {
+            (rune::Phase::Down, _) => {
+                if let Some(mobile) = self.mobile.as_mut() {
+                    mobile.handle = Some((which, tip));
+                }
                 tip
             }
-            _ => match mobile.handle {
-                Some((_, from)) => from,
-                None => return,
-            },
+            (_, Some((_, from))) => from,
+            (_, None) => return,
         };
         let finger = (from.0 + d.dx, from.1 + d.dy);
         let (fx, fy) = self.grid_px(&address, finger.0, finger.1);
@@ -627,9 +631,6 @@ impl State {
                 viewer
                     .terminal
                     .select(SelectEvent::new(SelectAction::Release, fx, fy));
-                if let Some(mobile) = self.mobile.as_mut() {
-                    mobile.handle = None;
-                }
             }
         }
         self.after_input(tx);
