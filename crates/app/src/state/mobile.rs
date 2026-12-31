@@ -638,9 +638,14 @@ impl State {
                 viewer
                     .terminal
                     .select(SelectEvent::new(SelectAction::Press, ax, ay));
-                viewer
-                    .terminal
-                    .select(SelectEvent::new(SelectAction::Drag, fx, fy));
+                let select_seq =
+                    viewer
+                        .terminal
+                        .select(SelectEvent::new(SelectAction::Drag, fx, fy));
+                // The press alone clears the selection.
+                if let Some(mobile) = self.mobile.as_mut() {
+                    mobile.select_seq = select_seq;
+                }
             }
             rune::Phase::Move => {
                 viewer

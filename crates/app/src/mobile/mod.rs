@@ -283,7 +283,8 @@ pub struct Mobile {
     pub selection: Option<String>,
     /// Whether the terminal has shown it.
     pub selected: bool,
-    /// The long press, which the terminal hasn't shown until its snapshot has this.
+    /// The long press or the touch on a handle, which the terminal hasn't shown until its snapshot
+    /// has this.
     pub select_seq: u64,
     pub handle: Option<(Handle, (f32, f32))>,
     pub thumbs: Option<Thumbs>,

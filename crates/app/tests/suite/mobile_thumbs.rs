@@ -195,6 +195,28 @@ fn a_touch_on_a_handle_ends_the_drag() {
     touch_now(&mut rt, 2, TouchPhase::Ended, x + 12.0, y);
 }
 
+/// It sends a press, which clears the selection, and then a drag, which selects again.
+#[test]
+fn a_touched_handle_stays_when_the_terminal_shows_the_press_alone() {
+    let (mut rt, _) = selected("thumbs-press");
+    let (x, y) = rt.find("mobile-handle-end").unwrap();
+    touch_now(&mut rt, 2, TouchPhase::Started, x + 12.0, y);
+    frames(&mut rt, 2);
+    let address = rt.state.model.world().address_of(PANE).unwrap().to_owned();
+    let mut shows = |select_seq: u64| {
+        let viewer = rt.state.viewers.get_mut(&address).unwrap();
+        let snapshot = &mut viewer.pane.as_mut().unwrap().snapshot;
+        snapshot.selected = false;
+        snapshot.select_seq = select_seq;
+        rt.update(|s, tx| {
+            s.pump(tx.clock());
+        });
+        rt.state.mobile().unwrap().selection.is_some()
+    };
+    assert!(shows(3), "the long press was 1 and 2, this one is 3");
+    assert!(!shows(4), "and its drag 4");
+}
+
 #[test]
 fn leaving_the_app_ends_the_drag_and_keeps_the_selection() {
     let (mut rt, _) = selected("thumbs-away");
