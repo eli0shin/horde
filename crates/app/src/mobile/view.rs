@@ -417,26 +417,30 @@ pub fn edit_layer(
     };
     const ITEM_PAD: f32 = 14.0;
     const SEP: f32 = 1.0;
+    const EDGE: f32 = 4.0;
     let font = s.ui_font(15.0, 400.0);
+    let end_pad = rune::text::advance(" ", font);
+    let words: f32 = items
+        .iter()
+        .map(|(_, label, _)| rune::text::advance(label, font).ceil())
+        .sum();
+    let bare = words + SEP * items.len().saturating_sub(1) as f32 + 2.0 * end_pad;
+    let sides = 2.0 * items.len() as f32;
+    let item_pad = ((w - 2.0 * EDGE - bare) / sides).clamp(0.0, ITEM_PAD);
+    let menu_w = bare + sides * item_pad;
     let menu_fill = crate::view::sidebar::hex("#3A3A3C");
     let line = crate::view::sidebar::hex("#545458");
     let item = |key: &str, label: &str, which: super::Edit| {
         let edit = edit.clone();
         el().key(key.to_owned())
             .h(38.0)
-            .px(ITEM_PAD)
+            .px(item_pad)
             .center()
             .label(label.to_owned())
             .on_press_tx(move |s: &mut State, tx| edit(s, which, tx))
             .child(text(label.to_owned()).font(font).color(rune::Color::WHITE))
     };
     let sep = || el().size(SEP, 22.0).fill(line);
-    let end_pad = rune::text::advance(" ", font);
-    let words: f32 = items
-        .iter()
-        .map(|(_, label, _)| rune::text::advance(label, font).ceil() + 2.0 * ITEM_PAD)
-        .sum();
-    let menu_w = words + SEP * items.len().saturating_sub(1) as f32 + 2.0 * end_pad;
     let (menu_x, menu_y) = match ends {
         Some(e) => {
             let mid = (e.start.0 + e.end.0) / 2.0;
@@ -453,8 +457,8 @@ pub fn edit_layer(
     let mut menu = row()
         .key("mobile-edit-menu")
         .absolute(
-            menu_x.clamp(4.0, (w - menu_w - 4.0).max(4.0)),
-            menu_y.max(4.0),
+            menu_x.clamp(EDGE, (w - menu_w - EDGE).max(EDGE)),
+            menu_y.max(EDGE),
         )
         .w(menu_w)
         .h(38.0)

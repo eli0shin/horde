@@ -542,10 +542,11 @@ fn a_long_press_selects_with_handles_and_the_edit_menu_copies() {
     assert!(rt.find("mobile-edit-menu").is_none());
 }
 
-/// The edit menu's buttons keep 14 points at each side of their words, a line between two, and the
-/// menu's ends a space's width more.
-pub(crate) fn edit_menu_has_room(rt: &Runtime<State>, words: &[&str], what: &str) {
+/// The edit menu's buttons keep 14 points at each side of their words, less only where the menu
+/// takes all of `within`, a line between two, and the menu's ends a space's width more.
+pub(crate) fn edit_menu_has_room(rt: &Runtime<State>, within: &str, words: &[&str], what: &str) {
     let menu = rt.presented("mobile-edit-menu").expect(what).0;
+    let within = rt.presented(within).expect(what).0;
     let shown: Vec<_> = rt
         .elements()
         .into_iter()
@@ -559,33 +560,48 @@ pub(crate) fn edit_menu_has_room(rt: &Runtime<State>, words: &[&str], what: &str
     let left = shown[0].rect[0] - menu[0];
     let last = shown[shown.len() - 1].rect;
     let right = menu[0] + menu[2] - last[0] - last[2];
-    assert!(near(left, 14.0 + space), "{what}: {left} at the left");
-    assert!(near(right, 14.0 + space), "{what}: {right} at the right");
+    let side = (shown[1].rect[0] - shown[0].rect[0] - shown[0].rect[2] - 1.0) / 2.0;
+    let full = near(menu[2], within[2] - 8.0);
+    assert!(near(side, 14.0) || full && side < 14.0, "{what}: {side}");
+    assert!(side > 5.0, "{what}: {side}");
+    assert!(near(left, side + space), "{what}: {left} at the left");
+    assert!(near(right, side + space), "{what}: {right} at the right");
     for pair in shown.windows(2) {
         let between = pair[1].rect[0] - pair[0].rect[0] - pair[0].rect[2];
-        assert!(near(between, 29.0), "{what}: {between} between two");
+        assert!(
+            near(between, 2.0 * side + 1.0),
+            "{what}: {between} between two"
+        );
     }
-    let (w, _) = rt.state.view_size();
     assert!(
-        menu[0] >= 0.0 && menu[0] + menu[2] <= w,
-        "{what}: {menu:?} on the screen"
+        menu[0] >= within[0] && menu[0] + menu[2] <= within[0] + within[2],
+        "{what}: {menu:?} in {within:?}"
     );
 }
 
 #[test]
 fn the_edit_menu_has_a_spaces_room_at_its_ends_at_every_zoom_and_edge() {
-    let words = || {
-        let fake = fixtures::demo_core();
-        let text = "hello world ".repeat(4000).into_bytes();
-        fake.core().screens.insert("t1".into(), text);
-        fake
-    };
-    for (name, size) in [("menu-room", PAD), ("menu-room-duo", (951.0, 669.0))] {
-        for steps in [-5, 0, 3] {
-            let (mut rt, _, _) = runtime_on(&format!("{name}{steps}"), size, words());
+    for (name, size) in [
+        ("menu-room", PAD),
+        ("menu-room-duo", DUO_LANDSCAPE),
+        ("menu-room-closed", DUO_CLOSED),
+        ("menu-room-phone", (402.0, 874.0)),
+    ] {
+        for steps in [-5, 0, 2, 3] {
+            let core = fixtures::many_tabs_core();
+            let (mut rt, fake, _) = runtime_on(&format!("{name}{steps}"), size, core);
+            if size == DUO_CLOSED {
+                close_duo(&mut rt);
+            }
             rt.update(|s, _| s.zoom_by(steps));
             hide_sidebar(&mut rt);
-            let pane = rt.presented("pane-pn-1").unwrap().0;
+            let key = focused_pane_key(&rt);
+            let address = rt.state.model.world().address_of(&pane_of(&key));
+            let address = address.unwrap().to_owned();
+            fake.output(&address, "hello world ".repeat(4000).as_bytes());
+            rt.state.settle();
+            frames(&mut rt, 3);
+            let pane = placed(&rt, &key);
             for x in [10.0, pane[2] / 2.0, pane[2] - 20.0] {
                 let at = (pane[0] + x, pane[1] + pane[3] / 2.0);
                 touch_now(&mut rt, 1, TouchPhase::Started, at.0, at.1);
@@ -594,7 +610,8 @@ fn the_edit_menu_has_a_spaces_room_at_its_ends_at_every_zoom_and_edge() {
                 rt.state.settle();
                 frames(&mut rt, 3);
                 let what = format!("{name} at {}, {x}", rt.state.zoom());
-                edit_menu_has_room(&rt, &["Copy", "Paste", "Select All", "More…"], &what);
+                let words = ["Copy", "Paste", "Select All", "More…"];
+                edit_menu_has_room(&rt, "mobile-selection", &words, &what);
                 rt.update(|s, tx| s.mobile_back(tx));
                 frames(&mut rt, 3);
             }
