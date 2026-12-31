@@ -529,8 +529,30 @@ fn a_new_line_deleted_and_lost_with_the_connection_never_sends_the_prompt() {
     phone.before = "changed\n".into();
     phone.reconnects();
     phone.wait();
+    phone.types(" ");
+    phone.wait();
     assert_eq!(phone.messages, [""; 0]);
-    assert_eq!(phone.sides(), (phone.before.clone(), String::new()));
+    phone.both_have("changed\nonx ", "");
+}
+
+#[test]
+fn what_a_held_drag_passed_isnt_typed_again_in_a_prompt_changed_elsewhere() {
+    for (deletes, expected) in [
+        (0, ("fix the bug and tesx", "t it now ok")),
+        (1, ("fix the bug and tex", "t it now ok")),
+    ] {
+        let mut phone = with_lines(20, "fix the bug and test it now", "");
+        phone.types("!");
+        phone.up.clear();
+        phone.stops_answering();
+        phone.drags(-11);
+        (0..deletes).for_each(|_| phone.does(Field::delete));
+        phone.types("x");
+        phone.before.push_str(" ok");
+        phone.reconnects();
+        phone.wait();
+        phone.both_have(expected.0, expected.1);
+    }
 }
 
 #[test]

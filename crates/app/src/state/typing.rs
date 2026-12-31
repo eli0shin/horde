@@ -210,14 +210,16 @@ impl Known {
     }
 
     /// The end of the line the first `sent` make, from the start of the word that the edits after
-    /// them delete into.
+    /// them delete into. Once those move the cursor it's among letters Pi had before, and what it
+    /// passed must not be typed again.
     pub fn deleted_into(&self, sent: usize) -> Option<String> {
         let mut line = self.confirmed.clone();
         let mut edits = self.unconfirmed.iter().copied();
         edits.by_ref().take(sent).for_each(|edit| line.edit(edit));
         let whole = line.before.clone();
         let mut kept = whole.len();
-        for edit in edits.take_while(|&edit| edit != Edit::Return) {
+        let stays = |edit: &Edit| matches!(edit, Edit::Type(_) | Edit::Backspace);
+        for edit in edits.take_while(stays) {
             line.edit(edit);
             kept = kept.min(line.before.len());
         }

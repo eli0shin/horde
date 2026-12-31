@@ -504,7 +504,7 @@ mod tests {
     const OTHER: &str = "t3";
     const PID: i32 = 42;
     const OTHER_PID: i32 = 43;
-    const SHIFT_RETURN: [&[u8]; 2] = [b"\x1b[27;2;13~", b"\x1b[13;2u"];
+    const SHIFT_RETURN: [&[u8]; 3] = [b"\x1b[27;2;13~", b"\x1b[13;2u", b"\x1b[13;2~"];
     /// Left and right.
     const ARROWS: [&[u8]; 2] = [b"\x1b[D", b"\x1b[C"];
 
