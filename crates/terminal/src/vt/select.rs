@@ -5,6 +5,7 @@ use ghostty_vt_sys::*;
 
 use super::{Vt, ok, set};
 use crate::input::{SelectAction, SelectEvent};
+use crate::snapshot::SelectionEnd;
 
 pub const AUTOSCROLL_EVERY: Duration = Duration::from_millis(15);
 
@@ -244,6 +245,38 @@ impl Vt {
             GHOSTTY_NO_VALUE => None,
             other => panic!("TERMINAL_DATA_SELECTION returned {other}"),
         }
+    }
+
+    pub(super) fn moving_end(&self) -> Option<SelectionEnd> {
+        self.selector.last?;
+        let mut span = self.selection()?;
+        let anchored = unsafe {
+            ghostty_selection_gesture_get(
+                self.selector.gesture,
+                self.term,
+                GHOSTTY_SELECTION_GESTURE_DATA_ANCHOR,
+                (&raw mut span.start).cast(),
+            )
+        };
+        if anchored != GHOSTTY_SUCCESS {
+            return None;
+        }
+        let same = |a: GhosttyGridRef, b: GhosttyGridRef| (a.node, a.x, a.y) == (b.node, b.x, b.y);
+        if same(span.start, span.end) {
+            return None;
+        }
+        let mut order = GHOSTTY_SELECTION_ORDER_FORWARD;
+        unsafe {
+            ok(
+                ghostty_terminal_selection_order(self.term, &span, &mut order),
+                "ghostty_terminal_selection_order",
+            );
+        }
+        Some(if order == GHOSTTY_SELECTION_ORDER_FORWARD {
+            SelectionEnd::Last
+        } else {
+            SelectionEnd::First
+        })
     }
 
     pub(super) fn cell_at(&self, x: f32, y: f32) -> Option<(u16, u16)> {

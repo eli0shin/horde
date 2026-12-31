@@ -386,6 +386,10 @@ impl Touch {
             kind: Visual::Chars,
         }
     }
+
+    pub fn held(&self) -> Option<Handle> {
+        self.grab.map(|(which, _)| which)
+    }
 }
 
 pub struct Copying {
@@ -558,6 +562,10 @@ impl State {
         tip: (f32, f32),
         d: &rune::Drag,
     ) {
+        let grab = self.reader_touch.as_mut().and_then(|touch| match d.phase {
+            rune::Phase::Down | rune::Phase::Move => touch.grab,
+            _ => touch.grab.take(),
+        });
         let Some((key, page)) = self.reader_page() else {
             return;
         };
@@ -566,7 +574,7 @@ impl State {
         let Some(touch) = self.reader_touch.as_mut().filter(|t| t.key == key) else {
             return;
         };
-        let from = match (d.phase, touch.grab) {
+        let from = match (d.phase, grab) {
             (rune::Phase::Down, _) => {
                 touch.grab = Some((which, tip));
                 tip
@@ -574,9 +582,6 @@ impl State {
             (_, Some((_, from))) => from,
             (_, None) => return,
         };
-        if !matches!(d.phase, rune::Phase::Down | rune::Phase::Move) {
-            touch.grab = None;
-        }
         let finger = (from.0 + d.dx, from.1 + d.dy);
         if let Some(at) = page.hit(&spots, style, finger) {
             let range = touch.range();

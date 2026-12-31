@@ -979,6 +979,74 @@ fn on_iphone_and_ipad_a_long_press_selects_with_handles_and_copy_takes_the_conte
 }
 
 #[test]
+fn on_iphone_and_ipad_the_edit_menu_has_a_spaces_room_at_its_ends_and_a_dragged_end_is_held() {
+    use crate::mobile_input::{edit_menu_has_room, held_end};
+    for (name, size, safe) in [
+        ("room-phone", PHONE, PHONE_SAFE),
+        ("room-pad", PAD, PAD_SAFE),
+    ] {
+        for steps in [-3, 0, 3] {
+            let (mut rt, _fake) = runtime(&format!("{name}{steps}"), size, safe);
+            rt.update(|s, _| s.zoom_by(steps));
+            rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+            frames(&mut rt, 10);
+            let what = format!("{name} at {}", rt.state.zoom());
+            let (cell, line) = rt.state.face(2.0).cell_pt();
+            let first = first_paragraph(&rt);
+            for cells in [2.5, 20.5] {
+                long_press(&mut rt, (first[0] + cells * cell, first[1] + line / 2.0));
+                edit_menu_has_room(&rt, "mobile-selection", &["Copy", "Select All"], &what);
+            }
+            assert_eq!(held_end(&rt), None, "{what}: a long press");
+            for (key, outer) in [("mobile-handle-start", -12.0), ("mobile-handle-end", 12.0)] {
+                let (x, y) = rt.find(key).expect(key);
+                let x = x + outer;
+                rt.touch(2, TouchPhase::Started, x, y, 2.0);
+                frames(&mut rt, 1);
+                let bar = rt.presented(&format!("{key}-bar")).map(|(rect, _)| rect);
+                assert!(bar.is_some() && held_end(&rt) == bar, "{what}: {key}");
+                rt.touch(2, TouchPhase::Ended, x, y, 2.5);
+                frames(&mut rt, 2);
+                assert_eq!(held_end(&rt), None, "{what}: {key} let go");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_end_let_go_over_another_question_is_no_longer_held_on_its_own() {
+    use crate::mobile_input::held_end;
+    let (mut rt, _fake) = runtime("held-switch", PAD, PAD_SAFE);
+    rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+    frames(&mut rt, 10);
+    let (cell, line) = rt.state.face(2.0).cell_pt();
+    let first = first_paragraph(&rt);
+    long_press(&mut rt, (first[0] + 2.5 * cell, first[1] + line / 2.0));
+    let chord = |rt: &mut Runtime<State>, c: &str| {
+        rt.key(KeyEvent {
+            key: Key::Text(c.into()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+        frames(rt, 2);
+    };
+    let (x, y) = rt.find("mobile-handle-end").expect("the end handle");
+    rt.touch(2, TouchPhase::Started, x, y, 2.0);
+    frames(&mut rt, 2);
+    assert!(held_end(&rt).is_some());
+    chord(&mut rt, "j");
+    assert_eq!(shown(&rt).as_deref(), Some("q2"));
+    rt.touch(2, TouchPhase::Ended, x, y, 2.5);
+    frames(&mut rt, 2);
+    chord(&mut rt, "k");
+    assert_eq!(shown(&rt).as_deref(), Some("q1"));
+    assert!(rt.find("mobile-handle-end").is_some(), "still selected");
+    assert_eq!(held_end(&rt), None);
+}
+
+#[test]
 fn on_ipad_copy_mode_a_long_press_and_ctrl_x_leave_the_answer_its_keys() {
     let (mut rt, fake) = runtime("copy-pad", PAD, PAD_SAFE);
     rt.state.mobile_hardware_keyboard(true);

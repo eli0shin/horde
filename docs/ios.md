@@ -182,8 +182,12 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   More…, which opens the terminal's own menu (rename, split, zoom). A tap puts it away. The
   keyboard stays as it was: putting it away would move the terminal and the selection with it,
   so only the key bar's keyboard button does.
+  While a finger drags either end, iOS's own magnifier (`UITextLoupeSession`) shows the text at that
+  end above the finger; the iPad's pointer covers nothing, so it gets none. iOS always puts it about 75
+  points above the text, so on the terminal's top rows it's partly or wholly off the screen, as in
+  Apple's own text views.
 - **A long press on the questions popup's text** (the context or the question) selects the word
-  under the finger the same way, with the handles and an edit menu of Copy and Select All; a tap
+  under the finger the same way, with the handles, their magnifier and an edit menu of Copy and Select All; a tap
   on the text puts it away, and the answer keeps its draft.
 - The iPad's pointer (trackpad or mouse) is a mouse, as on the desktop: a drag on a terminal
   selects, a right-click opens the terminal's menu, and the trackpad's two fingers and a mouse

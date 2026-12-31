@@ -40,6 +40,7 @@ use rune::embed::LayerHost;
 use rune::{GesturePhase, TouchPhase, WheelEvent};
 
 use herdr_frontend::State;
+use herdr_frontend::mobile::view::HELD_END;
 use herdr_frontend::mobile::{Device, Machine, MachineRow, Request};
 
 use herdr_frontend_mobile::boot::{self, Boot};
@@ -50,6 +51,7 @@ use herdr_frontend_mobile::session::{Core, Waiting};
 use herdr_frontend_mobile::settings::{self, Act, Page, Section};
 use herdr_frontend_mobile::{Session, keys, session};
 
+use super::loupe::Loupe;
 use super::text;
 use super::trace::Trace;
 
@@ -81,6 +83,7 @@ pub struct Host {
     held: Option<(keys::Press, u64)>,
     scrolled: (f32, f32),
     seen: (Vec<MachineRow>, u64),
+    loupe: Loupe,
 }
 
 impl Host {
@@ -110,6 +113,7 @@ impl Host {
         }
         self.keyboard();
         self.prompt();
+        self.magnify();
         self.session.pinned(self.layer.runtime_mut());
         self.trace.frame(&self.layer.runtime().state);
         let busy = asked || frame.animating || self.layer.runtime().has_pending_input();
@@ -120,6 +124,15 @@ impl Host {
                 self.wake_after(after);
             }
         }
+    }
+
+    fn magnify(&mut self) {
+        let rt = self.layer.runtime();
+        let end = rt.presented(HELD_END).map(|(rect, _)| {
+            let [x, y, w, h] = rt.to_window(rect).map(f64::from);
+            CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
+        });
+        self.loupe.follow(&self.view, end);
     }
 
     fn serve(&mut self) -> bool {
@@ -297,6 +310,7 @@ impl Host {
         let mtm = MainThreadMarker::from(&*self.view);
         if background {
             self.held = None;
+            self.loupe.follow(&self.view, None);
             self.link.setPaused(true);
             self.trace.start("background", &self.layer.runtime().state);
             self.keep_core(mtm);
@@ -1352,6 +1366,7 @@ impl MetalView {
             held: None,
             scrolled: (0.0, 0.0),
             seen: Default::default(),
+            loupe: Loupe::default(),
         });
         super::with_host(Host::layout);
         super::with_host(Host::hardware_keyboard_changed);
