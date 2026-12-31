@@ -22,6 +22,7 @@ pub struct Core {
     pub exec: Result<ExecResult, RpcError>,
     pub exec_by: BTreeMap<Vec<String>, Result<ExecResult, RpcError>>,
     pub exec_held: bool,
+    pub files: BTreeMap<(Option<String>, String), Vec<u8>>,
     pub screens: BTreeMap<String, String>,
     pub repos: Vec<(Option<String>, String, Option<String>)>,
     pub git: Vec<(String, Option<String>)>,
@@ -73,11 +74,39 @@ impl Core {
             exec: exited(0),
             exec_by: BTreeMap::new(),
             exec_held: false,
+            files: BTreeMap::new(),
             screens: BTreeMap::new(),
             repos: Vec::new(),
             git: Vec::new(),
             git_held: None,
         }
+    }
+
+    fn file_piece(
+        &self,
+        argv: &[String],
+        on: Option<String>,
+    ) -> Option<Result<ExecResult, RpcError>> {
+        use base64::Engine;
+        let [dd, path, size, skip, _] = argv else {
+            return None;
+        };
+        let path = path.strip_prefix("if=").filter(|_| dd == "dd")?;
+        let size: usize = size.strip_prefix("bs=")?.parse().ok()?;
+        let skip: usize = skip.strip_prefix("skip=")?.parse().ok()?;
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        Some(Ok(match self.files.get(&(on, path.to_owned())) {
+            Some(bytes) => ExecResult {
+                code: Some(0),
+                stdout: b64(bytes.chunks(size).nth(skip).unwrap_or_default()),
+                ..Default::default()
+            },
+            None => ExecResult {
+                code: Some(1),
+                stderr: b64(format!("dd: {path}: No such file or directory\n").as_bytes()),
+                ..Default::default()
+            },
+        }))
     }
 
     pub fn git_answer(&self, cwd: &str, machine: Option<&str>) -> Result<ExecResult, RpcError> {
@@ -353,6 +382,7 @@ pub fn run_effects(m: &mut Model, core: &mut Core, effects: Vec<Effect>) -> Vec<
                         .exec_by
                         .get(&argv)
                         .cloned()
+                        .or_else(|| core.file_piece(&argv, on))
                         .unwrap_or_else(|| core.exec.clone());
                     queue.push_back(Event::Executed { token, result }.into());
                 }

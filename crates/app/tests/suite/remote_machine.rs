@@ -124,6 +124,59 @@ fn relayed_over(way: impl Fn(&IsolatedCore) -> String) -> Option<Relayed> {
 }
 
 #[test]
+fn a_program_there_opens_its_picture_in_this_window() {
+    let Some(Relayed {
+        here,
+        there,
+        address,
+    }) = relayed()
+    else {
+        return;
+    };
+    let mut rt = app().headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.state.with_settings(Settings::fixture());
+    rt.state.connect(Box::new(Live::new(here.transport())));
+    until(&mut rt, "devbox's layout", |rt| {
+        rt.state.model.world().space("devbox/sp-r").is_some()
+    });
+    rt.state.step(0.0, Action::ShowSpace("devbox/sp-r".into()));
+    until(&mut rt, "this window to own its terminal", |rt| {
+        let t = rt.state.model.world().terminal(&address);
+        t.and_then(|t| herdr_shared::labels::owner(&t.labels)) == Some(rt.state.model.window_id())
+    });
+
+    let folder = there.folder().join("two words");
+    std::fs::create_dir(&folder).unwrap();
+    let picture = folder.join("chart.png");
+    let bytes = herdr_frontend::fixtures::noise(700, 500);
+    assert!(bytes.len() > 2 * model::pictures::PIECE, "several pieces");
+    std::fs::write(&picture, &bytes).unwrap();
+    let list = folder.join("list.json");
+    let gone = folder.join("gone.png");
+    std::fs::write(
+        &list,
+        json!({"pictures": [picture, gone], "at": 0}).to_string(),
+    )
+    .unwrap();
+    let local = address.strip_prefix("devbox/").unwrap();
+    let label = format!("herdr.open_picture=n1 {}", list.display());
+    assert!(there.hc(&["label", local, &label]).status.success());
+
+    until(&mut rt, "the picture", |rt| {
+        let drawn = |e: &rune::ElementInfo| e.key.as_deref() == Some("picture-image");
+        rt.elements().iter().any(drawn)
+    });
+    let shown = rt.state.model.pictures().and_then(|p| p.picture());
+    assert!(shown.unwrap().unwrap()[..] == bytes[..], "byte for byte");
+    rt.state.step(0.0, Action::Popup(model::PopupAction::Down));
+    until(&mut rt, "why the other can't be shown", |rt| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Can't open the picture: No such file or directory"))
+    });
+}
+
+#[test]
 fn a_session_goes_on_through_another_core_with_what_was_held_for_it() {
     let Some(Relayed {
         here,

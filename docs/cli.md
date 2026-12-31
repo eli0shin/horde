@@ -110,6 +110,33 @@ on every machine programs run on (Horde itself isn't installed on a server):
   machine's own opener: `open` on macOS, else `xdg-open`.
 - Usage errors exit 2.
 
+### Opening pictures where you are
+
+A program can open its pictures over the window that owns its pane, at their full size, whichever
+machine it runs on. Eli's Pi does when he clicks a picture in a session: `compact-activity` in his
+dotfiles writes the files and the label.
+
+| Label | Who writes it | What it does |
+| --- | --- | --- |
+| `herdr.open_picture=<nonce> <path>` | The program, on its own terminal | The window `herdr.owner` names opens the pictures that the file at `<path>` lists ([`popups.md`](popups.md#pictures)). No other window acts, and nothing is answered. As with a link, a window acts only when the label changes, never on one it first sees when it connects. |
+
+`<path>` is absolute, on the terminal's machine, and may hold spaces. The file is JSON:
+
+```json
+{"pictures": ["/tmp/pi-pictures-x/a.png", "/tmp/pi-pictures-x/b.jpg"], "at": 1}
+```
+
+- `pictures`: absolute paths on that machine, in the order the arrows go through them. PNG, JPEG,
+  GIF, WebP and BMP show.
+- `at`: which one opens, from 0.
+
+Horde reads the list and the pictures through herdr-core, with `dd` in `machine.exec`, 256 KB at a
+time, so a big picture on a slow line doesn't hold up the terminals. It reads the picture that
+shows, then the ones beside it, so the files have to stay until the program is done with them.
+
+A Horde from before this, and any other viewer, ignores the label. On iPhone, iPad and Android the
+window ignores it too, until ticket 213.
+
 ### What each tool calls
 
 | Tool | Calls |
@@ -367,7 +394,7 @@ herdr-app's shape:
 - `layout` is always `"eli"`, the only layout Horde has.
 - `agent`: the focused terminal when it's an agent, else the first agent in the agent order.
 - `floats` is always `{}`.
-- `overlays`: the open popup (`picker`, `palette`, …, `agent-jump`), `prompt`, `confirm` or
+- `overlays`: the open popup (`picker`, `palette`, …, `agent-jump`), `picture`, `prompt`, `confirm` or
   `copy-mode`.
 - `errors`: the window's own errors (settings, keys) first, then `layout <machine|local>: <why>`
   for each machine whose layout can't be read or written.

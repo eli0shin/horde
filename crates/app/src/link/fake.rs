@@ -36,6 +36,9 @@ pub struct FakeCore {
     pub writes: usize,
     pub exec: Option<Result<ExecResult, RpcError>>,
     pub exec_by: BTreeMap<Vec<String>, Result<ExecResult, RpcError>>,
+    pub files: BTreeMap<(Option<String>, String), Vec<u8>>,
+    pub hold_files: bool,
+    held_files: Vec<News>,
     pub repos: Vec<(Option<String>, String, Option<String>)>,
     pub git: Vec<(String, Option<String>)>,
     pub machines: Vec<MachineView>,
@@ -64,6 +67,37 @@ pub struct FakeCore {
     news: VecDeque<News>,
     writers: BTreeMap<String, terminal::Writer>,
     next: u32,
+}
+
+impl FakeCore {
+    /// What `dd` prints of a file here, for the pictures' reader.
+    fn file_piece(
+        &self,
+        argv: &[String],
+        on: Option<&str>,
+    ) -> Option<Result<ExecResult, RpcError>> {
+        use base64::Engine;
+        let [dd, path, size, skip, _] = argv else {
+            return None;
+        };
+        let path = path.strip_prefix("if=").filter(|_| dd == "dd")?;
+        let size: usize = size.strip_prefix("bs=")?.parse().ok()?;
+        let skip: usize = skip.strip_prefix("skip=")?.parse().ok()?;
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let file = self.files.get(&(on.map(str::to_owned), path.to_owned()));
+        Some(Ok(match file {
+            Some(bytes) => ExecResult {
+                code: Some(0),
+                stdout: b64(bytes.chunks(size).nth(skip).unwrap_or_default()),
+                ..Default::default()
+            },
+            None => ExecResult {
+                code: Some(1),
+                stderr: b64(format!("dd: {path}: No such file or directory\n").as_bytes()),
+                ..Default::default()
+            },
+        }))
+    }
 }
 
 pub fn printed(stdout: &str) -> Result<ExecResult, RpcError> {
@@ -193,6 +227,13 @@ impl Fake {
         } else if let Some(writer) = core.writers.get(address) {
             writer.write(bytes.to_vec());
         }
+    }
+
+    pub fn release_files(&self) {
+        let mut core = self.core();
+        core.hold_files = false;
+        let held = std::mem::take(&mut core.held_files);
+        core.news.extend(held);
     }
 
     pub fn update(&self, t: Terminal) {
@@ -592,6 +633,17 @@ impl Link for Fake {
             return;
         }
         core.calls.push(request.clone());
+        if let Request::Exec(exec) = &request
+            && let Some(result) = core.file_piece(&exec.argv, exec.on.as_deref())
+        {
+            let answer = News::Event(Event::Executed { token, result });
+            if core.hold_files {
+                core.held_files.push(answer);
+            } else {
+                core.news.push_back(answer);
+            }
+            return;
+        }
         if let Request::Exec(exec) = &request {
             let result = core
                 .exec_by
