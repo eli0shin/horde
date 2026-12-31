@@ -131,7 +131,37 @@ pub enum Upload {
         name: String,
         data: std::sync::Arc<[u8]>,
     },
+    Open {
+        name: String,
+        file: Opened,
+    },
 }
+
+/// A file read from its open handle, which works once whoever handed it over has removed it.
+#[derive(Clone, Debug)]
+pub struct Opened(std::sync::Arc<std::fs::File>);
+
+impl Opened {
+    pub fn new(file: std::fs::File) -> Opened {
+        Opened(std::sync::Arc::new(file))
+    }
+}
+
+impl std::ops::Deref for Opened {
+    type Target = std::fs::File;
+
+    fn deref(&self) -> &std::fs::File {
+        &self.0
+    }
+}
+
+impl PartialEq for Opened {
+    fn eq(&self, other: &Opened) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Opened {}
 
 impl Upload {
     pub fn name(&self) -> Option<String> {
@@ -139,7 +169,7 @@ impl Upload {
             Upload::File(path) => path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
-            Upload::Bytes { name, .. } => Some(name.clone()),
+            Upload::Bytes { name, .. } | Upload::Open { name, .. } => Some(name.clone()),
         }
     }
 }

@@ -852,6 +852,7 @@ impl Link for Fake {
             .map(|upload| match upload {
                 Upload::File(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
                 Upload::Bytes { data, .. } => data.len() as u64,
+                Upload::Open { file, .. } => file.metadata().map_or(0, |m| m.len()),
             })
             .sum();
         core.puts.push((address.to_owned(), uploads));

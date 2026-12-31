@@ -221,13 +221,13 @@ mod tests {
     fn failures_say_which_file_and_why() {
         let one = failed_toast(
             &PutFailed {
-                name: "big.mov".into(),
-                why: "it's over 8 MB".into(),
+                name: "photos".into(),
+                why: "it's a folder".into(),
             },
             "devbox",
         );
         assert_eq!(one.level, Level::Error);
-        assert_eq!(one.title, "Couldn't send big.mov to devbox");
-        assert_eq!(one.body, "It's over 8 MB");
+        assert_eq!(one.title, "Couldn't send photos to devbox");
+        assert_eq!(one.body, "It's a folder");
     }
 }

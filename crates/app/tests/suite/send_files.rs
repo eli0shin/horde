@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use crate::support::IsolatedCore;
 use herdr_client::{ConnectOptions, Connection};
 use herdr_frontend::fixtures::machines_core;
-use herdr_frontend::link::{Fake, Link, Live, News, Out, PUT_MAX_BYTES, PutFailed, Upload};
+use herdr_frontend::link::{Fake, Link, Live, News, Opened, Out, PUT_MAX_BYTES, PutFailed, Upload};
 use herdr_frontend::{SIZE, State, app};
 use herdr_proto::methods::TerminalRun;
 use rune::{ClipboardContent, Env, Runtime};
@@ -93,22 +93,22 @@ fn a_file_that_cant_go_says_why_and_the_others_are_still_pasted() {
     {
         let mut core = fake.core();
         core.put_fails
-            .insert("big.mov".into(), "it's over 8 MB".into());
+            .insert("gone.mov".into(), "herdr-core didn't answer in time".into());
         core.put_fails
             .insert("photos".into(), "it's a folder".into());
     }
     let from = fake.sent_to(THERE).len();
-    rt.update(|s: &mut State, _| s.paste_content(THERE, &files(&["a.png", "big.mov", "photos"])));
+    rt.update(|s: &mut State, _| s.paste_content(THERE, &files(&["a.png", "gone.mov", "photos"])));
     frames(&mut rt, 3);
     let pasted = typed(&fake, THERE, from);
     assert!(pasted.contains("/there/a.png "), "{pasted:?}");
-    assert!(!pasted.contains("big.mov"), "{pasted:?}");
+    assert!(!pasted.contains("gone.mov"), "{pasted:?}");
     assert_eq!(
         toasts(&rt),
         [
             (
-                "Couldn't send big.mov to devbox".to_owned(),
-                "It's over 8 MB".to_owned()
+                "Couldn't send gone.mov to devbox".to_owned(),
+                "Herdr-core didn't answer in time".to_owned()
             ),
             (
                 "Couldn't send photos to devbox".to_owned(),
@@ -261,12 +261,12 @@ fn files_land_beside_the_terminal_in_pieces_here_and_whole_on_another_machine() 
     let file = scratch.join("shot.png");
     let data = pattern(600 << 10);
     std::fs::write(&file, &data).unwrap();
-    let big = scratch.join("big.bin");
-    std::fs::write(&big, vec![0u8; PUT_MAX_BYTES as usize + 1]).unwrap();
+    let folder = scratch.join("photos");
+    std::fs::create_dir(&folder).unwrap();
     let (sent, paths, failed) = put(
         &mut link,
         &local,
-        vec![Upload::File(file.clone()), Upload::File(big.clone())],
+        vec![Upload::File(file.clone()), Upload::File(folder)],
     );
     assert_eq!(paths.len(), 1, "{failed:?}");
     assert!(paths[0].ends_with("/shot.png"), "{}", paths[0]);
@@ -282,8 +282,8 @@ fn files_land_beside_the_terminal_in_pieces_here_and_whole_on_another_machine() 
     assert_eq!(
         failed,
         [PutFailed {
-            name: "big.bin".into(),
-            why: "it's over 8 MB".into(),
+            name: "photos".into(),
+            why: "it's a folder".into(),
         }]
     );
 
@@ -309,6 +309,34 @@ fn files_land_beside_the_terminal_in_pieces_here_and_whole_on_another_machine() 
     );
     assert_eq!(std::fs::read(&paths[0]).unwrap(), image);
 
+    let recording = scratch.join("recording.mov");
+    let data = pattern(PUT_MAX_BYTES as usize + 700_001);
+    std::fs::write(&recording, &data).unwrap();
+    for (address, core) in [(&local, &here), (&remote, &there)] {
+        let opened = Upload::Open {
+            name: "opened.mov".into(),
+            file: Opened::new(std::fs::File::open(&recording).unwrap()),
+        };
+        let (sent, paths, failed) = put(
+            &mut link,
+            address,
+            vec![Upload::File(recording.clone()), opened],
+        );
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(paths[0].ends_with("/recording.mov"), "{}", paths[0]);
+        assert!(paths[1].ends_with("/opened.mov"), "{}", paths[1]);
+        for path in &paths {
+            assert!(
+                path.starts_with(&*core.folder().to_string_lossy()),
+                "{path}"
+            );
+            assert!(std::fs::read(path).unwrap() == data, "{path} came whole");
+        }
+        assert!(sent.len() > 60, "each piece moves it on: {}", sent.len());
+        assert!(sent.windows(2).all(|w| w[0] <= w[1]), "{sent:?}");
+        assert_eq!(sent.last(), Some(&(2 * data.len() as u64)));
+    }
+
     let (_, paths, failed) = put(&mut link, "t999", vec![Upload::File(file)]);
     assert!(paths.is_empty());
     assert_eq!(failed.len(), 1);
@@ -317,4 +345,64 @@ fn files_land_beside_the_terminal_in_pieces_here_and_whole_on_another_machine() 
     drop(link);
     drop(conn);
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn a_big_file_that_fails_on_the_way_leaves_nothing_behind() {
+    let Some(core) = IsolatedCore::new() else {
+        return;
+    };
+    let conn = Connection::open(&core.transport(), &ConnectOptions::default()).expect("connect");
+    let terminal = shell(&conn, None);
+    let mut link = live(&core);
+    let small = Upload::Bytes {
+        name: "small.txt".into(),
+        data: b"small".as_slice().into(),
+    };
+    let (_, paths, _) = put(&mut link, &terminal, vec![small]);
+    let small = PathBuf::from(&paths[0]);
+    let landed = small.with_file_name("cut.mov");
+
+    let source = std::env::temp_dir().join(format!("herdr-cut-{}.mov", std::process::id()));
+    let cut = std::fs::File::create(&source).unwrap();
+    cut.set_len(64 << 20).unwrap();
+    let upload = Upload::Open {
+        name: "cut.mov".into(),
+        file: Opened::new(std::fs::File::open(&source).unwrap()),
+    };
+    std::fs::remove_file(&source).unwrap();
+    link.put(1, &terminal, vec![upload]);
+    let deadline = Instant::now() + WAIT;
+    let failed = loop {
+        let mut news = Vec::new();
+        link.poll(&mut news);
+        let mut ended = None;
+        for item in news {
+            match item {
+                News::Sending { sent, .. } if sent > 0 => cut.set_len(0).unwrap(),
+                News::Put { paths, failed, .. } => {
+                    assert_eq!(paths, Vec::<String>::new());
+                    ended = Some(failed);
+                }
+                _ => {}
+            }
+        }
+        if let Some(failed) = ended {
+            break failed;
+        }
+        assert!(Instant::now() < deadline, "timed out sending");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(
+        failed,
+        [PutFailed {
+            name: "cut.mov".into(),
+            why: "it got shorter while it was being sent".into(),
+        }]
+    );
+    while landed.exists() {
+        assert!(Instant::now() < deadline, "the part that came is removed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(small.exists());
 }
