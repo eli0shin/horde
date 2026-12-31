@@ -1,9 +1,11 @@
 use std::ptr;
 use std::time::{Duration, Instant};
 
+use copy_mode::Pos;
 use ghostty_vt_sys::*;
 
-use super::{Vt, ok, set};
+use super::copy::{Tracked, screen_point};
+use super::{Scroll, Vt, ok, set};
 use crate::input::{SelectAction, SelectEvent};
 use crate::snapshot::SelectionEnd;
 
@@ -18,6 +20,25 @@ pub(super) struct Selector {
     extending: bool,
     last: Option<SelectEvent>,
     tick_at: Option<Instant>,
+    ends: Option<Ends>,
+    /// How far [`Vt::move_ends`] has taken each end from the middle of its cell.
+    carried: [(f32, f32); 2],
+}
+
+/// The selection's ends. Ghostty moves one whose row is gone to the top left.
+struct Ends {
+    start: Tracked,
+    end: Tracked,
+    apart: bool,
+}
+
+impl Ends {
+    fn are_gone(&self) -> bool {
+        let top_left = |end: &Tracked| end.get(GHOSTTY_POINT_TAG_SCREEN) == Some(Pos::new(0, 0));
+        // A screen without scrollback doesn't say that a row it scrolled away is gone.
+        !self.start.is_there() && !self.end.is_there()
+            || self.apart && top_left(&self.start) && top_left(&self.end)
+    }
 }
 
 impl Selector {
@@ -45,6 +66,8 @@ impl Selector {
                 extending: false,
                 last: None,
                 tick_at: None,
+                ends: None,
+                carried: Default::default(),
             }
         }
     }
@@ -124,6 +147,127 @@ impl Vt {
         }
     }
 
+    /// Gets the selection ready for [`Vt::move_ends`], the first of its ends being its start.
+    pub fn grab_ends(&mut self) {
+        self.selector.extending = false;
+        self.selector.last = None;
+        self.selector.tick_at = None;
+        self.selector.carried = Default::default();
+        let Some(selection) = self.selection() else {
+            return;
+        };
+        let mut ordered = GhosttySelection::default();
+        let result = unsafe {
+            ghostty_terminal_selection_ordered(
+                self.term,
+                &selection,
+                GHOSTTY_SELECTION_ORDER_FORWARD,
+                &mut ordered,
+            )
+        };
+        if result == GHOSTTY_SUCCESS {
+            self.install_selection(&ordered);
+        }
+    }
+
+    /// Moves each end of the selection by pixels, from where it is now. Neither turns into the other
+    /// as they cross. What goes past an edge is forgotten, so an end turns back at once.
+    pub fn move_ends(&mut self, by: [(f32, f32); 2]) {
+        self.drop_lost_selection();
+        for (which, by) in by.into_iter().enumerate() {
+            if by != (0.0, 0.0) {
+                self.move_end(which, by);
+            }
+        }
+    }
+
+    fn move_end(&mut self, which: usize, by: (f32, f32)) {
+        let size = self.effects().size;
+        let (cell, line) = (size.cell_width as f32, size.cell_height as f32);
+        let Some(selection) = self.selection().filter(|_| cell > 0.0 && line > 0.0) else {
+            return;
+        };
+        let Some(at) = self.pos_of(&[selection.start, selection.end][which]) else {
+            return;
+        };
+        let bar = self.scrollbar();
+        let (top, rows) = (bar.offset as usize, usize::from(size.rows.max(1)));
+        let seen = (top..top + rows).contains(&at.row);
+        let carried = &mut self.selector.carried[which];
+        carried.0 += by.0;
+        carried.1 += by.1;
+        if !seen {
+            // The view goes to an end that's out of sight, so a thumb at rest mustn't move it.
+            carried.0 = 0.0;
+            if carried.1.abs() < line {
+                return;
+            }
+        }
+        let to = Pos::new(
+            step(&mut carried.1, line, at.row, bar.total as usize),
+            step(
+                &mut carried.0,
+                cell,
+                at.col,
+                usize::from(size.columns.max(1)),
+            ),
+        );
+        if to == at {
+            return;
+        }
+        if to.row < top {
+            self.scroll(Scroll::Row(to.row));
+        } else if to.row >= top + rows {
+            self.scroll(Scroll::Row(to.row + 1 - rows));
+        }
+        let mut moved = GhosttyGridRef::default();
+        let found = unsafe { ghostty_terminal_grid_ref(self.term, screen_point(to), &mut moved) };
+        let Some(mut selection) = self.selection().filter(|_| found == GHOSTTY_SUCCESS) else {
+            return;
+        };
+        if which == 0 {
+            selection.start = moved;
+        } else {
+            selection.end = moved;
+        }
+        self.install_selection(&selection);
+    }
+
+    fn pos_of(&self, r: &GhosttyGridRef) -> Option<Pos> {
+        let mut at = GhosttyPointCoordinate::default();
+        let result = unsafe {
+            ghostty_terminal_point_from_grid_ref(self.term, r, GHOSTTY_POINT_TAG_SCREEN, &mut at)
+        };
+        (result == GHOSTTY_SUCCESS).then(|| Pos::new(at.y as usize, usize::from(at.x)))
+    }
+
+    /// Clears the selection once none of its text is left.
+    pub(super) fn drop_lost_selection(&mut self) {
+        if self.selector.ends.as_ref().is_some_and(Ends::are_gone) {
+            self.clear_selection();
+        }
+    }
+
+    fn install_selection(&mut self, selection: &GhosttySelection) {
+        unsafe {
+            set(
+                self.term,
+                GHOSTTY_TERMINAL_OPT_SELECTION,
+                ptr::from_ref(selection).cast(),
+            )
+        };
+        self.selector.ends = self.track(selection);
+    }
+
+    fn track(&self, selection: &GhosttySelection) -> Option<Ends> {
+        let (start, end) = (self.pos_of(&selection.start)?, self.pos_of(&selection.end)?);
+        Some(Ends {
+            start: Tracked::new(self.term, start)?,
+            end: Tracked::new(self.term, end)?,
+            apart: start != end,
+        })
+    }
+
     pub fn autoscroll_deadline(&self) -> Option<Instant> {
         self.selector.tick_at
     }
@@ -169,18 +313,14 @@ impl Vt {
 
     pub fn select_all(&mut self) {
         let mut selection = GhosttySelection::default();
-        unsafe {
-            if ghostty_terminal_select_all(self.term, &mut selection) == GHOSTTY_SUCCESS {
-                set(
-                    self.term,
-                    GHOSTTY_TERMINAL_OPT_SELECTION,
-                    (&raw const selection).cast(),
-                );
-            }
+        let result = unsafe { ghostty_terminal_select_all(self.term, &mut selection) };
+        if result == GHOSTTY_SUCCESS {
+            self.install_selection(&selection);
         }
     }
 
     pub fn clear_selection(&mut self) {
+        self.selector.ends = None;
         unsafe { set(self.term, GHOSTTY_TERMINAL_OPT_SELECTION, ptr::null()) };
     }
 
@@ -314,35 +454,19 @@ impl Vt {
             return;
         };
         selection.end = end;
-        unsafe {
-            set(
-                self.term,
-                GHOSTTY_TERMINAL_OPT_SELECTION,
-                (&raw const selection).cast(),
-            )
-        };
+        self.install_selection(&selection);
     }
 
     unsafe fn apply(&mut self, e: GhosttySelectionGestureEvent) -> bool {
         let mut selection = GhosttySelection::default();
-        unsafe {
-            match ghostty_selection_gesture_event(
-                self.selector.gesture,
-                self.term,
-                e,
-                &mut selection,
-            ) {
-                GHOSTTY_SUCCESS => {
-                    set(
-                        self.term,
-                        GHOSTTY_TERMINAL_OPT_SELECTION,
-                        (&raw const selection).cast(),
-                    );
-                    true
-                }
-                _ => false,
-            }
+        let result = unsafe {
+            ghostty_selection_gesture_event(self.selector.gesture, self.term, e, &mut selection)
+        };
+        let selects = result == GHOSTTY_SUCCESS;
+        if selects {
+            self.install_selection(&selection);
         }
+        selects
     }
 
     unsafe fn set_ref(&self, e: GhosttySelectionGestureEvent, col: u16, row: u16) {
@@ -410,4 +534,20 @@ impl Vt {
             (true, None) => Some(now + AUTOSCROLL_EVERY),
         };
     }
+}
+
+/// How far along `count` cells an end at `at` gets with what it has `carried` from its middle, less
+/// the whole cells it goes.
+fn step(carried: &mut f32, cell: f32, at: usize, count: usize) -> usize {
+    let last = count.max(1) as i64 - 1;
+    let cells = (*carried / cell).round();
+    let to = at as i64 + cells as i64;
+    *carried -= cells * cell;
+    if to <= 0 {
+        *carried = if to < 0 { 0.0 } else { carried.max(0.0) };
+    }
+    if to >= last {
+        *carried = if to > last { 0.0 } else { carried.min(0.0) };
+    }
+    to.clamp(0, last) as usize
 }

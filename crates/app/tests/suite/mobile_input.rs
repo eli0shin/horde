@@ -11,7 +11,7 @@ use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, TouchPhase};
 
-const PAD: (f32, f32) = (1133.0, 744.0);
+pub(crate) const PAD: (f32, f32) = (1133.0, 744.0);
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -39,7 +39,7 @@ fn runtime_at(
     runtime_on(name, size, fixtures::demo_core())
 }
 
-fn runtime_on(
+pub(crate) fn runtime_on(
     name: &str,
     size: (f32, f32),
     fake: herdr_frontend::link::Fake,
@@ -70,7 +70,7 @@ fn runtime_on(
     (rt, fake, dir)
 }
 
-fn frames(rt: &mut Runtime<State>, n: usize) {
+pub(crate) fn frames(rt: &mut Runtime<State>, n: usize) {
     for _ in 0..n {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
@@ -174,7 +174,7 @@ fn the_font_size_is_written_to_settings_and_a_pinch_stays_in_range() {
     assert_eq!(rt.state.config.settings.font, "SF Mono");
 }
 
-fn tap(rt: &mut Runtime<State>, key: &str) {
+pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
     rt.touch(9, TouchPhase::Started, x, y, 0.0);
     rt.touch(9, TouchPhase::Ended, x, y, 0.05);
@@ -1831,7 +1831,7 @@ fn tab_order(fake: &herdr_frontend::link::Fake) -> Vec<String> {
         .collect()
 }
 
-fn hold(rt: &mut Runtime<State>, seconds: f32) {
+pub(crate) fn hold(rt: &mut Runtime<State>, seconds: f32) {
     for _ in 0..(seconds * 60.0).ceil() as usize {
         rt.frame(1.0 / 60.0);
     }
@@ -1959,7 +1959,7 @@ fn clock(rt: &mut Runtime<State>) -> f64 {
     now
 }
 
-fn touch_now(rt: &mut Runtime<State>, id: u64, phase: TouchPhase, x: f32, y: f32) {
+pub(crate) fn touch_now(rt: &mut Runtime<State>, id: u64, phase: TouchPhase, x: f32, y: f32) {
     let t = clock(rt);
     rt.touch(id, phase, x, y, t);
 }
@@ -2942,7 +2942,7 @@ fn open_duo_portrait(rt: &mut Runtime<State>) {
     frames(rt, 3);
 }
 
-fn placed(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+pub(crate) fn placed(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0
 }
 

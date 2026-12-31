@@ -8,7 +8,7 @@ use crate::config::fonts::files::DEFAULT_NAME;
 use crate::config::{Config, SETTINGS};
 use crate::mobile::{
     Asked, Device, Edit, Ends, Handle, Line, Link, Machine, MachineRow, Mobile, Modifier, Press,
-    Request, machines,
+    Request, Thumbs, machines,
 };
 use terminal::{MouseAction, MouseButton, MouseEvent, SelectAction, SelectEvent, SelectionEnd};
 
@@ -530,8 +530,10 @@ impl State {
                 });
             }
         }
+        self.mobile_end_thumbs();
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.selection = Some(pane.to_owned());
+            mobile.selected = false;
         }
         true
     }
@@ -586,6 +588,9 @@ impl State {
         d: &rune::Drag,
         tx: &mut rune::Tx,
     ) {
+        if d.phase == rune::Phase::Down {
+            self.mobile_end_thumbs();
+        }
         let let_go = !matches!(d.phase, rune::Phase::Down | rune::Phase::Move);
         let Some(held) = self.mobile.as_mut().map(|mobile| match let_go {
             true => mobile.handle.take(),
@@ -649,6 +654,80 @@ impl State {
         self.after_input(tx);
     }
 
+    /// The terminal whose selection two thumbs on the keyboard can move.
+    fn mobile_selected(&self) -> Option<String> {
+        let pane = self.mobile.as_ref()?.selection.as_deref()?;
+        let address = self.surface_address(pane)?;
+        let typed_in = self.model.keyboard_terminal() == Some(address.as_str())
+            && !self.model.mode().holds_keyboard();
+        let shown = self.viewers.get(&address)?.pane.as_ref()?;
+        (typed_in && shown.snapshot.selected).then_some(address)
+    }
+
+    /// Whether text is selected in the terminal that's typed in, and nothing covers it.
+    pub fn mobile_selects(&self, focused: Option<&str>) -> bool {
+        !focused.is_some_and(crate::view::overlay::is_text_field)
+            && self.mobile_selected().is_some()
+    }
+
+    pub fn mobile_thumbs(&mut self, said: Thumbs, tx: &mut rune::Tx) {
+        let selected = self.mobile_selected();
+        let scale = self.scale;
+        let Some(mobile) = self.mobile.as_mut() else {
+            return;
+        };
+        if mobile.thumbs_ended == Some(said.drag) {
+            return;
+        }
+        let before = mobile.thumbs.filter(|thumbs| thumbs.drag == said.drag);
+        let goes_on = said.down && selected.is_some();
+        mobile.thumbs = goes_on.then_some(said);
+        if !goes_on {
+            mobile.thumbs_ended = Some(said.drag);
+        }
+        let Some(viewer) = selected.and_then(|address| self.viewers.get(&address)) else {
+            return;
+        };
+        if before.is_none() {
+            viewer.terminal.grab_ends();
+        }
+        let (start, end) = before.map_or(Default::default(), |b| (b.start, b.end));
+        let px =
+            |to: (f32, f32), from: (f32, f32)| ((to.0 - from.0) * scale, (to.1 - from.1) * scale);
+        viewer
+            .terminal
+            .move_ends([px(said.start, start), px(said.end, end)]);
+        self.after_input(tx);
+    }
+
+    pub fn mobile_end_thumbs(&mut self) {
+        if let Some(mobile) = self.mobile.as_mut()
+            && let Some(thumbs) = mobile.thumbs.take()
+        {
+            mobile.thumbs_ended = Some(thumbs.drag);
+        }
+    }
+
+    /// Ends the touch selection when the terminal's goes, such as when a key is typed.
+    pub(super) fn mobile_follow_selection(&mut self) {
+        let Some(mobile) = self.mobile.as_ref() else {
+            return;
+        };
+        let shown = mobile
+            .selection
+            .as_deref()
+            .and_then(|pane| self.surface_address(pane))
+            .and_then(|address| self.viewers.get(&address)?.pane.as_ref());
+        let Some(selected) = shown.map(|pane| pane.snapshot.selected) else {
+            return;
+        };
+        if mobile.selected && !selected {
+            self.mobile_end_selection();
+        } else if let Some(mobile) = self.mobile.as_mut() {
+            mobile.selected = selected;
+        }
+    }
+
     pub fn mobile_edit(&mut self, edit: Edit, tx: &mut rune::Tx) {
         let Some(pane) = self
             .mobile
@@ -701,8 +780,10 @@ impl State {
     }
 
     fn mobile_end_selection(&mut self) {
+        self.mobile_end_thumbs();
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.selection = None;
+            mobile.selected = false;
             mobile.handle = None;
         }
     }
@@ -1058,6 +1139,7 @@ impl State {
 
     pub fn pause(&mut self) {
         self.paused = true;
+        self.mobile_end_thumbs();
         self.model.set_away(true);
         self.in_use = None;
         for (address, viewer) in &mut self.viewers {

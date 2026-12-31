@@ -1,5 +1,6 @@
 pub mod boot;
 pub mod files;
+pub mod hordex;
 pub mod keyboard;
 pub mod keys;
 pub mod log;

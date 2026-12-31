@@ -92,6 +92,8 @@ enum Request {
     Automatic(Vec<u8>),
     Mark(u64),
     Select(SelectEvent),
+    GrabEnds,
+    MoveEnds([(f32, f32); 2]),
     ClearSelection,
     SelectAll,
     Copy(Option<KeyEvent>),
@@ -300,6 +302,16 @@ impl Terminal {
 
     pub fn select(&self, event: SelectEvent) {
         self.send(Request::Select(event));
+    }
+
+    /// Before the first [`Terminal::move_ends`].
+    pub fn grab_ends(&self) {
+        self.send(Request::GrabEnds);
+    }
+
+    /// Moves the start and the end of the selection by pixels.
+    pub fn move_ends(&self, by: [(f32, f32); 2]) {
+        self.send(Request::MoveEnds(by));
     }
 
     pub fn clear_selection(&self) {
@@ -678,6 +690,14 @@ impl Worker {
             }
             Request::Select(event) => {
                 self.vt.select(&event, Instant::now());
+                true
+            }
+            Request::GrabEnds => {
+                self.vt.grab_ends();
+                true
+            }
+            Request::MoveEnds(by) => {
+                self.vt.move_ends(by);
                 true
             }
             Request::ClearSelection => {

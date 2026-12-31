@@ -598,6 +598,7 @@ impl Vt {
     }
 
     pub fn snapshot(&mut self) -> Snapshot {
+        self.drop_lost_selection();
         unsafe {
             self.refresh_find();
             self.refresh_copy_search();
@@ -772,6 +773,7 @@ impl Vt {
                 nudge: smooth.nudge,
                 scrolled: smooth.scrolled,
                 moving: self.moving_end(),
+                selected: self.has_selection(),
                 dirty: if full {
                     Dirty::Full
                 } else if rebuilt {

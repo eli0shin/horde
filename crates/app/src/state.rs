@@ -2993,6 +2993,7 @@ impl State {
                 }
             }
         }
+        self.mobile_follow_selection();
         for address in yanked {
             self.step(self.now, Event::CopyYanked(address));
             changed = true;

@@ -35,6 +35,17 @@ pub enum Handle {
     End,
 }
 
+/// How far two thumbs on the keyboard have taken the ends of the selection since they began, in the
+/// points of the zoomed view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thumbs {
+    /// The same for as long as either is down.
+    pub drag: u16,
+    pub down: bool,
+    pub start: (f32, f32),
+    pub end: (f32, f32),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     Copy,
@@ -270,7 +281,12 @@ pub struct Mobile {
     pub flung: Option<f32>,
     pub tapped_link: Option<String>,
     pub selection: Option<String>,
+    /// Whether the terminal has shown it.
+    pub selected: bool,
     pub handle: Option<(Handle, (f32, f32))>,
+    pub thumbs: Option<Thumbs>,
+    /// The last drag to end. A message of it can still come.
+    pub thumbs_ended: Option<u16>,
     pub swipe: Swipe,
     pub tab_touch: Option<TabTouch>,
     pub strip_coast: Option<StripCoast>,
@@ -402,7 +418,10 @@ impl Mobile {
             flung: None,
             tapped_link: None,
             selection: None,
+            selected: false,
             handle: None,
+            thumbs: None,
+            thumbs_ended: None,
             swipe: Swipe::Pending,
             tab_touch: None,
             strip_coast: None,

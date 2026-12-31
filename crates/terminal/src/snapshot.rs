@@ -34,6 +34,8 @@ pub struct Snapshot {
     pub scrolled: u64,
     /// The end of the selection a drag is moving, once it's off the cell the drag is anchored at.
     pub moving: Option<SelectionEnd>,
+    /// Whether anything is selected, though it may be out of sight.
+    pub selected: bool,
     pub dirty: Dirty,
     pub cursor: Cursor,
     pub colors: Colors,

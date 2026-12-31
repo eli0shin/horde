@@ -356,20 +356,19 @@ pub fn selection(s: &State, pane: &str, w: f32) -> Option<El> {
         s.mobile_handle_drag(&pane, which, d, tx)
     };
     let edit = |s: &mut State, edit, tx: &mut rune::Tx| s.mobile_edit(edit, tx);
-    Some(edit_layer(
-        s,
-        ends,
-        held,
-        w,
-        drag,
-        &[
-            ("mobile-edit-copy", "Copy", Edit::Copy),
-            ("mobile-edit-paste", "Paste", Edit::Paste),
-            ("mobile-edit-all", "Select All", Edit::SelectAll),
-            ("mobile-edit-more", "More…", Edit::More),
-        ],
-        edit,
-    ))
+    let items = [
+        ("mobile-edit-copy", "Copy", Edit::Copy),
+        ("mobile-edit-paste", "Paste", Edit::Paste),
+        ("mobile-edit-all", "Select All", Edit::SelectAll),
+        ("mobile-edit-more", "More…", Edit::More),
+    ];
+    // The menu covers lines the thumbs may be selecting.
+    let items = if mobile.thumbs.is_some() {
+        &[]
+    } else {
+        &items[..]
+    };
+    Some(edit_layer(s, ends, held, w, drag, items, edit))
 }
 
 /// The text at the end a finger is dragging, which iOS's magnifier follows.
@@ -484,7 +483,7 @@ pub fn edit_layer(
             .child(handle(Handle::Start, e.start, e.height))
             .child(handle(Handle::End, e.end, e.height));
     }
-    layer.child(menu)
+    layer.children((!items.is_empty()).then_some(menu))
 }
 
 pub fn sidebar_button(s: &State) -> El {

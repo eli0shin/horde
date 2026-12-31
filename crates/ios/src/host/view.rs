@@ -41,9 +41,10 @@ use rune::{GesturePhase, TouchPhase, WheelEvent};
 
 use herdr_frontend::State;
 use herdr_frontend::mobile::view::HELD_END;
-use herdr_frontend::mobile::{Device, Machine, MachineRow, Request};
+use herdr_frontend::mobile::{Device, Machine, MachineRow, Request, Thumbs};
 
 use herdr_frontend_mobile::boot::{self, Boot};
+use herdr_frontend_mobile::hordex::{self, Said};
 use herdr_frontend_mobile::keyboard::{Keyboard, Kind, SHORTCUTS_BAR};
 use herdr_frontend_mobile::network::Path;
 use herdr_frontend_mobile::prompt::{self, Field, Typed};
@@ -57,9 +58,6 @@ use super::trace::Trace;
 
 const REPEAT_DELAY: f64 = 0.375;
 const REPEAT_EVERY: f64 = 0.09;
-
-/// How Hordex knows Pi's prompt, and the box for an answer, which it treats the same.
-const PROMPT: &str = "com.eli0shin.horde.prompt";
 
 static KEEPING: AtomicUsize = AtomicUsize::new(0);
 
@@ -221,13 +219,16 @@ impl Host {
         let hardware = rt.state.mobile().is_some_and(|m| m.hardware_keyboard);
         let on_screen = !hardware || self.keyboard_height > SHORTCUTS_BAR;
         let news = prompt::turn(&view.field, rt, view.soft.get() && on_screen);
+        let selects = hordex::selects(rt, view.soft.get() && on_screen);
+        let renamed = view.selects.replace(selects) != selects;
+        let miscopied = !hordex::dragging(rt) && view.miscopied.take();
         let caret = prompt::caret(rt).unwrap_or_default();
         view.caret.set(caret.map(|v| v * rt.zoom()));
         // In this order: told of the text first, a third-party keyboard gets the traits one change late.
         if news.traits {
             self.view.reloadInputViews();
         }
-        if news.text {
+        if news.text || renamed || miscopied {
             self.view.text_changed();
         }
         if news.traits {
@@ -491,6 +492,11 @@ impl Host {
         self.wake();
     }
 
+    fn thumbs(&mut self, said: Thumbs) {
+        hordex::thumbs(self.layer.runtime_mut(), said);
+        self.wake();
+    }
+
     fn compose(&mut self, text: String) {
         self.layer
             .runtime_mut()
@@ -724,6 +730,9 @@ pub struct ViewIvars {
     caret: Cell<[f32; 4]>,
     delegate: RefCell<Option<Weak<ProtocolObject<dyn UITextInputDelegate>>>>,
     tokenizer: OnceCell<Retained<UITextInputStringTokenizer>>,
+    selects: Cell<bool>,
+    /// iOS added what Hordex said to its own copy of the text.
+    miscopied: Cell<bool>,
 }
 
 define_class!(
@@ -809,7 +818,12 @@ define_class!(
 
         #[unsafe(method(inputModeDidChange:))]
         fn input_mode_did_change(&self, _note: &NSNotification) {
-            super::with_host(Host::apply_keyboard_inset);
+            super::with_host(|host| {
+                // Another keyboard doesn't say that a drag on this one is over.
+                let rt = host.layer.runtime_mut();
+                rt.update(|s, _| s.mobile_end_thumbs());
+                host.apply_keyboard_inset();
+            });
         }
 
         #[unsafe(method(hardwareKeyboard:))]
@@ -885,7 +899,8 @@ define_class!(
         #[unsafe(method_id(textContentType))]
         fn text_content_type(&self) -> Option<Retained<NSString>> {
             let prompt = self.ivars().field.borrow().traits().prompt;
-            prompt.then(|| NSString::from_str(PROMPT))
+            let name = hordex::content_type(prompt, self.ivars().selects.get());
+            name.map(NSString::from_str)
         }
 
         #[unsafe(method(spellCheckingType))]
@@ -929,7 +944,18 @@ define_class!(
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
             let text = text.to_string();
-            self.types(|field| field.insert(&text));
+            let Some(said) = hordex::heard(&text) else {
+                self.types(|field| field.insert(&text));
+                return;
+            };
+            self.ivars().miscopied.set(true);
+            for said in said {
+                match said {
+                    Said::Typed(text) => self.types(|field| field.insert(&text)),
+                    Said::Thumbs(thumbs) => super::with_host(move |host| host.thumbs(thumbs)),
+                }
+            }
+            super::with_host(Host::wake);
         }
 
         #[unsafe(method(deleteBackward))]
@@ -1194,6 +1220,8 @@ impl MetalView {
             caret: Cell::default(),
             delegate: RefCell::default(),
             tokenizer: OnceCell::new(),
+            selects: Cell::new(false),
+            miscopied: Cell::new(false),
         });
         let view: Retained<MetalView> = unsafe { msg_send![super(this), init] };
         view.setMultipleTouchEnabled(true);

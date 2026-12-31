@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "names": [
+    {"name": "com.eli0shin.horde.prompt", "prompt": true, "selection": false},
+    {"name": "com.eli0shin.horde.prompt.selection", "prompt": true, "selection": true},
+    {"name": "com.eli0shin.horde.selection", "prompt": false, "selection": true}
+  ],
+  "messages": [
+    {"what": "both thumbs are down", "drag": 4821, "thumbs": 3, "start": [0, 0], "end": [0, 0], "text": "\udbff\udffd1;4821;3;0;0;0;0\udbff\udffc"},
+    {"what": "the right thumb slides right", "drag": 4821, "thumbs": 3, "start": [0, 0], "end": [212, 4], "text": "\udbff\udffd1;4821;3;0;0;212;4\udbff\udffc"},
+    {"what": "it keeps going", "drag": 4821, "thumbs": 3, "start": [0, 0], "end": [463, -8], "text": "\udbff\udffd1;4821;3;0;0;463;-8\udbff\udffc"},
+    {"what": "the right thumb lifts", "drag": 4821, "thumbs": 1, "start": [0, 0], "end": [463, -8], "text": "\udbff\udffd1;4821;1;0;0;463;-8\udbff\udffc"},
+    {"what": "the left thumb slides up", "drag": 4821, "thumbs": 1, "start": [-6, -171], "end": [463, -8], "text": "\udbff\udffd1;4821;1;-6;-171;463;-8\udbff\udffc"},
+    {"what": "the right thumb comes back", "drag": 4821, "thumbs": 3, "start": [-6, -171], "end": [463, -8], "text": "\udbff\udffd1;4821;3;-6;-171;463;-8\udbff\udffc"},
+    {"what": "the left thumb lifts", "drag": 4821, "thumbs": 2, "start": [-6, -171], "end": [463, -8], "text": "\udbff\udffd1;4821;2;-6;-171;463;-8\udbff\udffc"},
+    {"what": "the right thumb slides right", "drag": 4821, "thumbs": 2, "start": [-6, -171], "end": [540, -8], "text": "\udbff\udffd1;4821;2;-6;-171;540;-8\udbff\udffc"},
+    {"what": "both are up", "drag": 4821, "thumbs": 0, "start": [-6, -171], "end": [540, -8], "text": "\udbff\udffd1;4821;0;-6;-171;540;-8\udbff\udffc"},
+    {"what": "the first drag number", "drag": 0, "thumbs": 3, "start": [0, 0], "end": [0, 0], "text": "\udbff\udffd1;0;3;0;0;0;0\udbff\udffc"},
+    {"what": "the last drag number, and the furthest distances", "drag": 9999, "thumbs": 3, "start": [-999999, 999999], "end": [999999, -999999], "text": "\udbff\udffd1;9999;3;-999999;999999;999999;-999999\udbff\udffc"}
+  ]
+}

@@ -121,6 +121,14 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
     its turn from up or down to sideways. Apple's keyboard leaves that to the app, and Hordex decides it itself
     (ticket 215).
   - A shell and any other program get no drag: they don't say what their text is, so the keyboard has none to move in.
+- **Two thumbs on Hordex move the ends of a selection** in the terminal (ticket 211), with its Settings › Labs › Two-thumb
+  selection on. What the two apps say to each other is in [hordex-protocol.md](hordex-protocol.md).
+  - The edit menu is away until both thumbs lift, as it covers lines they may be selecting.
+  - Past the top or bottom a shell scrolls, a line for each line of the slide. A program that fills the screen, as Pi
+    does, stops the end there, since Horde has only what's on the screen.
+  - An end out of sight stays where it is until its own thumb has gone a whole line, and then the view goes to it.
+  - The keyboard coming up can take the top lines from a program that fills the screen. A selection that was all in them
+    goes.
 - **A held hardware key repeats** after macOS's delay and at its rate (UIKit sends one press and
   no repeats), as on the desktop.
 - **The key bar** stays under a terminal, on the on-screen
