@@ -531,9 +531,10 @@ impl State {
             return false;
         };
         let (x, y) = self.grid_px(&address, p.x, p.y);
+        let mut select_seq = 0;
         if let Some(viewer) = self.viewers.get(&address) {
             for action in [SelectAction::Press, SelectAction::Release] {
-                viewer.terminal.select(SelectEvent {
+                select_seq = viewer.terminal.select(SelectEvent {
                     clicks: 2,
                     ..SelectEvent::new(action, x, y)
                 });
@@ -541,6 +542,8 @@ impl State {
         }
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.selection = Some(pane.to_owned());
+            mobile.selected = false;
+            mobile.select_seq = select_seq;
         }
         true
     }
@@ -640,14 +643,19 @@ impl State {
                 viewer
                     .terminal
                     .select(SelectEvent::new(SelectAction::Press, ax, ay));
-                viewer
-                    .terminal
-                    .select(SelectEvent::new(SelectAction::Drag, fx, fy));
+                let select_seq =
+                    viewer
+                        .terminal
+                        .select(SelectEvent::new(SelectAction::Drag, fx, fy));
+                // The press alone clears the selection.
+                if let Some(mobile) = self.mobile.as_mut() {
+                    mobile.select_seq = select_seq;
+                }
             }
             rune::Phase::Move => {
                 viewer
                     .terminal
-                    .select(SelectEvent::new(SelectAction::Drag, fx, fy))
+                    .select(SelectEvent::new(SelectAction::Drag, fx, fy));
             }
             _ => {
                 viewer
@@ -656,6 +664,28 @@ impl State {
             }
         }
         self.after_input(tx);
+    }
+
+    /// Ends the touch selection when the terminal's goes, such as when a key is typed.
+    pub(super) fn mobile_follow_selection(&mut self) {
+        let Some(mobile) = self.mobile.as_ref() else {
+            return;
+        };
+        let shown = mobile
+            .selection
+            .as_deref()
+            .and_then(|pane| self.surface_address(pane))
+            .and_then(|address| self.viewers.get(&address)?.pane.as_ref())
+            .map(|pane| &pane.snapshot)
+            .filter(|snapshot| snapshot.select_seq >= mobile.select_seq);
+        let Some(selected) = shown.map(|snapshot| snapshot.selected) else {
+            return;
+        };
+        if mobile.selected && !selected {
+            self.mobile_end_selection();
+        } else if let Some(mobile) = self.mobile.as_mut() {
+            mobile.selected = selected;
+        }
     }
 
     pub fn mobile_edit(&mut self, edit: Edit, tx: &mut rune::Tx) {
@@ -712,6 +742,7 @@ impl State {
     fn mobile_end_selection(&mut self) {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.selection = None;
+            mobile.selected = false;
             mobile.handle = None;
         }
     }

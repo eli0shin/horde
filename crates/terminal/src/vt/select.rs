@@ -1,8 +1,10 @@
 use std::ptr;
 use std::time::{Duration, Instant};
 
+use copy_mode::Pos;
 use ghostty_vt_sys::*;
 
+use super::copy::Tracked;
 use super::{Vt, ok, set};
 use crate::input::{SelectAction, SelectEvent};
 use crate::snapshot::SelectionEnd;
@@ -18,6 +20,19 @@ pub(super) struct Selector {
     extending: bool,
     last: Option<SelectEvent>,
     tick_at: Option<Instant>,
+    last_row: Option<LastRow>,
+}
+
+/// Two cells of the selection's last row, the last of its rows to go.
+struct LastRow([Tracked; 2]);
+
+impl LastRow {
+    fn is_gone(&self) -> bool {
+        let top_left = |mark: &Tracked| mark.get(GHOSTTY_POINT_TAG_SCREEN) == Some(Pos::new(0, 0));
+        // A screen without scrollback moves what's on a row it scrolls away to the top left, and
+        // doesn't say so.
+        !self.0.iter().any(Tracked::is_there) || self.0.iter().all(top_left)
+    }
 }
 
 impl Selector {
@@ -45,6 +60,7 @@ impl Selector {
                 extending: false,
                 last: None,
                 tick_at: None,
+                last_row: None,
             }
         }
     }
@@ -124,6 +140,42 @@ impl Vt {
         }
     }
 
+    /// Clears the selection once none of its text is left.
+    pub(super) fn drop_lost_selection(&mut self) {
+        if self
+            .selector
+            .last_row
+            .as_ref()
+            .is_some_and(LastRow::is_gone)
+        {
+            self.clear_selection();
+        }
+    }
+
+    fn install_selection(&mut self, selection: &GhosttySelection) {
+        unsafe {
+            set(
+                self.term,
+                GHOSTTY_TERMINAL_OPT_SELECTION,
+                ptr::from_ref(selection).cast(),
+            )
+        };
+        self.selector.last_row = self.last_row(selection);
+    }
+
+    fn last_row(&self, selection: &GhosttySelection) -> Option<LastRow> {
+        let row_of = |end| {
+            let mut at = GhosttyPointCoordinate::default();
+            let tag = GHOSTTY_POINT_TAG_SCREEN;
+            let result =
+                unsafe { ghostty_terminal_point_from_grid_ref(self.term, end, tag, &mut at) };
+            (result == GHOSTTY_SUCCESS).then_some(at.y as usize)
+        };
+        let row = row_of(&selection.start)?.max(row_of(&selection.end)?);
+        let mark = |col| Tracked::new(self.term, Pos::new(row, col));
+        Some(LastRow([mark(0)?, mark(1)?]))
+    }
+
     pub fn autoscroll_deadline(&self) -> Option<Instant> {
         self.selector.tick_at
     }
@@ -169,18 +221,16 @@ impl Vt {
 
     pub fn select_all(&mut self) {
         let mut selection = GhosttySelection::default();
-        unsafe {
-            if ghostty_terminal_select_all(self.term, &mut selection) == GHOSTTY_SUCCESS {
-                set(
-                    self.term,
-                    GHOSTTY_TERMINAL_OPT_SELECTION,
-                    (&raw const selection).cast(),
-                );
-            }
+        let result = unsafe { ghostty_terminal_select_all(self.term, &mut selection) };
+        if result == GHOSTTY_SUCCESS {
+            self.install_selection(&selection);
         }
     }
 
     pub fn clear_selection(&mut self) {
+        self.selector.last = None;
+        self.selector.tick_at = None;
+        self.selector.last_row = None;
         unsafe { set(self.term, GHOSTTY_TERMINAL_OPT_SELECTION, ptr::null()) };
     }
 
@@ -314,35 +364,19 @@ impl Vt {
             return;
         };
         selection.end = end;
-        unsafe {
-            set(
-                self.term,
-                GHOSTTY_TERMINAL_OPT_SELECTION,
-                (&raw const selection).cast(),
-            )
-        };
+        self.install_selection(&selection);
     }
 
     unsafe fn apply(&mut self, e: GhosttySelectionGestureEvent) -> bool {
         let mut selection = GhosttySelection::default();
-        unsafe {
-            match ghostty_selection_gesture_event(
-                self.selector.gesture,
-                self.term,
-                e,
-                &mut selection,
-            ) {
-                GHOSTTY_SUCCESS => {
-                    set(
-                        self.term,
-                        GHOSTTY_TERMINAL_OPT_SELECTION,
-                        (&raw const selection).cast(),
-                    );
-                    true
-                }
-                _ => false,
-            }
+        let result = unsafe {
+            ghostty_selection_gesture_event(self.selector.gesture, self.term, e, &mut selection)
+        };
+        let selects = result == GHOSTTY_SUCCESS;
+        if selects {
+            self.install_selection(&selection);
         }
+        selects
     }
 
     unsafe fn set_ref(&self, e: GhosttySelectionGestureEvent, col: u16, row: u16) {

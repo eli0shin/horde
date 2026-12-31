@@ -193,6 +193,8 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   More…, which opens the terminal's own menu (rename, split, zoom). A tap puts it away. The
   keyboard stays as it was: putting it away would move the terminal and the selection with it,
   so only the key bar's keyboard button does.
+  The selection ends once none of its text is left, as when the keyboard comes up over a program that fills the
+  screen, such as Pi, and takes its top lines. It also ends when a key is typed.
   While a finger drags either end, iOS's own magnifier (`UITextLoupeSession`) shows the text at that
   end above the finger; the iPad's pointer covers nothing, so it gets none. iOS always puts it about 75
   points above the text, so on the terminal's top rows it's partly or wholly off the screen, as in
