@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.36.1
+
+### Patch Changes
+
+- [#367](https://github.com/eli0shin/horde/pull/367) [`bf99a19`](https://github.com/eli0shin/horde/commit/bf99a1945e453c3aa511c4310f5a5a1721163586) Thanks [@eli0shin](https://github.com/eli0shin)! - A selection in a terminal ends once none of its text is left, such as when the keyboard comes up over Pi and takes the top lines. It used to leave one stray character highlighted. On iPhone, iPad and Android, the handles and the edit menu go with it.
+
 ## 0.36.0
 
 ### Minor Changes
