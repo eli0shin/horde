@@ -9,6 +9,20 @@ const TEXT: &str = "whats the state of the build? i think the worker stopped and
 
 const FRAMES_A_KEY: usize = 7;
 
+/// The rows of the prompt's lines, and where in it each starts.
+fn rows(text: &str, width: usize) -> Vec<(usize, &str)> {
+    let mut at = 0;
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        for row in wrap(line, width) {
+            rows.push((at, row));
+            at += row.len();
+        }
+        at += 1;
+    }
+    rows
+}
+
 /// Rows of a line as Pi wraps it: the last space before a word that doesn't fit ends a row.
 fn wrap(line: &str, width: usize) -> Vec<&str> {
     let mut rows = Vec::new();
@@ -31,41 +45,38 @@ fn wrap(line: &str, width: usize) -> Vec<&str> {
 
 /// The prompt's rows, and its cursor's row and column among them.
 fn prompt(before: &str, after: &str, cols: usize) -> (Vec<String>, (usize, usize)) {
-    let line = format!("{before}{after}");
-    let rows = wrap(&line, cols - 1);
-    let (mut start, mut cursor) = (0, (0, 0));
-    for (y, row) in rows.iter().enumerate() {
+    let text = format!("{before}{after}");
+    let rows = rows(&text, cols - 1);
+    let mut cursor = (0, 0);
+    for (y, &(start, _)) in rows.iter().enumerate() {
         if start <= before.len() {
             cursor = (y, before[start..].chars().count());
         }
-        start += row.len();
     }
     (
-        rows.iter().map(|r| r.trim_end().to_owned()).collect(),
+        rows.iter().map(|(_, r)| r.trim_end().to_owned()).collect(),
         cursor,
     )
 }
 
 /// What Pi draws, with its prompt's border on row 3.
 pub fn frame(cols: usize, before: &str, after: &str) -> Vec<u8> {
-    let line = format!("{before}{after} ");
+    let text = format!("{before}{after}");
     let (_, (row, col)) = prompt(before, after, cols);
     let border = "─".repeat(cols);
     let mut out = format!("\x1b[?2026h\x1b[?7l\x1b[H\x1b[Jreply\x1b[3;1H{border}");
-    let mut left = before.len();
-    let rows = wrap(line.strip_suffix(' ').unwrap(), cols - 1);
+    let rows = rows(&text, cols - 1);
     let last = rows.len() - 1;
-    for (y, text) in rows.into_iter().enumerate() {
+    for (y, (start, text)) in rows.into_iter().enumerate() {
         out += &format!("\x1b[{};1H", y + 4);
         if y == row {
-            let (head, tail) = text.split_at(left);
+            let (head, tail) = text.split_at(before.len() - start);
             let on = tail.graphemes(true).next().unwrap_or(" ");
             let rest = tail.get(on.len()..).unwrap_or("");
             out += &format!("{head}\x1b[7m{on}\x1b[27m{rest}");
         } else {
             out += text;
         }
-        left = left.saturating_sub(text.len());
         if y == last {
             out += &format!("\x1b[{};1H{border}", y + 5);
         }
@@ -83,7 +94,7 @@ pub fn drawn<H: Horde>(phone: &Rig<H>) -> &Snapshot {
 }
 
 /// The prompt as `snapshot` has it.
-fn read(snapshot: &Snapshot) -> (Vec<String>, (usize, usize)) {
+pub fn read(snapshot: &Snapshot) -> (Vec<String>, (usize, usize)) {
     let rows = (3..snapshot.screen.len()).map(|y| snapshot.line(y));
     let rows: Vec<String> = rows.take_while(|row| !row.starts_with('─')).collect();
     let (col, row) = snapshot.cursor.position.unwrap();
@@ -381,7 +392,7 @@ fn commands_files_and_what_follows_a_return_wait_for_pi() {
 fn after_an_arrow_letters_are_drawn_again_within_a_round_trip() {
     let mut typist = Typist::new(20);
     typist.pi_has("fix ", "bug");
-    press(&mut typist.phone, Key::Left);
+    press(&mut typist.phone, Key::Up);
     typist.phone.slow = 6;
     typist.phone.types("the b");
     assert!(!is_ahead(&typist.phone));
@@ -393,7 +404,7 @@ fn after_an_arrow_letters_are_drawn_again_within_a_round_trip() {
 fn letters_already_drawn_stay_when_another_key_follows() {
     type Other<'a> = (&'a str, &'a dyn Fn(&mut Phone));
     let others: [Other; 4] = [
-        ("an arrow", &|phone| press(phone, Key::Left)),
+        ("an arrow", &|phone| press(phone, Key::Up)),
         ("escape", &|phone| press(phone, Key::Escape)),
         ("ctrl-e", &|phone| phone.ctrl('e')),
         ("another terminal", &|phone| {

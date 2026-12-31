@@ -321,7 +321,8 @@ impl PromptBox {
         around: Around,
         prompts: &mut Prompts,
     ) -> Option<Vec<u8>> {
-        let letter = matches!(ev.key, Key::Text(_) | Key::Backspace);
+        let moves = matches!(ev.key, Key::Left | Key::Right) && !self.guesses.lost();
+        let letter = matches!(ev.key, Key::Text(_) | Key::Backspace) || moves;
         if !around.mobile || letter && !ev.mods.ctrl && !ev.mods.alt {
             return None;
         }

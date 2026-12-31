@@ -117,7 +117,7 @@ fn what_changed_in_pi_meanwhile_is_known_a_round_trip_after_switching_to_it() {
 fn no_key_makes_autocorrect_wait_however_far_behind_pi_is() {
     type Presses<'a> = (&'a str, &'a dyn Fn(&mut Phone));
     let presses: [Presses; 9] = [
-        ("an arrow", &|phone| press(phone, Key::Left)),
+        ("an arrow", &|phone| press(phone, Key::Up)),
         ("two arrows", &|phone| {
             press(phone, Key::Up);
             press(phone, Key::Down);
@@ -228,8 +228,8 @@ fn a_late_report_doesnt_say_what_the_word_typed_now_is() {
 
         let mut phone = Phone::new(lag);
         phone.pi_has("say ", "");
-        press(&mut phone, Key::Left);
-        press(&mut phone, Key::Left);
+        press(&mut phone, Key::Up);
+        press(&mut phone, Key::Up);
         phone.writes("see @a teh build adn it ");
         phone.wait();
         assert_eq!(phone.before, "say see @a the build and it ", "lag {lag}");
@@ -243,8 +243,8 @@ fn a_space_ends_a_command_or_a_file_whatever_was_pressed_before_it() {
             let case = format!("lag {lag}, pause {pause}");
             let mut phone = Phone::new(lag);
             phone.pi_has("so ", "");
-            press(&mut phone, Key::Left);
-            press(&mut phone, Key::Left);
+            press(&mut phone, Key::Up);
+            press(&mut phone, Key::Up);
             phone.writes("@a");
             (0..pause).for_each(|_| phone.frame());
             phone.writes(" teh build adn it ");
@@ -292,8 +292,8 @@ fn a_shell_command_stays_one_through_its_spaces_and_other_keys() {
             let mut phone = Phone::new(lag);
             phone.raw = true;
             phone.pi_has(line, "");
-            press(&mut phone, Key::Left);
-            press(&mut phone, Key::Left);
+            press(&mut phone, Key::Up);
+            press(&mut phone, Key::Up);
             phone.writes("@a");
             (0..2 * lag + 5).for_each(|_| phone.frame());
             phone.writes(" teh teh ");
@@ -306,16 +306,7 @@ fn a_shell_command_stays_one_through_its_spaces_and_other_keys() {
 type NewLine = (&'static str, fn(&mut Phone));
 
 const NEW_LINES: [NewLine; 2] = [
-    ("a hardware keyboard", |phone| {
-        phone.horde.key(rune::KeyEvent {
-            key: Key::Enter,
-            mods: rune::Mods {
-                shift: true,
-                ..Default::default()
-            },
-        });
-        phone.frame();
-    }),
+    ("a hardware keyboard", Phone::new_line),
     ("the key bar's Shift", |phone| {
         phone.horde.shift();
         phone.types("\n");
@@ -548,39 +539,55 @@ fn a_menu_that_opened_unseen_corrects_nothing_once_pi_answers() {
 }
 
 /// What Pi's prompt has once every key on its way arrives.
-fn arriving<H: Horde>(phone: &Rig<H>) -> String {
-    let mut text = phone.before.clone();
+fn arriving<H: Horde>(phone: &Rig<H>) -> Line {
+    let mut line = Line {
+        before: phone.before.clone(),
+        after: phone.after.clone(),
+        ..Line::default()
+    };
     for (_, out) in &phone.up {
         let Out::Input(bytes) = out else { continue };
+        if SHIFT_RETURN.iter().any(|key| bytes.starts_with(key)) {
+            line.edit(Edit::Type('\n'));
+        }
+        match ARROWS.iter().position(|arrow| bytes.starts_with(arrow)) {
+            Some(0) => line.edit(Edit::Left),
+            Some(_) => line.edit(Edit::Right),
+            None => {}
+        }
         let keys = bytes.split(|&b| b == 0x1b).next().unwrap();
         for &key in keys {
             match key {
-                0x7f => drop(text.pop()),
-                b'\r' => text.clear(),
+                0x7f => line.edit(Edit::Backspace),
+                b'\r' => line.edit(Edit::Return),
                 key if key.is_ascii_control() => {}
-                key => text.push(key.into()),
+                key => line.edit(Edit::Type(key.into())),
             }
         }
     }
-    text
+    line
 }
 
-pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
+/// `lines` is whether Pi says what's on the other lines, and new lines are typed.
+pub fn types_at_random<H: Horde>(seed: u64, steps: usize, lines: bool) {
     let mut dice = seed;
     let mut roll = |sides: u64| {
         dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         (dice >> 33) % sides
     };
     let mut phone = Rig::<H>::new([1, 5, 12, 40][seed as usize % 4]);
+    phone.lines = lines;
     let lag = phone.lag;
     let (mut shown, mut frames) = (0, 0);
     // What should be there once the letters lost with a connection are typed again.
     let mut mended: Option<Line> = None;
     for step in 0..steps {
         let act = roll(60);
+        let mut went = 0;
         match act {
             0 => phone.repaints(),
             1 => phone.ctrl('e'),
+            24..28 if lines => phone.new_line(),
             2 => phone.types("\n"),
             3 => {
                 phone.focus(OTHER);
@@ -593,40 +600,58 @@ pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
             }
             4 => phone.lag = lag * (1 + roll(4) as usize),
             5 => phone.horde.key(rune::KeyEvent {
-                key: Key::Left,
+                key: Key::Up,
                 mods: Default::default(),
             }),
             6 => {
-                let before = phone.text();
+                let (before, after) = phone.sides();
                 mended = Some(Line {
                     before,
+                    after,
                     ..Line::default()
                 });
                 phone.up.clear();
                 phone.reconnects();
             }
             7..15 => phone.does(Field::delete),
+            15..18 => press(&mut phone, Key::Left),
+            18..20 => press(&mut phone, Key::Right),
+            20..24 => went = phone.moves(roll(7) as isize - 3),
             letter => phone.types(&char::from(b'a' + letter as u8 % 26).to_string()),
         }
         if let Some(line) = &mut mended {
             match act {
+                24..28 if lines => line.edit(Edit::Type('\n')),
                 2 => line.edit(Edit::Return),
                 7..15 => line.edit(Edit::Backspace),
-                letter @ 15.. => line.edit(Edit::Type((b'a' + letter as u8 % 26).into())),
+                15..24 => {
+                    let went = match act {
+                        15..18 => -1,
+                        18..20 => 1,
+                        _ => went,
+                    };
+                    let edit = if went < 0 { Edit::Left } else { Edit::Right };
+                    for _ in 0..went.abs() {
+                        match line.takes(edit) {
+                            true => line.edit(edit),
+                            false => *line = Line::default(),
+                        }
+                    }
+                }
+                letter @ 24.. => line.edit(Edit::Type((b'a' + letter as u8 % 26).into())),
                 _ => {}
             }
         }
         for _ in 0..roll(9) {
             phone.frame();
-            let text = phone.text();
+            let text = phone.sides();
             frames += 1;
-            shown += usize::from(!text.is_empty());
-            let mended = mended.as_ref().is_some_and(|l| l.before.ends_with(&text));
-            let right = mended || arriving(&phone).ends_with(&text);
+            shown += usize::from(!phone.text().is_empty());
+            let is = |l: &Line| l.before.ends_with(&text.0) && l.after.starts_with(&text.1);
+            let arriving = arriving(&phone);
             assert!(
-                right,
-                "seed {seed}, step {step}: {text:?} for {:?}",
-                arriving(&phone)
+                mended.as_ref().is_some_and(is) || is(&arriving),
+                "seed {seed}, step {step}: {text:?} for {arriving:?}"
             );
         }
     }
@@ -634,7 +659,8 @@ pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
     phone.wait();
     phone.types(" ");
     phone.wait();
-    assert_eq!(phone.text(), phone.before, "seed {seed}");
+    let pis = (phone.before.clone(), phone.after.clone());
+    assert_eq!(phone.sides(), pis, "seed {seed}");
     assert!(
         lag > 1 || shown * 2 > frames,
         "seed {seed}: {shown} of {frames}"
@@ -643,5 +669,7 @@ pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
 
 #[test]
 fn the_text_shown_is_never_wrong_whatever_is_typed_dropped_or_delayed() {
-    (1..=100).for_each(|seed| types_at_random::<Logic>(seed, 150));
+    for lines in [false, true] {
+        (1..=100).for_each(|seed| types_at_random::<Logic>(seed, 150, lines));
+    }
 }

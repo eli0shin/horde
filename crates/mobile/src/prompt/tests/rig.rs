@@ -59,6 +59,9 @@ pub struct Rig<H> {
     pub sent: Vec<Out>,
     pub before: String,
     pub after: String,
+    /// Whether Pi says what's on the other lines too. `before` and `after` have only the cursor's
+    /// when it doesn't.
+    pub lines: bool,
     pub focus: bool,
     pub raw: bool,
     pub fullscreen: bool,
@@ -122,6 +125,7 @@ impl<H: Horde> Rig<H> {
             sent: Vec::new(),
             before: String::new(),
             after: String::new(),
+            lines: false,
             focus: true,
             raw: false,
             fullscreen: true,
@@ -234,8 +238,19 @@ impl<H: Horde> Rig<H> {
                 self.menu = false;
                 self.focus = true;
             }
-            Out::Input(bytes) if SHIFT_RETURN.contains(&bytes.as_slice()) => {
-                self.before.clear();
+            Out::Input(bytes) if SHIFT_RETURN.contains(&bytes.as_slice()) => match self.lines {
+                true => self.before.push('\n'),
+                false => self.before.clear(),
+            },
+            Out::Input(bytes) if ARROWS.contains(&bytes.as_slice()) => {
+                let mut line = Line {
+                    before: std::mem::take(&mut self.before),
+                    after: std::mem::take(&mut self.after),
+                    ..Line::default()
+                };
+                let left = bytes == ARROWS[0];
+                line.edit(if left { Edit::Left } else { Edit::Right });
+                (self.before, self.after) = (line.before, line.after);
             }
             Out::Input(bytes) if bytes.starts_with(b"\x1b") => return,
             Out::Input(bytes) if bytes == b"\x03" => {
@@ -293,10 +308,19 @@ impl<H: Horde> Rig<H> {
 
     pub fn pi_says(&mut self) {
         let text = |text: &[u16]| String::from_utf16_lossy(text).replace('\u{fffd}', "");
-        let word = self.before.rsplit(' ').next().unwrap_or_default();
+        let word = self.before.rsplit([' ', '\n']).next().unwrap_or_default();
         let raw = self.raw || word.starts_with('@') || word == self.before && word.starts_with('/');
-        let before: Vec<u16> = self.before.encode_utf16().collect();
-        let after: Vec<u16> = self.after.encode_utf16().collect();
+        let utf16 = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let (above, before) = self
+            .before
+            .split_at(self.before.rfind('\n').map_or(0, |at| at + 1));
+        let (after, below) = self
+            .after
+            .split_at(self.after.find('\n').unwrap_or(self.after.len()));
+        let (above, before, after, below) =
+            (utf16(above), utf16(before), utf16(after), utf16(below));
+        let above = &above[above.len().saturating_sub(512)..];
+        let below = &below[..below.len().min(512)];
         let mut prompt = Prompt {
             pid: PID,
             ack: self.ack,
@@ -308,6 +332,8 @@ impl<H: Horde> Rig<H> {
                 raw,
                 before: text(&before[before.len().saturating_sub(256)..]),
                 after: text(&after[..after.len().min(256)]),
+                above: text(if before.len() <= 256 { above } else { &[] }),
+                below: text(if after.len() <= 256 { below } else { &[] }),
                 ..prompt
             };
         }
@@ -337,6 +363,18 @@ impl<H: Horde> Rig<H> {
             self.does(|field| field.insert(&c.to_string()));
             self.pause();
         }
+    }
+
+    /// As a hardware keyboard types it.
+    pub fn new_line(&mut self) {
+        self.horde.key(KeyEvent {
+            key: Key::Enter,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+        self.frame();
     }
 
     pub fn ctrl(&mut self, key: char) {

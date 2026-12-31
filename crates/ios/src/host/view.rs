@@ -1115,6 +1115,36 @@ define_class!(
             rect
         }
 
+        #[unsafe(method(beginFloatingCursorAtPoint:))]
+        fn begin_floating_cursor(&self, at: CGPoint) {
+            let at = (at.x as f32, at.y as f32);
+            super::with_host(move |host| {
+                let width = prompt::width(host.layer.runtime());
+                let view = host.view.ivars();
+                let [_, _, w, h] = view.caret.get();
+                view.field.borrow_mut().grab(at, (w, h), width);
+            });
+        }
+
+        #[unsafe(method(updateFloatingCursorAtPoint:))]
+        fn update_floating_cursor(&self, at: CGPoint) {
+            let typed = self.ivars().field.borrow_mut().drag((at.x as f32, at.y as f32));
+            let Some(typed) = typed else {
+                return;
+            };
+            super::with_host(move |host| host.typed(typed));
+            if let Some(delegate) = self.delegate() {
+                let this = Some(ProtocolObject::from_ref(self));
+                delegate.selectionWillChange(this);
+                delegate.selectionDidChange(this);
+            }
+        }
+
+        #[unsafe(method(endFloatingCursor))]
+        fn end_floating_cursor(&self) {
+            self.ivars().field.borrow_mut().let_go();
+        }
+
         #[unsafe(method_id(selectionRectsForRange:))]
         fn selection_rects(&self, _range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
             NSArray::new()

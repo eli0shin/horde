@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 
-use rune::{Key, KeyEvent};
+use rune::{Key, KeyEvent, Mods};
 use terminal::{Cell, CellFlags, Prompt, Row, Snapshot, Width};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::typing::{Edit, Known, Line, Own};
 
@@ -132,7 +133,7 @@ impl Guesses {
         }
         // What was held may delete letters that aren't there, and would take Pi's instead.
         let word = known.deleted_into(sent).unwrap_or_default();
-        let word = Some(word).filter(|word| !prompt.before.ends_with(word));
+        let word = Some(word).filter(|word| !Line::of(prompt).before.ends_with(word));
         let word: Vec<Edit> = word
             .iter()
             .flat_map(|w| w.chars())
@@ -180,6 +181,9 @@ impl Guesses {
                 self.heard_raw = false;
                 self.in_raw_word = false;
             }
+            if self.lost() && self.own.leaves(edit) {
+                self.keep_raw();
+            }
             self.own.edit(edit);
             self.edit(edit, now);
         }
@@ -190,7 +194,7 @@ impl Guesses {
             self.strays();
             return;
         };
-        if edit == Edit::Backspace && known.line.before.is_empty() {
+        if !known.line.takes(edit) {
             self.stopped = true;
             self.own = Own::default();
             self.strays();
@@ -416,7 +420,7 @@ impl Guesses {
         }
         let place = Place::of(snapshot)?;
         let (fit, line, edits) = self.left_to_draw(&place)?;
-        let (cells, col) = place.draw(fit, line, &edits)?;
+        let (cells, col) = place.draw(fit, line.cursors(), &edits)?;
         let row = Row {
             cells,
             matches: Vec::new(),
@@ -496,6 +500,7 @@ impl<'a> Place<'a> {
     }
 
     fn fits(&self, line: &Line) -> Option<Fit> {
+        let line = line.cursors();
         if self.after != line.after.trim_end() {
             return None;
         }
@@ -520,7 +525,7 @@ impl<'a> Place<'a> {
     /// Stops at the first edit that only Pi can place: it may wrap the line, open a menu or send it.
     fn draw(&self, fit: Fit, mut line: Line, edits: &[Edit]) -> Option<(Vec<Cell>, u16)> {
         let mut cells = self.row.cells[..self.col].to_vec();
-        let rest = &self.row.cells[self.col..];
+        let mut rest: VecDeque<Cell> = self.row.cells[self.col..].iter().cloned().collect();
         let cursor = &rest[0];
         let blank = Cell {
             text: "".into(),
@@ -530,7 +535,7 @@ impl<'a> Place<'a> {
         };
         let shown = rest.iter().rposition(|cell| !is_space(cell));
         let after = shown.map_or(0, |last| last + 1);
-        let after = after.max(line.after.chars().count());
+        let mut after = after.max(line.after.chars().count());
         let room = self.row.cells.len() - fit.padding.max(1);
         // Pi wraps by words, so a shorter first word may go back to the row above.
         let first_word = |cells: &[Cell]| fit.wrapped && !cells[fit.padding..].iter().any(is_space);
@@ -552,20 +557,58 @@ impl<'a> Place<'a> {
                 }
                 Edit::Backspace if cells.len() > fit.padding => {
                     let left = cells.len() - 1;
-                    let mut text = cells[left].text.as_str().chars();
-                    let one = text.next().is_none_or(one_cell) && text.next().is_none();
-                    if !one || first_word(&cells[..left]) {
+                    if !is_one(&cells[left]) || first_word(&cells[..left]) {
                         break;
                     }
                     cells.truncate(left);
+                }
+                Edit::Left if cells.len() > fit.padding => {
+                    let passed = line.after.graphemes(true).next().unwrap_or_default();
+                    let Some(passed) = cells.pop_if(|cell| shows(cell, passed)) else {
+                        break;
+                    };
+                    rest[0].flags = blank.flags;
+                    rest.push_front(cursor_on(passed));
+                    after += 1;
+                }
+                Edit::Right if after > 0 => {
+                    let passed = line.before.graphemes(true).next_back();
+                    if !shows(&rest[0], passed.unwrap_or_default()) {
+                        break;
+                    }
+                    let mut passed = rest.pop_front().expect("it has the cursor");
+                    passed.flags = blank.flags;
+                    cells.push(passed);
+                    let next = rest.pop_front().unwrap_or_else(|| blank.clone());
+                    rest.push_front(cursor_on(next));
+                    after -= 1;
                 }
                 _ => break,
             }
         }
         let col = cells.len();
-        cells.extend_from_slice(rest);
+        cells.extend(rest);
         cells.resize(self.row.cells.len(), blank);
         (cells != self.row.cells).then_some((cells, col as u16))
+    }
+}
+
+/// Whether what's in `cell` is one character that has it alone.
+fn is_one(cell: &Cell) -> bool {
+    let mut text = cell.text.as_str().chars();
+    cell.width == Width::Narrow && text.next().is_none_or(one_cell) && text.next().is_none()
+}
+
+/// Whether `cell` has all of `character`, and nothing else.
+fn shows(cell: &Cell, character: &str) -> bool {
+    let same = cell.text.as_str() == character || character == " " && is_space(cell);
+    cell.width == Width::Narrow && same
+}
+
+fn cursor_on(cell: Cell) -> Cell {
+    Cell {
+        flags: cell.flags | CellFlags::INVERSE,
+        ..cell
     }
 }
 
@@ -583,7 +626,10 @@ pub(super) fn edits(ev: &KeyEvent) -> Option<Vec<Edit>> {
     if ev.mods.ctrl || ev.mods.alt {
         return None;
     }
+    let plain = ev.mods == Mods::default();
     match &ev.key {
+        Key::Left if plain => Some(vec![Edit::Left]),
+        Key::Right if plain => Some(vec![Edit::Right]),
         Key::Text(text) => text_edits(text),
         Key::Backspace => Some(vec![Edit::Backspace]),
         Key::Enter if !ev.mods.shift => Some(vec![Edit::Return]),
