@@ -35,7 +35,8 @@ the machine's.
   - Photos (`PHPickerViewController`, run outside the app, so it needs no access to the
     library): images and videos, as many as are picked, numbered as they're picked and sent in
     that order (its ordered selection). It hands over what the library has (its current
-    representation): the compatible one would convert a screen recording from HEVC to H.264 first.
+    representation), so an HEVC recording arrives as HEVC; the compatible one may convert it first.
+    Photos still offers a HEIC photo as JPEG too, and that's the one read.
   - Files (`UIDocumentPickerViewController`, import mode): any files, as many as are picked,
     under their own names; Files' copies in the app are removed once read. An image among them
     goes by its extension, as a paste's image goes by its type.
@@ -96,6 +97,7 @@ The folder goes when the terminal is removed: it outlives a killed program and g
 - **Stop**, on that toast, ends the upload once the piece on its way is there. Eli, December 2026:
   "don't remove what was already sent and still paste paths for any full files that were sent". So
   the unfinished file's part stays on the machine, under the file's name, and its path isn't pasted.
+  `ffmpeg` can't open that part of an iPhone's recording: a `.mov` has its index at the end.
 - A file that can't be sent says why in an error toast ("Couldn't send photos to devbox" over
   "It's a folder"; or a file that can't be read, the core's reason, a dropped
   connection), one toast for each file. The files that did land are still pasted.
