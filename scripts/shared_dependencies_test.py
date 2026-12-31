@@ -227,11 +227,12 @@ class AndroidNdk(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
 
     def sdk(self, name):
-        version = re.search(r"^ndk_version=(.+)", (SCRIPTS / "android-env").read_text(), re.M)[1]
+        script = (SCRIPTS / "android-env").read_text()
+        version, api = (re.search(rf"^{key}=(.+)", script, re.M)[1] for key in ("ndk_version", "api"))
         ndk = self.root / name / "ndk" / version
         for host in ("linux-x86_64", "darwin-x86_64"):
             for target in ("aarch64", "x86_64"):
-                clang = ndk / f"toolchains/llvm/prebuilt/{host}/bin/{target}-linux-android33-clang"
+                clang = ndk / f"toolchains/llvm/prebuilt/{host}/bin/{target}-linux-android{api}-clang"
                 write(clang, "#!/bin/sh\n")
                 clang.chmod(0o755)
         write(ndk / "source.properties", "")

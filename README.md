@@ -178,7 +178,9 @@ crates. They live in `~/Library/Caches/horde-dependencies`, or `~/.cache/horde-d
 (set `HORDE_DEPENDENCIES_DIR` to move them), about 1 to 2 GB for each kind of build: debug, release,
 the iPhone simulator, Android. A checkout's copy takes no space of its own on APFS or btrfs. A
 dependency no build has used for 30 days is deleted, and deleting the whole folder is safe: the next
-build fills it again. Each checkout logs what went wrong with it in
+build fills it again. Android builds share a copy of the NDK beside it, in `horde-ndk`: 2 GB for each
+NDK version once the SDK it came from is gone, never deleted by itself, and safe to delete when no
+Android build is running. Each checkout logs what went wrong with it in
 `target/.shared-dependencies/log`.
 
 herdr-client's tests start their own isolated herdr-core (a `test-*` session with scratch dirs under
