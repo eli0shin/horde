@@ -24,6 +24,7 @@ struct Batch {
     sent: u64,
     total: u64,
     toast: Option<u64>,
+    stopped: bool,
 }
 
 impl State {
@@ -76,6 +77,7 @@ impl State {
                 sent: 0,
                 total: 0,
                 toast: None,
+                stopped: false,
             },
         );
         self.link.put(id, address, uploads);
@@ -117,7 +119,10 @@ impl State {
     }
 
     pub fn stop_send(&mut self, toast: u64) {
-        if let Some(id) = self.send_shown_by(toast) {
+        if let Some(id) = self.send_shown_by(toast)
+            && let Some(batch) = self.sends.batches.get_mut(&id)
+        {
+            batch.stopped = true;
             self.link.stop_put(id);
             self.toasts.release(toast);
             self.redraw = true;
@@ -129,6 +134,9 @@ impl State {
             if let Some(toast) = batch.toast {
                 self.toasts.release(toast);
                 self.redraw = true;
+            }
+            if batch.stopped {
+                continue;
             }
             let failed: Vec<PutFailed> = batch
                 .names

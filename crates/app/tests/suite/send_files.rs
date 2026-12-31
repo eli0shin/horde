@@ -188,6 +188,23 @@ fn stop_ends_the_send_its_toast_is_about_and_pastes_what_came_whole() {
 }
 
 #[test]
+fn a_stopped_send_says_nothing_when_the_app_lets_its_core_go() {
+    let (mut rt, fake) = runtime();
+    fake.core().hold_puts = true;
+    let upload = Upload::Bytes {
+        name: "a.mov".into(),
+        data: vec![7u8; 3 << 20].into(),
+    };
+    rt.update(|s: &mut State, _| s.send(THERE, vec![upload]));
+    frames(&mut rt, 40);
+    let id = rt.state.toasts.shown[0].id;
+    rt.state.stop_send(id);
+    rt.state.disconnect("in the background");
+    frames(&mut rt, 60);
+    assert_eq!(toasts(&rt), []);
+}
+
+#[test]
 fn a_click_beside_stop_only_puts_the_toast_away() {
     let (mut rt, fake) = runtime();
     fake.core().hold_puts = true;
@@ -516,7 +533,7 @@ fn a_stopped_send_keeps_what_came_and_says_which_files_came_whole() {
 }
 
 #[test]
-fn a_piece_that_fails_after_stop_is_no_failure() {
+fn a_piece_that_fails_after_stop_removes_nothing_and_is_no_failure() {
     let Some(core) = IsolatedCore::new() else {
         return;
     };
@@ -551,6 +568,7 @@ fn a_piece_that_fails_after_stop_is_no_failure() {
     let mut reader = std::fs::File::open(&long).unwrap();
     link.stop_put(1);
     std::fs::remove_file(&long).unwrap();
+    std::fs::write(&long, "what came").unwrap();
     std::io::copy(&mut reader, &mut std::io::sink()).unwrap();
     let deadline = Instant::now() + WAIT;
     loop {
@@ -565,4 +583,7 @@ fn a_piece_that_fails_after_stop_is_no_failure() {
         assert!(Instant::now() < deadline, "timed out stopping");
         std::thread::sleep(Duration::from_millis(5));
     }
+    let (_, paths, _) = put(&mut link, &terminal, vec![upload("next.txt", 600 << 10)]);
+    assert_eq!(paths.len(), 1);
+    assert_eq!(std::fs::read_to_string(&long).unwrap(), "what came");
 }
