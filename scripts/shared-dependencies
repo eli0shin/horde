@@ -61,14 +61,16 @@ def locked(path, how):
         yield
 
 
+def compiled_hashes(directory):
+    return {unit_hash(name) for folder in ["deps", "build"] for name in names(directory / folder)}
+
+
 class Unit:
     def __init__(self, record, built, text):
         self.record = record
         self.built = built
         self.fingerprint = int.from_bytes(bytes.fromhex(text), "little")
-
-    def dependencies(self):
-        return [dependency[3] for dependency in json.loads(Path(f"{self.record}.json").read_text())["deps"]]
+        self.dependencies = [needed[3] for needed in json.loads(Path(f"{record}.json").read_text())["deps"]]
 
 
 class Builds:
@@ -79,10 +81,14 @@ class Builds:
         self.units = {}
         for fingerprints in [*root.glob("*/.fingerprint"), *root.glob("*/*/.fingerprint")]:
             kind = str(fingerprints.parent.relative_to(root))
+            compiled = compiled_hashes(fingerprints.parent)
             for name in names(fingerprints):
                 unit = self.read(fingerprints / name)
-                if unit:
+                if unit and unit_hash(name) in compiled:
                     self.units[kind, name] = unit
+        self.by_fingerprint = {unit.fingerprint: key for key, unit in self.units.items()}
+        for key in built_on({None}, self):
+            del self.units[key]
         self.by_fingerprint = {unit.fingerprint: key for key, unit in self.units.items()}
 
     @staticmethod
@@ -115,7 +121,7 @@ def choose(source, destination, roots, own=(), replace=False):
 
     def decide(key):
         unit = source.units[key]
-        dependencies = [source.by_fingerprint.get(fingerprint) for fingerprint in unit.dependencies()]
+        dependencies = [source.by_fingerprint.get(fingerprint) for fingerprint in unit.dependencies]
         complete = all([dependency is not None and goes(dependency) for dependency in dependencies])
         if key[1].rpartition("-")[0] in own:
             return False
@@ -136,13 +142,16 @@ def choose(source, destination, roots, own=(), replace=False):
 
 
 def built_on(replaced, builds):
-    """The other units that need a replaced one, directly or not. Cargo would compile them again."""
+    """The other units that need a replaced one, directly or not. Cargo would compile them again.
+
+    None stands for every unit that isn't there.
+    """
     stale = set(replaced)
     while True:
         more = {
             key
             for key, unit in builds.units.items()
-            if key not in stale and any(builds.by_fingerprint.get(needed) in stale for needed in unit.dependencies())
+            if key not in stale and any(builds.by_fingerprint.get(needed) in stale for needed in unit.dependencies)
         }
         if not more:
             return stale - set(replaced)
@@ -176,9 +185,10 @@ def copy(keys, source, destination):
         shutil.rmtree(part, ignore_errors=True)
         copy_all(units, old / ".fingerprint", part)
         (new / ".fingerprint").mkdir(exist_ok=True)
+        arrived = compiled_hashes(new)
         for name in units:
             unit = Builds.read(part / name)
-            if unit and unit.built == source.units[kind, name].built:
+            if unit and unit_hash(name) in arrived and unit.built == source.units[kind, name].built:
                 (part / name).rename(new / ".fingerprint" / name)
         shutil.rmtree(part)
 
@@ -190,13 +200,23 @@ def tag(directory):
         file.write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
 
 
+def keep_only(directory, hashes):
+    present = {unit_hash(name) for name in names(directory / ".fingerprint")} | compiled_hashes(directory)
+    remove(directory, present - hashes)
+
+
+def drop_broken(builds):
+    for fingerprints in [*builds.root.glob("*/.fingerprint"), *builds.root.glob("*/*/.fingerprint")]:
+        kind = str(fingerprints.parent.relative_to(builds.root))
+        keep_only(fingerprints.parent, {unit_hash(name) for other, name in builds.units if other == kind})
+
+
 def drop_unused(store):
     oldest = time.time() - UNUSED_DAYS * 24 * 60 * 60
     for fingerprints in [*store.glob("*/.fingerprint"), *store.glob("*/*/.fingerprint")]:
         kind = fingerprints.parent
         used = {unit_hash(name) for name in names(fingerprints) if (fingerprints / name).stat().st_mtime >= oldest}
-        present = {unit_hash(name) for folder in [".fingerprint", "build", "deps"] for name in names(kind / folder)}
-        remove(kind, present - used)
+        keep_only(kind, used)
 
 
 def take(target, store):
@@ -226,6 +246,7 @@ def keep(target, store):
     with locked(state / "lock", fcntl.LOCK_EX), locked(store / "lock", fcntl.LOCK_EX):
         started = time.time_ns()
         source, destination = Builds(target), Builds(store)
+        drop_broken(destination)
         last = mtime(state / "kept")
         built = [key for key, unit in source.units.items() if unit.built > last]
         copied, needed = choose(source, destination, built, own_packages(), replace=True)
