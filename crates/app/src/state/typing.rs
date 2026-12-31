@@ -7,6 +7,8 @@ use unicode_segmentation::UnicodeSegmentation;
 const CUT: usize = 255;
 /// The least of a line's end that says it's the same line.
 const ENOUGH: usize = 32;
+/// With less than this left on a side of a line that goes on, more of it is taken from Pi.
+const LOW: usize = 128;
 
 /// The line Pi's cursor is on: what Pi last said of it, and what's been typed since.
 pub(super) struct Known {
@@ -20,6 +22,8 @@ pub enum Edit {
     Type(char),
     Backspace,
     Return,
+    Left,
+    Right,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -28,6 +32,8 @@ pub struct Line {
     pub after: String,
     /// The line may go on to the left of `before`.
     pub cut: bool,
+    /// It may go on to the right of `after`.
+    pub cut_after: bool,
 }
 
 impl Edit {
@@ -36,6 +42,8 @@ impl Edit {
             Edit::Type(c) => c.to_string().into_bytes(),
             Edit::Backspace => b"\x7f".to_vec(),
             Edit::Return => b"\r".to_vec(),
+            Edit::Left => b"\x1b[D".to_vec(),
+            Edit::Right => b"\x1b[C".to_vec(),
         }
     }
 }
@@ -46,18 +54,39 @@ impl Line {
             before: prompt.before.clone(),
             after: prompt.after.clone(),
             cut: units(&prompt.before) >= CUT,
+            cut_after: units(&prompt.after) >= CUT,
+        }
+    }
+
+    /// Whether `edit` stays in what's known of the line. Past that, only Pi knows what it does.
+    pub fn takes(&self, edit: Edit) -> bool {
+        match edit {
+            Edit::Type(_) | Edit::Return => true,
+            Edit::Backspace | Edit::Left => !self.before.is_empty(),
+            Edit::Right => !self.after.is_empty(),
         }
     }
 
     pub fn edit(&mut self, edit: Edit) {
         match edit {
             Edit::Type(c) => self.before.push(c),
-            Edit::Backspace => {
-                let last = self.before.grapheme_indices(true).next_back();
-                self.before.truncate(last.map_or(0, |(at, _)| at));
-            }
+            Edit::Backspace => self.before.truncate(self.last()),
             Edit::Return => *self = Line::default(),
+            Edit::Left => {
+                let passed = self.before.split_off(self.last());
+                self.after.insert_str(0, &passed);
+            }
+            Edit::Right => {
+                let next = self.after.graphemes(true).next().map_or(0, str::len);
+                self.before.extend(self.after.drain(..next));
+            }
         }
+    }
+
+    /// Where the character before the cursor starts.
+    fn last(&self) -> usize {
+        let last = self.before.grapheme_indices(true).next_back();
+        last.map_or(0, |(at, _)| at)
     }
 
     fn is(&self, prompt: &Prompt) -> bool {
@@ -65,7 +94,26 @@ impl Line {
         let same = ours == theirs
             || units(theirs) >= CUT && ours.ends_with(theirs)
             || self.cut && units(ours) >= ENOUGH && theirs.ends_with(ours);
-        same && self.after == prompt.after
+        let (ours, theirs) = (self.after.as_str(), prompt.after.as_str());
+        let same_after = ours == theirs
+            || units(theirs) >= CUT && ours.starts_with(theirs)
+            || self.cut_after && units(ours) >= ENOUGH && theirs.starts_with(ours);
+        same && same_after
+    }
+
+    /// Takes more of the line from `prompt`, which is the same one. Whether there was any.
+    fn refill(&mut self, prompt: &Prompt) -> bool {
+        let low = |ours: &str, theirs: &str| units(ours) < LOW && ours.len() < theirs.len();
+        let theirs = Line::of(prompt);
+        let before = low(&self.before, &theirs.before);
+        if before {
+            (self.before, self.cut) = (theirs.before, theirs.cut);
+        }
+        let after = low(&self.after, &theirs.after);
+        if after {
+            (self.after, self.cut_after) = (theirs.after, theirs.cut_after);
+        }
+        before || after
     }
 
     /// Pi says so too, a moment later.
@@ -75,7 +123,11 @@ impl Line {
 
     /// Whether Pi runs all of it as a shell command.
     pub(super) fn shell(&self) -> bool {
-        self.before.trim_start().starts_with('!') && !self.cut
+        let line = match self.before.trim_start() {
+            "" => self.after.trim_start(),
+            line => line,
+        };
+        line.starts_with('!') && !self.cut
     }
 
     /// Whether it ends in a command or a file, which a space ends.
@@ -112,8 +164,15 @@ impl Known {
             line.edit(*edits.next()?);
             done += 1;
         }
+        let confirmed = self.unconfirmed.drain(..done).collect();
+        if line.refill(prompt) {
+            self.line = line.clone();
+            for &edit in &self.unconfirmed {
+                self.line.edit(edit);
+            }
+        }
         self.confirmed = line;
-        Some(self.unconfirmed.drain(..done).collect())
+        Some(confirmed)
     }
 
     /// How many of the first `sent` Pi has: the most its text allows, so that nothing goes twice.
@@ -178,6 +237,7 @@ impl Own {
                 }
             }
             Edit::Type(c) if !c.is_whitespace() && self.line().is_none() => {}
+            Edit::Left | Edit::Right if !self.typed.takes(edit) => *self = Own::default(),
             edit => self.typed.edit(edit),
         }
     }
@@ -215,11 +275,17 @@ impl Own {
     /// Whether `prompt` has all of it.
     pub fn is_in(&self, prompt: &Prompt) -> bool {
         let (ours, theirs) = (self.typed.before.as_str(), prompt.before.as_str());
-        theirs.ends_with(ours) || units(theirs) >= CUT && ours.ends_with(theirs)
+        let before = theirs.ends_with(ours) || units(theirs) >= CUT && ours.ends_with(theirs);
+        before && prompt.after.starts_with(&self.typed.after)
+    }
+
+    /// Whether `edit` leaves it.
+    pub fn leaves(&self, edit: Edit) -> bool {
+        matches!(edit, Edit::Left | Edit::Right) && !self.typed.takes(edit)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.typed.before.is_empty()
+        self.typed.before.is_empty() && self.typed.after.is_empty()
     }
 
     pub fn ends_a_word(&self) -> bool {

@@ -110,6 +110,12 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   keys. Its Shift is a case key: a capital or a shifted US symbol (`:`, `!`) goes as Shift with the
   key it's on, as a hardware keyboard's does (under the kitty protocol, `A` is Shift+A, not a);
   Shift on Return, Tab, the arrows and End is the key bar's.
+- **Holding the space bar and dragging moves the cursor** in Pi's prompt and in the answer to a question, with Hordex
+  and with Apple's keyboard (ticket 209). In Pi's prompt it goes as presses of Left and Right, and what's typed next goes
+  in at the cursor however far behind Pi is.
+  - It stays in the line the cursor is on, through all the rows it wraps to: Pi tells Horde of no other line, and Up and
+    Down can swap the prompt for an earlier one.
+  - A shell and any other program get no drag: they don't say what their text is, so the keyboard has none to move in.
 - **A held hardware key repeats** after macOS's delay and at its rate (UIKit sends one press and
   no repeats), as on the desktop.
 - **The key bar** stays under a terminal, on the on-screen

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::ops::Range;
 
 use herdr_frontend::State;
@@ -9,6 +10,9 @@ use rune::{Ime, Key, Runtime, TextEdit};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::session;
+use drag::Drag;
+
+mod drag;
 
 const BACKSPACE: char = '\u{8}';
 
@@ -23,6 +27,7 @@ pub struct Field {
     /// What the keyboard selected in Pi's prompt, which Pi isn't told.
     selected: Option<Range<usize>>,
     marked: String,
+    drag: Option<Drag>,
     traits: Traits,
     /// The text went without the keyboard being told.
     dropped: bool,
@@ -44,9 +49,11 @@ pub struct Traits {
 
 /// What the keyboard did, to pass to [`enter`] once.
 #[must_use]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Typed {
     Keys(String),
+    /// An arrow, this many times.
+    Arrow(Key, usize),
     /// Bytes of the answer.
     Select(Range<usize>),
     /// Bytes of the answer, and where the cursor is afterwards.
@@ -80,7 +87,7 @@ impl Shown {
         let line = Line {
             before: answer.text[..start].to_owned(),
             after: answer.text[end..].to_owned(),
-            cut: false,
+            ..Line::default()
         };
         let typing = line.before.rsplit('\n').next().unwrap_or_default();
         let typing = Line {
@@ -158,8 +165,8 @@ impl Field {
         (!self.marked.is_empty()).then(|| start..start + units(&self.marked))
     }
 
-    /// Third-party keyboards select what they're about to delete. Pi can't be told of a selection
-    /// or a cursor, so there it counts for the next key only.
+    /// Third-party keyboards select what they're about to delete. Pi can't be told of a selection,
+    /// so there it counts for the next key only. Arrows take its cursor where the keyboard does.
     pub fn select(&mut self, range: Range<usize>) -> Option<Typed> {
         if self.place == Some(Place::Answer) {
             if range == self.selection() {
@@ -172,8 +179,47 @@ impl Field {
         }
         let cursor = units(self.parts().0);
         let inside = !range.is_empty() && range.end <= cursor && self.marked.is_empty();
+        let moves = range.is_empty() && self.marked.is_empty();
+        let to = range.start;
         self.selected = inside.then_some(range);
-        None
+        moves.then(|| self.go(to)).flatten()
+    }
+
+    /// Moves the cursor in Pi's prompt, a character at a time as Pi does.
+    fn go(&mut self, to: usize) -> Option<Typed> {
+        let line = self.line.as_mut()?;
+        let from = |line: &Line| units(&line.before).cmp(&to);
+        let way = from(line);
+        let (key, edit) = match way {
+            Ordering::Greater => (Key::Left, Edit::Left),
+            Ordering::Less => (Key::Right, Edit::Right),
+            Ordering::Equal => return None,
+        };
+        let mut times = 0;
+        while from(line) == way && line.takes(edit) {
+            line.edit(edit);
+            times += 1;
+        }
+        (times > 0).then(|| {
+            self.unsent += 1;
+            Typed::Arrow(key, times)
+        })
+    }
+
+    /// Apple's keyboard starts dragging the cursor, in a text box whose rows have `width`
+    /// characters at most.
+    pub fn grab(&mut self, at: (f32, f32), cell: (f32, f32), width: u16) {
+        self.drag = Drag::new(at, cell, width);
+    }
+
+    pub fn drag(&mut self, at: (f32, f32)) -> Option<Typed> {
+        let (text, cursor) = (self.text(), self.selection().end);
+        let to = self.drag.as_mut()?.to(at, &text, cursor);
+        self.select(to..to)
+    }
+
+    pub fn let_go(&mut self) {
+        self.drag = None;
     }
 
     pub fn mark(&mut self, text: &str) {
@@ -266,7 +312,7 @@ impl Field {
         self.line = Some(Line {
             before: text[..selection.start].to_owned(),
             after: text[selection.end..].to_owned(),
-            cut: false,
+            ..Line::default()
         });
         self.over = text[selection].to_owned();
     }
@@ -359,6 +405,11 @@ fn parts<'a>(line: Option<&'a Line>, over: &'a str) -> (&'a str, &'a str, &'a st
 pub fn enter(field: &RefCell<Field>, rt: &mut Runtime<State>, typed: Typed) {
     match typed {
         Typed::Keys(keys) => session::type_text(rt, &keys),
+        Typed::Arrow(key, times) => {
+            for _ in 0..times {
+                session::send(rt, Press::of(key.clone(), Default::default()));
+            }
+        }
         Typed::Select(range) => rt.ime(Ime::Select(range)),
         Typed::Replace {
             range,
@@ -400,6 +451,15 @@ pub fn caret(rt: &Runtime<State>) -> Option<[f32; 4]> {
     Some([x, y, if answering { cell() } else { w }, h])
 }
 
+/// The most characters in a row of the text box in use.
+pub fn width(rt: &Runtime<State>) -> u16 {
+    let s = &rt.state;
+    let answering = s.mobile_answer(rt.presented_focus_key()).is_some();
+    let address = s.model.keyboard_terminal().filter(|_| !answering);
+    let pane = address.and_then(|address| s.viewers.get(address)?.pane.as_ref());
+    pane.map_or(u16::MAX, |pane| pane.snapshot.cols.saturating_sub(2).max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use herdr_frontend::fixtures;
@@ -416,6 +476,7 @@ mod tests {
     mod drawn;
     mod dropped;
     mod logic;
+    mod moves;
     mod rig;
     mod steady;
 
@@ -428,6 +489,8 @@ mod tests {
     const PID: i32 = 42;
     const OTHER_PID: i32 = 43;
     const SHIFT_RETURN: [&[u8]; 2] = [b"\x1b[27;2;13~", b"\x1b[13;2u"];
+    /// Left and right.
+    const ARROWS: [&[u8]; 2] = [b"\x1b[D", b"\x1b[C"];
 
     const CORRECTS: (bool, bool) = (true, true);
     const RAW: (bool, bool) = (true, false);
@@ -512,7 +575,7 @@ mod tests {
         let mut phone = Phone::new(20);
         phone.types("say teh");
         phone.wait();
-        press(&mut phone, Key::Left);
+        press(&mut phone, Key::Up);
         assert_eq!(phone.text(), "", "the arrow moved Pi's cursor");
         phone.does(|field| field.replace(4..7, "the"));
         phone.wait();

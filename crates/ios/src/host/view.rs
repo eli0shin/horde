@@ -223,6 +223,7 @@ impl Host {
         let news = prompt::turn(&view.field, rt, view.soft.get() && on_screen);
         let caret = prompt::caret(rt).unwrap_or_default();
         view.caret.set(caret.map(|v| v * rt.zoom()));
+        view.row.set(prompt::width(rt));
         // In this order: told of the text first, a third-party keyboard gets the traits one change late.
         if news.traits {
             self.view.reloadInputViews();
@@ -722,6 +723,7 @@ pub struct ViewIvars {
     corners: OnceCell<Retained<UIView>>,
     field: RefCell<Field>,
     caret: Cell<[f32; 4]>,
+    row: Cell<u16>,
     delegate: RefCell<Option<Weak<ProtocolObject<dyn UITextInputDelegate>>>>,
     tokenizer: OnceCell<Retained<UITextInputStringTokenizer>>,
 }
@@ -1115,6 +1117,33 @@ define_class!(
             rect
         }
 
+        #[unsafe(method(beginFloatingCursorAtPoint:))]
+        fn begin_floating_cursor(&self, at: CGPoint) {
+            let [_, _, w, h] = self.ivars().caret.get();
+            let row = self.ivars().row.get();
+            let at = (at.x as f32, at.y as f32);
+            self.ivars().field.borrow_mut().grab(at, (w, h), row);
+        }
+
+        #[unsafe(method(updateFloatingCursorAtPoint:))]
+        fn update_floating_cursor(&self, at: CGPoint) {
+            let typed = self.ivars().field.borrow_mut().drag((at.x as f32, at.y as f32));
+            let Some(typed) = typed else {
+                return;
+            };
+            super::with_host(move |host| host.typed(typed));
+            if let Some(delegate) = self.delegate() {
+                let this = Some(ProtocolObject::from_ref(self));
+                delegate.selectionWillChange(this);
+                delegate.selectionDidChange(this);
+            }
+        }
+
+        #[unsafe(method(endFloatingCursor))]
+        fn end_floating_cursor(&self) {
+            self.ivars().field.borrow_mut().let_go();
+        }
+
         #[unsafe(method_id(selectionRectsForRange:))]
         fn selection_rects(&self, _range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
             NSArray::new()
@@ -1162,6 +1191,7 @@ impl MetalView {
             corners: OnceCell::new(),
             field: RefCell::default(),
             caret: Cell::default(),
+            row: Cell::default(),
             delegate: RefCell::default(),
             tokenizer: OnceCell::new(),
         });

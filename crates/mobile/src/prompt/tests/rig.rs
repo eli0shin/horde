@@ -237,6 +237,16 @@ impl<H: Horde> Rig<H> {
             Out::Input(bytes) if SHIFT_RETURN.contains(&bytes.as_slice()) => {
                 self.before.clear();
             }
+            Out::Input(bytes) if ARROWS.contains(&bytes.as_slice()) => {
+                let mut line = Line {
+                    before: std::mem::take(&mut self.before),
+                    after: std::mem::take(&mut self.after),
+                    ..Line::default()
+                };
+                let left = bytes == ARROWS[0];
+                line.edit(if left { Edit::Left } else { Edit::Right });
+                (self.before, self.after) = (line.before, line.after);
+            }
             Out::Input(bytes) if bytes.starts_with(b"\x1b") => return,
             Out::Input(bytes) if bytes == b"\x03" => {
                 if self.quitting {

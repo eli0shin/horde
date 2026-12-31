@@ -83,7 +83,7 @@ pub fn drawn<H: Horde>(phone: &Rig<H>) -> &Snapshot {
 }
 
 /// The prompt as `snapshot` has it.
-fn read(snapshot: &Snapshot) -> (Vec<String>, (usize, usize)) {
+pub fn read(snapshot: &Snapshot) -> (Vec<String>, (usize, usize)) {
     let rows = (3..snapshot.screen.len()).map(|y| snapshot.line(y));
     let rows: Vec<String> = rows.take_while(|row| !row.starts_with('─')).collect();
     let (col, row) = snapshot.cursor.position.unwrap();
@@ -381,7 +381,7 @@ fn commands_files_and_what_follows_a_return_wait_for_pi() {
 fn after_an_arrow_letters_are_drawn_again_within_a_round_trip() {
     let mut typist = Typist::new(20);
     typist.pi_has("fix ", "bug");
-    press(&mut typist.phone, Key::Left);
+    press(&mut typist.phone, Key::Up);
     typist.phone.slow = 6;
     typist.phone.types("the b");
     assert!(!is_ahead(&typist.phone));
@@ -393,7 +393,7 @@ fn after_an_arrow_letters_are_drawn_again_within_a_round_trip() {
 fn letters_already_drawn_stay_when_another_key_follows() {
     type Other<'a> = (&'a str, &'a dyn Fn(&mut Phone));
     let others: [Other; 4] = [
-        ("an arrow", &|phone| press(phone, Key::Left)),
+        ("an arrow", &|phone| press(phone, Key::Up)),
         ("escape", &|phone| press(phone, Key::Escape)),
         ("ctrl-e", &|phone| phone.ctrl('e')),
         ("another terminal", &|phone| {

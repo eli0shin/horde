@@ -4,6 +4,7 @@ use rune::Mods;
 use serde_json::json;
 
 use super::app::App;
+use super::moves::slides;
 use super::rig::running;
 use super::*;
 
@@ -93,6 +94,20 @@ fn a_word_at_the_end_of_an_answer_is_corrected() {
     assert_eq!(phone.text(), answer(&phone));
     assert_eq!(phone.news, [], "the keyboard hears nothing of its own text");
     assert_eq!(phone.before, "", "Pi gets none of it");
+}
+
+#[test]
+fn apples_keyboard_drags_the_cursor_through_the_lines_of_an_answer() {
+    let mut phone = answering();
+    phone.types("merge it");
+    new_line(&mut phone);
+    phone.types("then go");
+    let width = width(&phone.horde.rt);
+    let points = [(-2.0, 0.0), (-2.0, -1.0), (-2.0, 0.0), (-9.0, -1.0)];
+    let befores = slides(&mut phone, width, &points);
+    assert_eq!(befores, ["merge it\nthen ", "merge", "merge it\nthen ", ""]);
+    phone.types("so ");
+    assert_eq!(answer(&phone), "so merge it\nthen go");
 }
 
 #[test]

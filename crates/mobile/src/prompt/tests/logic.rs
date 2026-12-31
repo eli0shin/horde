@@ -98,7 +98,8 @@ fn encode(ev: &KeyEvent) -> Vec<u8> {
         Key::Enter if ev.mods.shift => SHIFT_RETURN[0].to_vec(),
         Key::Enter => b"\r".to_vec(),
         Key::Escape => b"\x1b".to_vec(),
-        Key::Left => b"\x1b[D".to_vec(),
+        Key::Left => ARROWS[0].to_vec(),
+        Key::Right => ARROWS[1].to_vec(),
         Key::Up => b"\x1b[A".to_vec(),
         Key::Down => b"\x1b[B".to_vec(),
         key => panic!("what does {key:?} send?"),
@@ -364,12 +365,23 @@ impl Horde for Logic {
     }
 
     fn enter(&mut self, field: &RefCell<Field>, typed: Typed) {
-        let Typed::Keys(text) = typed else {
-            panic!("{typed:?} isn't for a prompt")
-        };
-        for event in keys::typed(&text) {
-            let presses = self.bar.apply(event);
-            presses.into_iter().for_each(|press| self.key(press.event));
+        match typed {
+            Typed::Keys(text) => {
+                for event in keys::typed(&text) {
+                    let presses = self.bar.apply(event);
+                    presses.into_iter().for_each(|press| self.key(press.event));
+                }
+            }
+            Typed::Arrow(key, times) => {
+                let mods = Default::default();
+                (0..times).for_each(|_| {
+                    self.key(KeyEvent {
+                        key: key.clone(),
+                        mods,
+                    })
+                });
+            }
+            typed => panic!("{typed:?} isn't for a prompt"),
         }
         field.borrow_mut().entered();
     }
