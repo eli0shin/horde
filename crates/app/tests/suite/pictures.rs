@@ -180,6 +180,31 @@ fn the_keys_that_zoom_the_window_zoom_the_picture_instead() {
 }
 
 #[test]
+fn zoomed_in_and_back_out_a_picture_fits_a_window_of_another_size() {
+    let out = |rt: &mut Runtime<State>, by_scroll: bool| match by_scroll {
+        false => cmd(rt, '-'),
+        true => {
+            let at = center(image(rt));
+            rt.wheel_event(WheelEvent::new(0.0, -300.0).at(at.0, at.1).mods(CMD));
+            settle(rt);
+        }
+    };
+    for by_scroll in [false, true] {
+        let (mut rt, _) = opened(HERE, 0);
+        cmd(&mut rt, '=');
+        out(&mut rt, by_scroll);
+        out(&mut rt, by_scroll);
+        let size = (SIZE.0 * 0.6, SIZE.1 * 0.6);
+        rt.set_viewport(size, 2.0);
+        rt.state.window_sized(size.0, size.1);
+        settle(&mut rt);
+        let shown = image(&rt);
+        cmd(&mut rt, '0');
+        assert!(near(shown, image(&rt)), "by scroll: {by_scroll}");
+    }
+}
+
+#[test]
 fn a_pinch_and_cmd_scroll_zoom_about_the_pointer() {
     let (mut rt, _) = opened(HERE, 0);
     let fit = image(&rt);
