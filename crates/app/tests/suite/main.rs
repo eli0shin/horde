@@ -35,6 +35,7 @@ mod on_screen;
 mod open_links;
 mod panes;
 mod peek;
+mod pictures;
 mod popups;
 mod question_links;
 mod questions;

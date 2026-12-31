@@ -5,8 +5,8 @@ use rune::{Cx, El};
 use crate::State;
 use crate::view::overlay;
 use crate::view::{
-    dialog, help, jump, list, machines, menu, new_space, palette, picker, pr_finder, questions,
-    settings, space_picker,
+    dialog, help, jump, list, machines, menu, new_space, palette, picker, picture, pr_finder,
+    questions, settings, space_picker,
 };
 
 pub struct Listing {
@@ -142,6 +142,7 @@ fn box_key(state: &PopupState) -> &'static str {
         PopupState::Confirm(_) => "confirm",
         PopupState::Menu(_) => "menu",
         PopupState::Jump(_) => "agent-jump",
+        PopupState::Picture => picture::KEY,
     }
 }
 
@@ -190,6 +191,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> Option<El> {
         PopupState::Confirm(confirm) => (dialog::PLACE, dialog::confirm(s, confirm)),
         PopupState::Menu(m) => (menu::place(s, m), menu::view(s, m)),
         PopupState::Jump(j) => (jump::place(s), jump::view(s, j)),
+        PopupState::Picture => return picture::view(s),
     };
     Some(overlay::frame(s, key, place, body))
 }

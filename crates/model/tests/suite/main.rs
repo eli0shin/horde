@@ -11,6 +11,7 @@ mod links;
 mod modes;
 mod owner;
 mod peek;
+mod pictures;
 mod popups;
 mod review;
 mod tabs;

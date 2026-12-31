@@ -47,6 +47,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-questions-withdrawn", shell_questions_withdrawn),
     ("shell-questions-none", shell_questions_none),
     ("shell-questions-copy", shell_questions_copy),
+    ("shell-picture", shell_picture),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -331,6 +332,23 @@ fn shell_questions_none(s: &mut State) {
     s.connect(Box::new(fixtures::agents_core()));
     s.settle();
     s.step(0.0, model::Action::Open(model::Popup::Questions));
+    s.settle();
+}
+
+fn shell_picture(s: &mut State) {
+    let fake = fixtures::agents_core();
+    s.connect(Box::new(fake.clone()));
+    s.settle();
+    let Some(address) = s.model.focused_terminal().map(str::to_owned) else {
+        return;
+    };
+    let claim = s.model.window_id().to_owned();
+    let mut t = fake.core().terminals[&address].clone();
+    t.labels.insert(herdr_shared::labels::OWNER.into(), claim);
+    fake.update(t);
+    s.settle();
+    let chart = fixtures::chart(1600, 1000, [122, 162, 247]);
+    fixtures::open_pictures(&fake, &address, "n1", 0, &[("/tmp/chart.png", chart)]);
     s.settle();
 }
 

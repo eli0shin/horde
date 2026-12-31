@@ -47,6 +47,7 @@ use crate::{chord, keys};
 
 mod guess;
 mod mobile;
+pub mod pictures;
 mod prompt;
 pub mod question_links;
 pub mod reader;
@@ -431,6 +432,7 @@ struct Ui {
     context_top: bool,
     copy_cursor: bool,
     context_to: Option<f32>,
+    picture_zoom: Option<AppCommand>,
 }
 
 struct DividerDrag {
@@ -535,6 +537,7 @@ pub struct State {
     now: f64,
     pub toasts: Toasts,
     sends: send::Sends,
+    pub viewer: pictures::Viewer,
     pub updates: Updates,
     keys: Option<Watcher>,
     keys_read: Option<String>,
@@ -733,6 +736,7 @@ impl State {
             now: 0.0,
             toasts,
             sends: Default::default(),
+            viewer: Default::default(),
             updates: Updates::default(),
             keys: None,
             keys_read,
@@ -1181,6 +1185,7 @@ impl State {
         }
         self.settle_reader_copy();
         self.show_answer();
+        self.show_picture();
         self.relist(false);
         self.arm_which_key();
         handled
@@ -1277,7 +1282,9 @@ impl State {
                     }
                 }
             }
-            model::Mode::Popup(PopupState::Confirm(_) | PopupState::Menu(_)) => {}
+            model::Mode::Popup(
+                PopupState::Confirm(_) | PopupState::Menu(_) | PopupState::Picture,
+            ) => {}
             model::Mode::Popup(PopupState::Jump(_)) => {
                 if !jumping(before) && self.sidebar.hidden {
                     self.sidebar.hidden = false;
@@ -1705,6 +1712,9 @@ impl State {
     }
 
     fn app_command(&mut self, command: AppCommand) {
+        if self.zoom_picture(command) {
+            return;
+        }
         match command {
             AppCommand::Quit | AppCommand::CloseWindow | AppCommand::Maximize => {
                 self.ui.window.push(command)
@@ -1946,6 +1956,7 @@ impl State {
             Some(Focus::Peek) => tx.focus_when_shown(PEEK_KEY, false),
             Some(Focus::None) | None => {}
         }
+        self.apply_picture_zoom(tx);
         if let Some(key) = self.ui.focus_key.take() {
             tx.focus_when_shown(key, false);
         }
@@ -2070,6 +2081,7 @@ impl State {
             self.redraw = true;
         }
         self.show_sends();
+        self.show_picture();
         if let Some(due) = self.toasts.next_due() {
             self.wake_at(due);
         }

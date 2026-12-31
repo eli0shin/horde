@@ -26,6 +26,7 @@ use crate::keys::{Chord, Context, Key, Keymap, Lookup, Mods, Press};
 use crate::mode::{self, Mode, PopupState};
 use crate::moves::{AwayAgents, Moves, Unfinished};
 use crate::owner::Owner;
+use crate::pictures::Pictures;
 use crate::questions::{self, Questions};
 use crate::view::{Before, SeenRecord, View};
 use crate::which_key::{self, Reveal, WhichKey};
@@ -240,6 +241,7 @@ pub(crate) enum Pending {
         paths: Vec<String>,
     },
     Questions(questions::Lookup),
+    Picture(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -289,6 +291,7 @@ pub struct Model {
     pub(crate) scan: bool,
     pub(crate) new_space: Option<NewSpace>,
     pub(crate) questions: Questions,
+    pub(crate) pictures: Option<Pictures>,
     pub(crate) openings: u64,
     pub(crate) checks: BTreeMap<String, Check>,
     pub(crate) front: Front,
@@ -373,6 +376,7 @@ impl Model {
             scan: false,
             new_space: None,
             questions: Questions::default(),
+            pictures: None,
             openings: 0,
             checks: BTreeMap::new(),
             front: Front::default(),
@@ -1002,6 +1006,7 @@ impl Model {
                     m.mirror.reconnected();
                     m.refresh();
                 }
+                self.pictures_reconnected(fx);
             }
             Event::Lost => {
                 self.connected = false;
@@ -1385,7 +1390,8 @@ impl Model {
             | Pending::LaunchFailed { .. }
             | Pending::Checkout { .. }
             | Pending::DeadSpaces { .. }
-            | Pending::Questions(_) => {}
+            | Pending::Questions(_)
+            | Pending::Picture(_) => {}
         }
     }
 
@@ -1416,6 +1422,7 @@ impl Model {
             }
             Pending::DeadSpaces { before, paths } => self.swept(before, &paths, &result, fx),
             Pending::Questions(lookup) => self.questions_answered(lookup, &result, fx),
+            Pending::Picture(opening) => self.picture_read(opening, &result, fx),
             Pending::Launch { .. }
             | Pending::Adopt(_)
             | Pending::Kill(_)
@@ -2027,6 +2034,7 @@ impl Model {
         self.landed(before, fx);
         self.focus_requests(before);
         self.return_to_question(fx);
+        self.close_pictures();
         if let Mode::Copy(copy) = &self.mode
             && (!self.world.is_live(&copy.address)
                 || self.keyboard_terminal() != Some(copy.address.as_str()))

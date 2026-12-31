@@ -591,6 +591,10 @@ impl ExecResult {
         text(&self.stdout)
     }
 
+    pub fn stdout_bytes(&self) -> Vec<u8> {
+        bytes(&self.stdout)
+    }
+
     pub fn stderr_text(&self) -> String {
         text(&self.stderr)
     }
@@ -601,10 +605,13 @@ impl ExecResult {
 }
 
 fn text(encoded: &str) -> String {
+    String::from_utf8_lossy(&bytes(encoded)).into_owned()
+}
+
+fn bytes(encoded: &str) -> Vec<u8> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD
         .decode(encoded.as_bytes())
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()
 }
 

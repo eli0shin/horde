@@ -37,6 +37,7 @@ impl State {
             .set_window_id(crate::owner::window_id(Some(device)));
         self.model
             .set_links_open_tabs(mobile.device == Device::Phone);
+        self.model.set_no_pictures();
         self.mobile = Some(Box::new(mobile));
     }
 

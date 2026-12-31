@@ -11,6 +11,7 @@ pub const CLOSE_TO: &str = "herdr.close_to";
 pub const TAB_NAME: &str = "herdr.tab_name";
 pub const OWNER: &str = "herdr.owner";
 pub const OPEN_URL: &str = "herdr.open_url";
+pub const OPEN_PICTURE: &str = "herdr.open_picture";
 pub const OPENED: &str = "herdr.opened";
 pub const PINNED: &str = "herdr.pinned";
 pub const RIGHT_CLICK: &str = "herdr.right-click";
@@ -99,9 +100,18 @@ pub fn owner(labels: &Labels) -> Option<&str> {
 }
 
 pub fn open_url(labels: &Labels) -> Option<(&str, &str)> {
-    let (nonce, url) = labels.get(OPEN_URL)?.split_once(' ')?;
-    let url = url.trim();
-    (!nonce.is_empty() && !url.is_empty()).then_some((nonce, url))
+    request(labels, OPEN_URL)
+}
+
+/// The nonce, and the file on the terminal's machine that lists the pictures.
+pub fn open_picture(labels: &Labels) -> Option<(&str, &str)> {
+    request(labels, OPEN_PICTURE)
+}
+
+fn request<'l>(labels: &'l Labels, key: &str) -> Option<(&'l str, &'l str)> {
+    let (nonce, what) = labels.get(key)?.split_once(' ')?;
+    let what = what.trim();
+    (!nonce.is_empty() && !what.is_empty()).then_some((nonce, what))
 }
 
 pub fn tab_name(labels: &Labels) -> Option<&str> {

@@ -109,13 +109,14 @@ review", and the which-key popup titles the key "Review on" while the review has
   Ctrl+J and Ctrl+K (next and previous question, `popup.down` and `popup.up`), Ctrl+U and Ctrl+D
   (half a page of the context, `popup.scroll_up` and `popup.scroll_down`), Ctrl+X (clears the
   answer, `popup.clear`) and Esc, and types everything else into its answer, Shift+Enter a new
-  line; it binds no arrow and no Page Up/Down.
+  line; it binds no arrow and no Page Up/Down. A picture reads ← and → (previous and next), `q` and
+  Esc, and the zoom keys zoom it instead of the window (`docs/popups.md` "Pictures").
   What each popup lists is `docs/popups.md`.
 - **H/J/K/L in a popup without a text field.** The settings dialog, the Machines dialog, the
-  machine filter, "Review on", the sort menu, the context menus and the confirm dialog have no
+  machine filter, "Review on", the sort menu, the context menus, the confirm dialog and a picture have no
   field, so plain H, J, K and L stand for ←, ↓, ↑ and → there and do what that popup's arrow does:
   J and K move the cursor, wrapping as ↓
-  and ↑ do. No popup reads ← or → yet, so H and L do nothing, and the confirm dialog reads no
+  and ↑ do. Only a picture reads ← and →, so H and L do nothing elsewhere, and the confirm dialog reads no
   arrow, so none of the four does anything there. A popup with a field (the palette, the pickers,
   the keys help, the add-a-machine dialog, the prompt) types the letters into it. The agent-jump
   bar takes them as labels. With Shift, Ctrl, Cmd or Alt they are other keys. The key file's

@@ -20,6 +20,7 @@ pub enum PopupState {
     Prompt(Prompt),
     Confirm(Confirm),
     Menu(Menu),
+    Picture,
 }
 
 impl PopupState {
@@ -27,7 +28,10 @@ impl PopupState {
         match self {
             PopupState::List(list) => Some(list.popup),
             PopupState::Jump(_) => Some(Popup::AgentJump),
-            PopupState::Prompt(_) | PopupState::Confirm(_) | PopupState::Menu(_) => None,
+            PopupState::Prompt(_)
+            | PopupState::Confirm(_)
+            | PopupState::Menu(_)
+            | PopupState::Picture => None,
         }
     }
 
@@ -49,7 +53,10 @@ impl PopupState {
                     | Popup::ReviewOn
             ),
             PopupState::Prompt(_) => true,
-            PopupState::Jump(_) | PopupState::Confirm(_) | PopupState::Menu(_) => false,
+            PopupState::Jump(_)
+            | PopupState::Confirm(_)
+            | PopupState::Menu(_)
+            | PopupState::Picture => false,
         }
     }
 }
@@ -316,6 +323,14 @@ pub fn popup_key(state: &PopupState, chord: Chord) -> Option<Action> {
         return match (key, mods) {
             (Key::Up, Mods::NONE) => list(P::Up),
             (Key::Down, Mods::NONE) => list(P::Down),
+            _ => None,
+        };
+    }
+    if let PopupState::Picture = state {
+        return match (key, mods) {
+            (Key::Left, Mods::NONE) => list(P::Up),
+            (Key::Right, Mods::NONE) => list(P::Down),
+            (Key::Char('q'), Mods::NONE) => list(P::Close),
             _ => None,
         };
     }

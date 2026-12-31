@@ -917,7 +917,7 @@ impl Model {
         }
     }
 
-    fn open_popup(&mut self, state: PopupState, fx: &mut Effects) {
+    pub(crate) fn open_popup(&mut self, state: PopupState, fx: &mut Effects) {
         self.close_mode(fx);
         self.mode = Mode::Popup(state);
     }
@@ -1189,6 +1189,8 @@ impl Model {
             (PopupState::List(list), PopupAction::Down) => list.step(1),
             (PopupState::List(list), PopupAction::PageUp) => list.step(-mode::PAGE),
             (PopupState::List(list), PopupAction::PageDown) => list.step(mode::PAGE),
+            (PopupState::Picture, PopupAction::Up) => self.step_pictures(-1, fx),
+            (PopupState::Picture, PopupAction::Down) => self.step_pictures(1, fx),
             (PopupState::Menu(menu), PopupAction::Up) => menu.step(-1),
             (PopupState::Menu(menu), PopupAction::Down) => menu.step(1),
             (PopupState::Menu(menu), PopupAction::Choose) => {

@@ -12,6 +12,7 @@ pub mod overlay;
 pub mod palette;
 pub mod peek;
 pub mod picker;
+pub mod picture;
 pub mod popup;
 pub mod pr_finder;
 pub mod questions;

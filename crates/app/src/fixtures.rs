@@ -396,6 +396,81 @@ pub fn exec_answers(fake: &crate::link::Fake, argv: &[&str], code: i32, stdout: 
         .insert(argv.iter().map(|a| (*a).to_owned()).collect(), Ok(result));
 }
 
+/// A made-up chart, drawn from its size and `hue` alone.
+pub fn chart(width: u32, height: u32, hue: [u8; 3]) -> Vec<u8> {
+    let bars = 12;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let bar = x * bars / width;
+            let top = height * (2 + (bar * 7 + 3) % 9) / 13;
+            let gap = (x * bars) % width < width / 6;
+            let line = y % (height / 8).max(1) < 2 || x % (width / 8).max(1) < 2;
+            let ink = match (height - y < top && !gap, line) {
+                (true, _) => hue,
+                (false, true) => [70, 74, 90],
+                (false, false) => [30, 32, 44],
+            };
+            rgba.extend([ink[0], ink[1], ink[2], 255]);
+        }
+    }
+    png(width, height, &rgba)
+}
+
+/// A picture that a PNG can't make small.
+pub fn noise(width: u32, height: u32) -> Vec<u8> {
+    let mut seed = 1u32;
+    let rgba: Vec<u8> = (0..width * height)
+        .flat_map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [_, r, g, b] = seed.to_le_bytes();
+            [r, g, b, 255]
+        })
+        .collect();
+    png(width, height, &rgba)
+}
+
+fn png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(rgba))
+        .expect("a PNG in memory");
+    bytes
+}
+
+/// Asks the window that owns `address` to open `pictures` at `at`, as Pi does.
+pub fn open_pictures(
+    fake: &crate::link::Fake,
+    address: &str,
+    nonce: &str,
+    at: usize,
+    pictures: &[(&str, Vec<u8>)],
+) {
+    let machine = herdr_shared::machine_of(address).map(str::to_owned);
+    let list = format!("/tmp/pi-pictures/{nonce}.json");
+    let paths: Vec<&str> = pictures.iter().map(|(path, _)| *path).collect();
+    let mut t = {
+        let mut core = fake.core();
+        for (path, bytes) in pictures {
+            core.files
+                .insert((machine.clone(), (*path).to_owned()), bytes.clone());
+        }
+        let named = serde_json::json!({"pictures": paths, "at": at}).to_string();
+        core.files
+            .insert((machine, list.clone()), named.into_bytes());
+        core.terminals[address].clone()
+    };
+    t.labels.insert(
+        herdr_shared::labels::OPEN_PICTURE.into(),
+        format!("{nonce} {list}"),
+    );
+    fake.update(t);
+}
+
 pub fn agents_core() -> crate::link::Fake {
     use herdr_proto::StatusState::*;
     let one = |tab_id: &str, name: &str, pane_id: &str, address: &str| {

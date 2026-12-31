@@ -19,6 +19,7 @@ pub mod moves;
 pub mod names;
 mod owner;
 pub mod peek;
+pub mod pictures;
 pub mod popups;
 pub mod prs;
 pub mod questions;
@@ -48,5 +49,6 @@ pub use model::{
     TerminalUpdate,
 };
 pub use names::TabPill;
+pub use pictures::Pictures;
 pub use view::{JumpList, View};
 pub use world::{Machine, MachineKey, Place, SpaceExt, World, folder_name, tab_name};

@@ -133,6 +133,7 @@ The new-space picker and the PR finder keep their mods' own matching:
 | Review on | `ctrl-g /` on the review | 340 wide, 40 from the top, ≤ 0.5 | This computer and each machine: its status dot, "offline" when it isn't up, a check on the machine whose review shows (the cursor starts there), "⏎ review" on the cursor's row (`docs/review-and-peek.md`). | Shows that machine's review, starting one there if none runs, and closes. | No: J/K move |
 | Machines | the palette, the settings dialog's Machines row | 520 wide dialog | This computer and each machine: its line, hc version and what it needs run; "Add a machine". | Opens the machine's menu (Connect now, Copy <command>, Rename, Remove), or the add dialog. | No: J/K move (a machine's menu too) |
 | Questions | `ctrl-g a` (`questions.open`), a "? N" chip, a question's toast | 1056 wide (never wider than the window), 40 from the top, down to 40 from the bottom at most, the context taking the height; "Questions", "N open · Esc" | Every open question, grouped by the session that asked (its icon and name, as its Agents row has it), the group with the oldest question first and each oldest first: a yellow dot, the question, "draft" once an answer is started, its age. 230 tall at most, and on iPhone and iPad its first two questions, whole, with the session headers above them; the rest scroll. Under them the selected question: the context (CommonMark with tables, as rune-kit's Markdown draws it; scrolls) and an answer field growing to 8 lines. The questions, the context, the reason and the answer are set in the terminal's font, size and weight (`font`, `font_size`, `font_style`, and the bold style for bold); code in the context is drawn as Pi draws it in the terminal, inline code purple and code blocks indented, neither on a background. `ctrl-g a` opens on the oldest question, a chip on that session's oldest, a toast on its question; with none open, `ctrl-g a` opens on "No questions are waiting on you." and shows the first question that arrives. Ctrl+J/K move through the list, wrapping; a press on a row selects it. Ctrl+X clears the answer and sends nothing. On iPhone and iPad the answer field keeps the keys while a question shows: a tap anywhere in the popup, a question picked, an answer sent, the app back in the foreground, or the keyboard back leaves them there, and a key that finds the focus elsewhere goes to the answer. Drafts are kept per question until sent or the question goes. A question withdrawn while on screen stays, dimmed and struck through under its context, with "Withdrawn: <reason>" and its unsent draft read-only, until Ctrl+J/K or Esc. The context, and a withdrawn question's struck-through line, select and copy as a terminal's text does, and selecting or copying never touches the answer, which keeps the keyboard: a drag selects (across the context's blocks and into a withdrawn question too), a double-click a word, a triple-click a paragraph, letting go copies (`copy_on_select`), and `terminal.copy`'s key (`cmd-c`) copies, unless the answer has a selection of its own, which it copies instead. `mod.open:copy-mode`'s key (`ctrl-g [`) runs copy mode on them, as on a terminal, its cursor a block on the last line shown and its selection the terminal's: Vim's motions (`j` and `k` by line, a paragraph or a list item each one; `H`, `M`, `L` and the page keys by what the context shows, which scrolls with them), `v`, `V`, `ctrl-v` and `y`; a yank copies the text as drawn (a blank line between blocks) and leaves, and Esc drops the selection, else leaves, back on the answer. On iPhone and iPad a long press selects the word under the finger, with the terminal's blue handles and an edit menu of Copy and Select All; a tap on the text puts it away. | Sends the answer; the question leaves and the oldest left is selected; the popup closes when none are left. An empty answer sends nothing. | Yes |
+| Picture | a click on a picture in a Pi session | the whole window, dimmed 85% | The picture ([Pictures](#pictures)). | — | No |
 | Add a machine | the palette, the Machines dialog | 560 wide dialog | A `user@host` field over the ssh config's hosts not added yet, then "Add <typed>". A row says when it's connecting and what went wrong. | Adds the machine and stays open; copies `hc machine add <target>` when it needs a terminal. | Yes |
 
 A key shown beside a command (the palette's rows, menu items, the keys help's first key) is its
@@ -149,6 +150,27 @@ The settings dialog lists files instead of editing values: Horde is set up by fi
 (`docs/settings.md`, `docs/keys.md`), and Herdr app's 880 pt settings window has no counterpart.
 The editor runs as `/bin/sh -c 'exec ${EDITOR:-nvim} "$1"' sh <file>` on this computer: in the
 shown space when it is this computer's, else the first of this computer's spaces, else a new one.
+
+## Pictures
+
+Clicking a picture in a Pi session opens the original over the window, not the small copy Pi draws
+in the terminal. The session can run on any machine; the picture opens where it was clicked
+([`cli.md`](cli.md#opening-pictures-where-you-are)).
+
+- **Fitted.** All of the picture shows, 24 points from the window's edges at least. One smaller than
+  that shows at a point for each of its pixels, never enlarged.
+- **Zoom.** Cmd+scroll and, on the Mac, a pinch on the trackpad zoom about the pointer. The keys that zoom the
+  window (`cmd-=`, `cmd--`, `cmd-0`) zoom the picture instead while it's open: in, out, and back to
+  fitted. It goes from fitted to 8 times its pixels. Ctrl+scroll zooms too, and Linux has
+  the zoom keys on Ctrl as well (`docs/keys.md` "On Linux"): Omarchy keeps Super with the scroll
+  wheel, `=`, `-` and `0` for itself.
+- **Moving around.** Zoomed in, a drag or a scroll moves the picture, no further than its edges.
+- **The others.** ← and → show the previous and next picture of the whole session, each fitted, and
+  stop at the first and the last.
+- **Closing.** `q`, Esc, or a press outside the picture. Esc closes it zoomed in too.
+
+"Loading the picture…" shows once a picture has taken half a second. One that can't be shown says
+why, and is read again when the arrows come back to it.
 
 ## Pane names
 

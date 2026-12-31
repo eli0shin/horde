@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use herdr_proto::methods::TerminalLabel;
-use herdr_shared::labels;
+use herdr_shared::{labels, machine_of};
 
 use crate::effect::{Effect, Effects, Request, Token};
 use crate::links::is_url;
@@ -11,8 +11,9 @@ use crate::model::{Model, Pending};
 pub(crate) struct Owner {
     pub(crate) id: String,
     pub(crate) claims: BTreeMap<String, Claim>,
-    pub(crate) open_urls: BTreeMap<String, Option<String>>,
+    pub(crate) asked: BTreeMap<(String, &'static str), Option<String>>,
     pub(crate) away: bool,
+    pub(crate) no_pictures: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,10 @@ impl Model {
 
     pub fn window_id(&self) -> &str {
         &self.owner.id
+    }
+
+    pub fn set_no_pictures(&mut self) {
+        self.owner.no_pictures = true;
     }
 
     pub fn set_away(&mut self, away: bool) {
@@ -90,16 +95,43 @@ impl Model {
     }
 
     pub(crate) fn open_requests(&mut self, resynced: bool, fx: &mut Effects) {
+        for address in self.asked(labels::OPEN_URL, resynced) {
+            let labels = self.world.terminal(&address).map(|t| &t.labels);
+            let Some((nonce, url)) = labels.and_then(labels::open_url) else {
+                continue;
+            };
+            if !is_url(url) {
+                continue;
+            }
+            fx.push(Effect::OpenFor {
+                url: url.to_owned(),
+                terminal: address.clone(),
+                nonce: nonce.to_owned(),
+            });
+        }
+        for address in self.asked(labels::OPEN_PICTURE, resynced) {
+            let labels = self.world.terminal(&address).map(|t| &t.labels);
+            let Some((_, list)) = labels.and_then(labels::open_picture) else {
+                continue;
+            };
+            if self.owner.no_pictures {
+                continue;
+            }
+            let list = list.to_owned();
+            self.open_pictures(machine_of(&address).map(str::to_owned), &list, fx);
+        }
+    }
+
+    /// The terminals this window owns whose `label` has changed since it was last seen.
+    fn asked(&mut self, label: &'static str, resynced: bool) -> Vec<String> {
         let world = &self.world;
         let (id, away) = (self.owner.id.as_str(), self.owner.away);
-        let seen = &mut self.owner.open_urls;
-        seen.retain(|a, _| world.is_live(a));
+        let seen = &mut self.owner.asked;
+        seen.retain(|(address, _), _| world.is_live(address));
+        let mut asked = Vec::new();
         for t in world.live() {
-            let request = t
-                .label(labels::OPEN_URL)
-                .filter(|v| !v.is_empty())
-                .map(str::to_owned);
-            let Some(previous) = seen.insert(t.address.clone(), request.clone()) else {
+            let request = t.label(label).filter(|v| !v.is_empty()).map(str::to_owned);
+            let Some(previous) = seen.insert((t.address.clone(), label), request.clone()) else {
                 continue;
             };
             if resynced || request.is_none() || request == previous {
@@ -108,18 +140,9 @@ impl Model {
             if id.is_empty() || away || labels::owner(&t.labels) != Some(id) {
                 continue;
             }
-            let Some((nonce, url)) = labels::open_url(&t.labels) else {
-                continue;
-            };
-            if !is_url(url) {
-                continue;
-            }
-            fx.push(Effect::OpenFor {
-                url: url.to_owned(),
-                terminal: t.address.clone(),
-                nonce: nonce.to_owned(),
-            });
+            asked.push(t.address.clone());
         }
+        asked
     }
 
     pub fn link_opened(&mut self, terminal: &str, nonce: &str) -> Effect {
