@@ -11,6 +11,7 @@ use TouchPhase::{Ended, Moved, Started};
 const PHONE: (f32, f32) = (402.0, 874.0);
 const PHONE_SAFE: [f32; 4] = [62.0, 0.0, 34.0, 0.0];
 const DUO: (f32, f32) = (466.0, 678.0);
+const DUO_OPEN: (f32, f32) = (951.0, 669.0);
 const DUO_SAFE: [f32; 4] = [0.0, 84.0, 34.0, 0.0];
 const PAD: (f32, f32) = (1133.0, 744.0);
 const PAD_SAFE: [f32; 4] = [24.0, 0.0, 20.0, 0.0];
@@ -85,6 +86,12 @@ impl Phone {
             self.rt.invalidate();
             self.rt.frame(1.0 / 60.0);
         }
+    }
+
+    fn resize(&mut self, size: Point) {
+        self.rt.set_viewport(size, 2.0);
+        self.rt.state.window_sized(size.0, size.1);
+        self.settle();
     }
 
     /// Where `key` is on the screen.
@@ -289,6 +296,35 @@ fn a_pinch_zooms_and_what_is_between_the_fingers_stays_there() {
 
         phone.pinch(from, from, (300.0, 20.0));
         assert!(near(phone.picture(), fit), "{what}: no smaller than fitted");
+
+        phone.pinch(from, from, (300.0, 340.0));
+        let by = phone.picture()[2] / fit[2];
+        let spread = 340.0 / (300.0 + 16.0 * phone.rt.zoom());
+        assert!((by / spread - 1.0).abs() < 0.01, "{what}: slowly, {by}");
+    }
+}
+
+#[test]
+fn pinched_in_and_back_out_a_picture_fits_the_next_screen_too() {
+    for (from, to) in [
+        (PHONE, (PHONE.1, PHONE.0)),
+        ((PHONE.1, PHONE.0), PHONE),
+        (DUO_OPEN, DUO),
+        (DUO, DUO_OPEN),
+    ] {
+        let mut phone = Phone::showing(from, [0.0; 4], 0);
+        phone.pinch_open();
+        let at = (from.0 / 2.0, from.1 / 2.0);
+        phone.pinch(at, at, (300.0, 20.0));
+        phone.resize(to);
+        let want = fitted(to, phone.rt.zoom(), 2000.0, 500.0);
+        let got = phone.picture();
+        assert!(
+            near(got, want),
+            "{from:?} to {to:?}: {got:?} is not {want:?}"
+        );
+        phone.drag((to.0 / 2.0, to.1 / 2.0), (-100.0, 0.0));
+        assert_eq!(phone.shown(), "/tmp/tall.png", "{from:?} to {to:?}");
     }
 }
 

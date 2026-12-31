@@ -151,6 +151,11 @@ impl State {
             Some(_) => self.viewer.zoom.fit(tx),
             None => {}
         }
+        // A view a hand left at the fitted scale would keep that scale on another screen.
+        let viewer = &mut self.viewer;
+        if !viewer.zoom.fitted() && viewer.zoom.scale() <= viewer.fit.get() {
+            viewer.zoom.fit(tx);
+        }
     }
 
     pub fn picture_dragged(&mut self, d: &Drag, tx: &mut Tx) {
