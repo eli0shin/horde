@@ -105,6 +105,14 @@ class SharedDependencies(unittest.TestCase):
         self.assertEqual(self.build(second), [])
         self.assertTrue((second / "target/CACHEDIR.TAG").exists())
 
+    def test_a_build_finds_them_wherever_it_starts_and_wherever_it_writes(self):
+        self.build(self.checkout("first"))
+        second = self.checkout("second")
+        self.assertEqual(self.build(second, CARGO_TARGET_DIR=str(self.root / "outside/target")), ["app"])
+        self.assertEqual(self.build(second, CARGO_TARGET_DIR="target/other"), ["app"])
+        self.assertEqual(self.build(second / "src", CARGO_TARGET_DIR="there"), ["app"])
+        self.assertEqual(self.build(second / "src"), ["app"])
+
     def test_every_kind_of_build_is_kept_apart(self):
         first = self.checkout("first")
         self.build(first)
