@@ -99,6 +99,29 @@ fn going_along_a_line_takes_an_end_to_the_middle_of_it() {
 }
 
 #[test]
+fn an_end_just_past_a_lines_edge_goes_back_only_when_meant() {
+    let words = "one two three\r\nfour five six\r\nseven eight nine";
+    for way in [1.0, -1.0] {
+        let mut vt = vt(5, words);
+        grab(&mut vt, 5, 1);
+        let on = |vt: &Vt| text(vt) != "five";
+        assert!(!on(&vt));
+        vt.move_ends([STILL, cells(0.0, 0.55 * way)]);
+        assert!(on(&vt));
+        vt.move_ends([STILL, cells(0.0, -0.15 * way)]);
+        assert!(on(&vt), "a little drift back");
+        vt.move_ends([STILL, cells(0.0, -0.15 * way)]);
+        assert!(!on(&vt), "meant");
+
+        vt.move_ends([STILL, cells(0.0, 0.75 * way)]);
+        assert!(on(&vt));
+        vt.move_ends([STILL, cells(0.0, 0.25 * way)]);
+        vt.move_ends([STILL, cells(0.0, -0.8 * way)]);
+        assert!(!on(&vt), "from further in, at the edge");
+    }
+}
+
+#[test]
 fn an_end_goes_past_the_other_and_back() {
     let mut vt = vt(5, "one two three");
     grab(&mut vt, 5, 0);

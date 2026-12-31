@@ -25,7 +25,13 @@ pub(super) struct Selector {
     carried: [(f32, f32); 2],
     /// How far each has gone along its line since it last went up or down.
     along: [f32; 2],
+    /// The edge of its line that each is still by since it came in: -1 the top, 1 the bottom.
+    entered_by: [f32; 2],
 }
+
+/// How far into a line an end is still by the edge it came in by, and how far past that edge it then
+/// takes to go back. In lines.
+const RETURN: f32 = 0.2;
 
 /// Two cells of the selection's last row, the last of its rows to go.
 struct LastRow([Tracked; 2]);
@@ -67,6 +73,7 @@ impl Selector {
                 last_row: None,
                 carried: Default::default(),
                 along: Default::default(),
+                entered_by: Default::default(),
             }
         }
     }
@@ -153,6 +160,7 @@ impl Vt {
         self.selector.tick_at = None;
         self.selector.carried = Default::default();
         self.selector.along = Default::default();
+        self.selector.entered_by = Default::default();
         let Some(selection) = self.selection() else {
             return;
         };
@@ -195,12 +203,13 @@ impl Vt {
         let seen = (top..top + rows).contains(&at.row);
         let along = &mut self.selector.along[which];
         *along = if by.1 == 0.0 { *along + by.0 } else { 0.0 };
+        let entered_by = &mut self.selector.entered_by[which];
         let carried = &mut self.selector.carried[which];
         carried.0 += by.0;
         carried.1 += by.1;
         // What's left of an earlier move up or down doesn't count toward the next.
         if along.abs() >= line / 2.0 {
-            carried.1 = 0.0;
+            (carried.1, *entered_by) = (0.0, 0.0);
         }
         if !seen {
             // The view goes to an end that's out of sight, so a thumb at rest mustn't move it.
@@ -209,8 +218,21 @@ impl Vt {
                 return;
             }
         }
+        // A thumb often stops just past a line's edge, where the least drift back would cross it.
+        let returns = carried.1 * *entered_by > 0.0 && carried.1.abs() < (0.5 + RETURN) * line;
+        let row = if returns {
+            at.row
+        } else {
+            step(&mut carried.1, line, at.row, bar.total as usize)
+        };
+        if row != at.row {
+            *entered_by = if row < at.row { 1.0 } else { -1.0 };
+        }
+        if 0.5 - carried.1 / line * *entered_by >= RETURN {
+            *entered_by = 0.0;
+        }
         let to = Pos::new(
-            step(&mut carried.1, line, at.row, bar.total as usize),
+            row,
             step(
                 &mut carried.0,
                 cell,
