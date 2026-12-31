@@ -431,6 +431,29 @@ fn a_finger_that_goes_up_after_sliding_along_crosses_a_row() {
 }
 
 #[test]
+fn a_finger_that_goes_up_and_back_down_leaves_the_cursor_where_it_was() {
+    let text = "some words that wrap ".repeat(24);
+    let (before, after) = text.split_at(250);
+    for step in [0.05, 0.1, 0.3, 0.5] {
+        for turn in 5..=30 {
+            let rows = turn as f32 / 8.0;
+            let steps = (rows / step).ceil() as usize;
+            let up = (1..=steps).map(|i| -(i as f32 * step).min(rows));
+            let points: Vec<(f32, f32)> = up
+                .clone()
+                .chain(up.rev().skip(1))
+                .chain([0.0])
+                .map(|row| (0.0, row))
+                .collect();
+            let mut phone = with_lines(1, before, after);
+            let befores = slides(&mut phone, 38, &points);
+            assert!(befores.iter().any(|b| b.len() < 230), "{step}, {rows}");
+            assert_eq!(befores.last().unwrap().len(), 250, "{step}, {rows}");
+        }
+    }
+}
+
+#[test]
 fn late_and_uneven_answers_never_move_the_cursor_during_a_drag() {
     let wrapped = "some words that wrap ".repeat(40);
     let lines = "a line of it\n\n".repeat(40);

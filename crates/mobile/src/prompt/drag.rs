@@ -11,8 +11,10 @@ use herdr_frontend::state::typing::units;
 pub struct Drag {
     /// Where the finger was, or would have been, with the cursor where it is.
     from: (f32, f32),
-    /// Its last stretch, about a row's height long.
+    /// Its last stretch, about half a row's height long.
     path: VecDeque<(f32, f32)>,
+    /// Whether it went more sideways than up or down over that stretch.
+    along: bool,
     cell: (f32, f32),
     /// The most characters in a row.
     width: u16,
@@ -23,6 +25,7 @@ impl Drag {
         (cell.0 > 0.0 && cell.1 > 0.0).then(|| Drag {
             from: at,
             path: [at].into(),
+            along: false,
             cell,
             width,
         })
@@ -68,14 +71,17 @@ impl Drag {
         characters[..to].iter().map(|c| units(c)).sum()
     }
 
+    /// Until the finger is half a row from where it was, it goes on as before: turning back, it's
+    /// near where it came from, which says nothing of its way.
     fn goes_along(&mut self, at: (f32, f32)) -> bool {
         self.path.push_back(at);
-        let far = |from: (f32, f32)| (at.0 - from.0).hypot(at.1 - from.1) >= self.cell.1;
-        while self.path.len() > 2 && far(self.path[1]) {
-            self.path.pop_front();
+        let far = |from: &(f32, f32)| (at.0 - from.0).hypot(at.1 - from.1) >= self.cell.1 / 2.0;
+        if let Some(last) = self.path.iter().rposition(far) {
+            self.path.drain(..last);
+            let from = self.path[0];
+            self.along = (at.0 - from.0).abs() >= (at.1 - from.1).abs();
         }
-        let from = self.path[0];
-        (at.0 - from.0).abs() >= (at.1 - from.1).abs()
+        self.along
     }
 }
 
