@@ -723,6 +723,13 @@ impl State {
         }
     }
 
+    pub fn mobile_keyboard_returned(&mut self, focused: Option<&str>) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.dismissed = None;
+            mobile.keyboard |= !focused.is_some_and(crate::view::overlay::is_text_field);
+        }
+    }
+
     pub fn wants_soft_keyboard(&self, focused: Option<&str>) -> bool {
         let Some(mobile) = self
             .mobile
@@ -1168,6 +1175,21 @@ mod tests {
         s.mobile_keyboard(true);
         assert!(!s.wants_soft_keyboard(Some("pane-1")));
         assert!(!State::default().wants_soft_keyboard(field));
+    }
+
+    #[test]
+    fn a_keyboard_that_comes_back_by_itself_is_wanted_again() {
+        let mut s = state();
+        let field = Some(crate::view::overlay::FIELD);
+        s.mobile_keyboard_dismissed(field);
+        s.mobile_keyboard_returned(field);
+        assert!(s.wants_soft_keyboard(field));
+        assert!(!s.mobile().unwrap().keyboard, "only the field wanted it");
+
+        s.mobile_keyboard(true);
+        s.mobile_keyboard_dismissed(Some("pane-1"));
+        s.mobile_keyboard_returned(Some("pane-1"));
+        assert!(s.mobile().unwrap().keyboard);
     }
 
     #[test]
