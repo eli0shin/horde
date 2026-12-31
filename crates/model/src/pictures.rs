@@ -200,6 +200,15 @@ impl Model {
         self.read_pictures(fx);
     }
 
+    /// The old connection's answers no longer count.
+    pub(crate) fn pictures_reconnected(&mut self, fx: &mut Effects) {
+        if let Some(pictures) = &mut self.pictures {
+            pictures.reading = None;
+            pictures.read.retain(|_, read| read.is_ok());
+        }
+        self.read_pictures(fx);
+    }
+
     fn read_pictures(&mut self, fx: &mut Effects) {
         let Some(pictures) = &mut self.pictures else {
             return;

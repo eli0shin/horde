@@ -1006,6 +1006,7 @@ impl Model {
                     m.mirror.reconnected();
                     m.refresh();
                 }
+                self.pictures_reconnected(fx);
             }
             Event::Lost => {
                 self.connected = false;

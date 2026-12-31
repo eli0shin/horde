@@ -1,5 +1,6 @@
 use crate::support;
 
+use herdr_proto::ErrorKind;
 use herdr_shared::labels::{OPEN_PICTURE, OWNER};
 use model::pictures::PIECE;
 use model::{Event, Mode, Model, PopupState, Request, TerminalUpdate};
@@ -225,4 +226,39 @@ fn an_answer_for_a_closed_picture_does_nothing() {
     core.exec_held = false;
     ask(&mut m, &mut core, "t1", "n2");
     assert_eq!(picture(&m), Ok("first".into()));
+}
+
+#[test]
+fn a_new_connection_reads_what_the_old_one_did_not_answer() {
+    let mut core = one_pane();
+    pictures(&mut core, None, 0, &three());
+    let mut m = owner(&mut core, "mac-1", "t1");
+    core.exec_held = true;
+    ask(&mut m, &mut core, "t1", "n1");
+    drive(&mut m, &mut core, Event::Lost);
+    core.exec_held = false;
+    drive(&mut m, &mut core, Event::Connected);
+    let snapshot = core.snapshot();
+    drive(&mut m, &mut core, snapshot);
+    assert_eq!(picture(&m), Ok("first".into()));
+
+    core.exec = Err(error(ErrorKind::Unavailable, "not connected"));
+    let files = std::mem::take(&mut core.files);
+    core.exec_by = files
+        .keys()
+        .map(|(_, path)| (piece_of(path), core.exec.clone()))
+        .collect();
+    ask(&mut m, &mut core, "t1", "n2");
+    assert_eq!(picture(&m), Err("not connected".into()));
+    core.files = files;
+    core.exec_by.clear();
+    drive(&mut m, &mut core, Event::Connected);
+    assert_eq!(picture(&m), Ok("first".into()), "tried again");
+}
+
+fn piece_of(path: &str) -> Vec<String> {
+    let bs = format!("bs={PIECE}");
+    ["dd", &format!("if={path}"), &bs, "skip=0", "count=1"]
+        .map(str::to_owned)
+        .to_vec()
 }
