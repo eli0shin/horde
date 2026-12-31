@@ -1,5 +1,21 @@
 # herdr-frontend
 
+## 0.36.0
+
+### Minor Changes
+
+- [#365](https://github.com/eli0shin/horde/pull/365) [`d919def`](https://github.com/eli0shin/horde/commit/d919defa4e64f219f3b952d6641fcc8867e3f90e) Thanks [@eli0shin](https://github.com/eli0shin)! - Tap a picture in a Pi session to open it over Horde on iPhone, iPad and Android. Pinch to zoom, drag to move around it, swipe for the next or previous one, and close it with the button in the corner.
+
+- [#366](https://github.com/eli0shin/horde/pull/366) [`dff5395`](https://github.com/eli0shin/horde/commit/dff53954f0678bd91bb143334a77504b2e047380) Thanks [@eli0shin](https://github.com/eli0shin)! - Share › Photos on iPhone and iPad offers videos beside photos. Files over 8 MB, such as a screen recording, are sent from every device, and Stop on the message that shows how far a file is ends it.
+
+### Patch Changes
+
+- [#359](https://github.com/eli0shin/horde/pull/359) [`ad0a213`](https://github.com/eli0shin/horde/commit/ad0a213ee878cbfd552bc4bd22539c05eaad2527) Thanks [@eli0shin](https://github.com/eli0shin)! - Dragging sideways on the space bar with Apple's keyboard no longer takes the cursor a row up or down when the thumb drifts.
+
+- [#365](https://github.com/eli0shin/horde/pull/365) [`d919def`](https://github.com/eli0shin/horde/commit/d919defa4e64f219f3b952d6641fcc8867e3f90e) Thanks [@eli0shin](https://github.com/eli0shin)! - A picture zoomed in and back out fits again when the window changes size.
+
+- [#363](https://github.com/eli0shin/horde/pull/363) [`cd97594`](https://github.com/eli0shin/horde/commit/cd97594c511e9d36daa2eadfbff2a29702977693) Thanks [@eli0shin](https://github.com/eli0shin)! - With Apple's keyboard, dragging up or down on the space bar and then sideways no longer slips the cursor back a row.
+
 ## 0.35.0
 
 ### Minor Changes
