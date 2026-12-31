@@ -22,6 +22,7 @@ pub struct Pictures {
     list: String,
     files: Vec<String>,
     at: usize,
+    turns: u64,
     read: BTreeMap<String, Result<Arc<[u8]>, String>>,
     reading: Option<Reading>,
 }
@@ -46,6 +47,7 @@ impl Pictures {
             list,
             files: Vec::new(),
             at: 0,
+            turns: 0,
             read: BTreeMap::new(),
             reading: None,
         }
@@ -54,6 +56,11 @@ impl Pictures {
     /// The file that shows: the list itself until it has been read.
     pub fn shown(&self) -> &str {
         self.files.get(self.at).unwrap_or(&self.list)
+    }
+
+    /// Changes with each opening and each arrow that shows another picture.
+    pub fn view(&self) -> (u64, u64) {
+        (self.opening, self.turns)
     }
 
     /// `None` while the file that shows is still being read.
@@ -71,7 +78,9 @@ impl Pictures {
 
     fn step(&mut self, by: isize) {
         let last = self.files.len().saturating_sub(1);
-        self.at = self.at.saturating_add_signed(by).min(last);
+        let at = self.at.saturating_add_signed(by).min(last);
+        self.turns += u64::from(at != self.at);
+        self.at = at;
         let shown = self.shown().to_owned();
         if self.read.get(&shown).is_some_and(Result::is_err) {
             self.read.remove(&shown);

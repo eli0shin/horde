@@ -19,7 +19,7 @@ const STEP: f32 = std::f32::consts::SQRT_2;
 pub struct Viewer {
     pub zoom: ZoomPan,
     images: BTreeMap<String, Image>,
-    shown: Option<String>,
+    shown: Option<(u64, u64)>,
     opened: f64,
     since: f64,
     settled: bool,
@@ -72,7 +72,7 @@ impl State {
             }
             return;
         };
-        let shown = pictures.shown().to_owned();
+        let shown = pictures.view();
         if let Some(cache) = &self.images {
             let held = &mut self.viewer.images;
             let loaded: BTreeMap<_, _> = pictures.loaded().collect();
@@ -84,7 +84,7 @@ impl State {
             }
         }
         if self.synchronous
-            && let Some(image) = self.viewer.images.get(&shown)
+            && let Some(image) = self.viewer.images.get(pictures.shown())
         {
             let _ = image.wait();
         }
@@ -133,7 +133,11 @@ impl State {
     }
 
     pub(super) fn apply_picture_zoom(&mut self, tx: &mut Tx) {
-        match self.ui.picture_zoom.take() {
+        let command = self.ui.picture_zoom.take();
+        if !matches!(self.picture(), Some(Shown::Picture { .. })) {
+            return;
+        }
+        match command {
             Some(AppCommand::ZoomIn) => self.viewer.zoom.zoom_by(STEP, tx),
             Some(AppCommand::ZoomOut) => self.viewer.zoom.zoom_by(1.0 / STEP, tx),
             Some(_) => self.viewer.zoom.fit(tx),

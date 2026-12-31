@@ -325,7 +325,14 @@ fn a_slow_picture_says_so_and_a_broken_one_says_why() {
     assert!(element(&rt, "picture").is_some());
     assert_eq!(note(&rt), None, "nothing flashes by");
     frames(&mut rt, 40);
-    assert_eq!(note(&rt).as_deref(), Some("Loading the picture…"));
+    let loading = Some("Loading the picture…");
+    assert_eq!(note(&rt).as_deref(), loading);
+    cmd(&mut rt, '=');
+    fake.release_next_file();
+    settle(&mut rt);
+    let read = rt.state.model.pictures().unwrap().shown().to_owned();
+    assert_eq!(read, "/tmp/wide.png", "the list is in");
+    assert_eq!(note(&rt).as_deref(), loading, "it stays");
     fake.release_files();
     settle(&mut rt);
     assert!(near(image(&rt), fitted(&rt, 2000.0, 500.0)));

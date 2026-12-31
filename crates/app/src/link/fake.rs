@@ -229,6 +229,14 @@ impl Fake {
         }
     }
 
+    pub fn release_next_file(&self) {
+        let mut core = self.core();
+        if !core.held_files.is_empty() {
+            let next = core.held_files.remove(0);
+            core.news.push_back(next);
+        }
+    }
+
     pub fn release_files(&self) {
         let mut core = self.core();
         core.hold_files = false;

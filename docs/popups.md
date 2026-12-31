@@ -159,7 +159,7 @@ in the terminal. The session can run on any machine; the picture opens where it 
 
 - **Fitted.** All of the picture shows, 24 points from the window's edges at least. One smaller than
   that shows at a point for each of its pixels, never enlarged.
-- **Zoom.** A pinch on the trackpad and Cmd+scroll zoom about the pointer. The keys that zoom the
+- **Zoom.** Cmd+scroll and, on the Mac, a pinch on the trackpad zoom about the pointer. The keys that zoom the
   window (`cmd-=`, `cmd--`, `cmd-0`) zoom the picture instead while it's open: in, out, and back to
   fitted. It goes from fitted to 8 times its pixels. Ctrl+scroll zooms too, and Linux has
   the zoom keys on Ctrl as well (`docs/keys.md` "On Linux"): Omarchy keeps Super with the scroll
