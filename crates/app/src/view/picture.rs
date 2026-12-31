@@ -1,4 +1,3 @@
-use model::{Action, PopupAction};
 use rune::{Color, Cursor, Drag, El, col, el, text};
 use rune_kit::Canvas;
 
@@ -12,19 +11,29 @@ const MARGIN: f32 = 24.0;
 const LARGEST: f32 = 8.0;
 
 pub fn view(s: &State) -> Option<El> {
-    let shown = match s.picture()? {
+    let mobile = s.mobile().is_some();
+    let margin = if mobile { 0.0 } else { MARGIN };
+    let pane = match s.picture()? {
         Shown::Picture { image, size } => {
             let (w, h) = s.view_size();
             let size = size.map(|side| side as f32);
-            let fit = fit(size, [w, h]);
+            let fit = fit(size, [w, h].map(|side| side - 2.0 * margin));
+            s.viewer.fit.set(fit);
             let image = el().key(IMAGE).pixels(image.pixels());
             let canvas = Canvas::new(|s: &mut State| &mut s.viewer.zoom, size, image)
                 .key(KEY)
                 .label("Picture")
-                .padding(MARGIN)
+                .padding(margin)
                 .min_scale(fit)
                 .max_scale(LARGEST)
                 .build(&s.viewer.zoom, [w, h]);
+            let canvas = match mobile {
+                true => canvas.on_magnify(|s: &mut State, e, tx| {
+                    s.picture_pinched(e, tx);
+                    true
+                }),
+                false => canvas,
+            };
             if s.viewer.dragging() {
                 canvas.cursor(Cursor::Grabbing)
             } else {
@@ -35,22 +44,33 @@ pub fn view(s: &State) -> Option<El> {
         Shown::Loading { slow: true } => note(s, "Loading the picture…".into()),
         Shown::Loading { slow: false } => empty(),
     };
-    let shown = shown
+    let pane = pane
         .no_focus_ring()
         .on_drag(|s: &mut State, d: &mut Drag, tx| s.picture_dragged(d, tx));
+    let pane = match mobile {
+        true => pane.touch_drags_at_once(),
+        false => pane,
+    };
     Some(
         col()
             .key("picture-over")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(Color::BLACK.alpha(0.85))
-            .on_secondary_press(|s: &mut State, _, tx| s.act(Action::Popup(PopupAction::Close), tx))
-            .child(shown),
+            .on_secondary_press(|s: &mut State, _, tx| s.picture_secondary_pressed(tx))
+            // The canvas turns down two fingers' first event, which moves nothing.
+            .on_wheel(|s: &mut State, e, tx| {
+                if e.touch {
+                    s.viewer.zoom.pan_by([e.dx, e.dy], tx);
+                }
+                e.touch
+            })
+            .child(pane),
     )
 }
 
-/// The scale a picture opens at: all of it in the window, never larger than its own pixels.
-fn fit(size: [f32; 2], window: [f32; 2]) -> f32 {
-    let room = window.map(|side| (side - 2.0 * MARGIN).max(1.0));
+/// The scale a picture opens at: all of it in `room`, never larger than its own pixels.
+fn fit(size: [f32; 2], room: [f32; 2]) -> f32 {
+    let room = room.map(|side| side.max(1.0));
     (room[0] / size[0]).min(room[1] / size[1]).min(1.0)
 }
 

@@ -37,7 +37,6 @@ impl State {
             .set_window_id(crate::owner::window_id(Some(device)));
         self.model
             .set_links_open_tabs(mobile.device == Device::Phone);
-        self.model.set_no_pictures();
         self.mobile = Some(Box::new(mobile));
     }
 
@@ -414,7 +413,8 @@ impl State {
                     if mobile.selection.is_some() {
                         self.mobile_clear_selection();
                     } else if !self.tap_link(pane, d) {
-                        if let Some(mobile) = self.mobile.as_mut() {
+                        let picture = self.taps_picture(pane, d);
+                        if let Some(mobile) = self.mobile.as_mut().filter(|_| !picture) {
                             mobile.keyboard = true;
                         }
                         self.tap_click(pane, d);
@@ -447,6 +447,15 @@ impl State {
             viewer.terminal.mouse(event);
         }
         viewer.terminal.handled(super::ENCODE_WAIT);
+    }
+
+    /// Whether the tap is the program's, on a picture it can open.
+    fn taps_picture(&self, pane: &str, d: &rune::Drag) -> bool {
+        self.surface_address(pane).is_some_and(|address| {
+            let (x, y) = self.shown_px(&address, d.x, d.y);
+            let viewer = self.viewers.get(&address);
+            viewer.is_some_and(|v| v.tracks_mouse() && v.picture_at(x, y))
+        })
     }
 
     fn tap_link(&mut self, pane: &str, d: &rune::Drag) -> bool {
@@ -715,7 +724,11 @@ impl State {
     }
 
     pub fn wants_soft_keyboard(&self, focused: Option<&str>) -> bool {
-        let Some(mobile) = self.mobile.as_ref() else {
+        let Some(mobile) = self
+            .mobile
+            .as_ref()
+            .filter(|_| self.model.pictures().is_none())
+        else {
             return false;
         };
         let put_away = mobile.dismissed.as_deref() == Some(focused.unwrap_or_default());
@@ -804,7 +817,11 @@ impl State {
     }
 
     pub fn mobile_swiped_left(&mut self, x: f32, tx: &mut rune::Tx) {
-        let Some(w) = self.sidebar.shown() else {
+        let Some(w) = self
+            .sidebar
+            .shown()
+            .filter(|_| self.model.pictures().is_none())
+        else {
             return;
         };
         let wide = if self.mobile_drawer() {

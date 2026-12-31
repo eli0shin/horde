@@ -51,18 +51,18 @@ build=$(($(date -u +%s) / 60))
 
 work=target/android/$abi-$profile
 rm -rf "$work"
-mkdir -p "$work"/{classes,dex,assets} "$work/apk/lib/$abi"
+mkdir -p "$work"/{gen,classes,dex,assets} "$work/apk/lib/$abi"
 cp LICENSE THIRD-PARTY-NOTICES.md "$work/assets/"
 
 "$tools/aapt2" compile --dir crates/android/res -o "$work/res.zip"
 link=(--manifest crates/android/AndroidManifest.xml -I "$jar" -A "$work/assets"
-    --version-name "$version" --version-code "$build" -o "$work/unaligned.apk")
+    --java "$work/gen" --version-name "$version" --version-code "$build" -o "$work/unaligned.apk")
 [[ $profile == debug ]] && link+=(--debug-mode)
 $aab && link+=(--proto-format)
 "$tools/aapt2" link "${link[@]}" "$work/res.zip"
 
 javac --release 17 -Xlint:all,-options -Werror -cp "$jar" -d "$work/classes" \
-    crates/android/java/com/eli0shin/horde/*.java
+    crates/android/java/com/eli0shin/horde/*.java "$work/gen/com/eli0shin/horde/R.java"
 jar --create --file "$work/classes.jar" -C "$work/classes" .
 d8_args=(--lib "$jar" --min-api 33 --output "$work/dex")
 [[ $profile == release ]] && d8_args+=(--release)

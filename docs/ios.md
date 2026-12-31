@@ -208,6 +208,24 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
 - On iOS the Agents list's machine filter and sort buttons are 44 points wide, a finger's
   target.
 
+## Pictures
+
+A tap on a picture in a Pi session opens the original over Horde, whichever machine the session runs on
+([`popups.md`](popups.md#pictures)).
+
+- **Fitted** to the whole screen, edge to edge, behind the clock, the iPhone Duo's strip and the home indicator, Eli
+  decided. Zoomed in it can cover all of the screen. Only the close button stays clear of them.
+  iOS keeps a finger that lands on the battery to itself.
+- **A pinch zooms**, about what's between the fingers, from fitted to 8 times its pixels, and two fingers moving
+  together move it. Zoomed in, one finger moves it, no further than its edges.
+- **A swipe** left or right shows the next or previous picture, as soon as the finger has gone 40 points. Zoomed in, a
+  finger only moves the picture: pinch back to fitted to swipe.
+- **iOS's own close button**, in glass from iOS 26, is in the top left corner. A tap anywhere else, or a finger held
+  still, does nothing.
+- **The on-screen keyboard** goes away while a picture shows and is back after it, as it was. The tap that opens a
+  picture doesn't bring it up: no tap on a picture does, in a program that hears taps.
+- A hardware keyboard's keys, and an iPad's trackpad and mouse, do what they do on the desktop.
+
 ## Machines and connections
 
 - The app starts with no machines; nothing about Eli's machines is in the source. A machine has

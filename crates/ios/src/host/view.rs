@@ -37,7 +37,7 @@ use objc2_ui_kit::{
     UIUserInterfaceStyle, UIView, UIViewController, UIViewControllerTransitionCoordinator,
 };
 use rune::embed::LayerHost;
-use rune::{GesturePhase, TouchPhase, WheelEvent};
+use rune::{GesturePhase, MagnifyEvent, TouchPhase, WheelEvent};
 
 use herdr_frontend::State;
 use herdr_frontend::mobile::view::HELD_END;
@@ -51,6 +51,7 @@ use herdr_frontend_mobile::session::{Core, Waiting};
 use herdr_frontend_mobile::settings::{self, Act, Page, Section};
 use herdr_frontend_mobile::{Session, keys, session};
 
+use super::close::CloseButton;
 use super::loupe::Loupe;
 use super::text;
 use super::trace::Trace;
@@ -77,13 +78,18 @@ pub struct Host {
     session: Session,
     trace: Trace,
     timer: Option<f64>,
+    pinch: Retained<UIPinchGestureRecognizer>,
+    /// What the pinch takes with no picture open.
+    pinch_touches: Retained<NSArray<NSNumber>>,
     pinch_from: Option<f32>,
+    pinched: f32,
     keyboard_height: f32,
     keyboard: Keyboard,
     held: Option<(keys::Press, u64)>,
     scrolled: (f32, f32),
     seen: (Vec<MachineRow>, u64),
     loupe: Loupe,
+    close: CloseButton,
 }
 
 impl Host {
@@ -114,6 +120,7 @@ impl Host {
         self.keyboard();
         self.prompt();
         self.magnify();
+        self.picture();
         self.session.pinned(self.layer.runtime_mut());
         self.trace.frame(&self.layer.runtime().state);
         let busy = asked || frame.animating || self.layer.runtime().has_pending_input();
@@ -133,6 +140,23 @@ impl Host {
             CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
         });
         self.loupe.follow(&self.view, end);
+    }
+
+    fn picture(&mut self) {
+        let open = self.layer.runtime().state.model.pictures().is_some();
+        if self.close.show(&self.view, open) {
+            // Rune takes two fingers on a picture itself, which leaves only a trackpad's pinch.
+            let touches = match open {
+                true => NSArray::new(),
+                false => self.pinch_touches.clone(),
+            };
+            self.pinch.setAllowedTouchTypes(&touches);
+        }
+    }
+
+    pub fn close_pressed(&mut self) {
+        self.layer.runtime_mut().update(|s, tx| s.close_picture(tx));
+        self.wake();
     }
 
     fn serve(&mut self) -> bool {
@@ -405,8 +429,18 @@ impl Host {
         self.wake();
     }
 
-    fn scroll(&mut self, state: UIGestureRecognizerState, at: (f32, f32), moved: (f32, f32)) {
+    fn scroll(
+        &mut self,
+        state: UIGestureRecognizerState,
+        at: (f32, f32),
+        moved: (f32, f32),
+        flags: u32,
+    ) {
         let rt = self.layer.runtime_mut();
+        let mods = match rt.state.model.pictures() {
+            Some(_) => keys::mods(flags),
+            None => Default::default(),
+        };
         let (phase, delta) = match state {
             UIGestureRecognizerState::Began => {
                 rt.state.mobile_finger(false);
@@ -428,14 +462,32 @@ impl Host {
         rt.wheel_event(
             WheelEvent::new(delta.0, delta.1)
                 .at(at.0, at.1)
+                .mods(mods)
                 .precise(true)
                 .phase(phase),
         );
         self.wake();
     }
 
-    fn pinch(&mut self, state: UIGestureRecognizerState, scale: f32) {
-        let s = &mut self.layer.runtime_mut().state;
+    fn pinch(&mut self, state: UIGestureRecognizerState, scale: f32, at: (f32, f32)) {
+        let rt = self.layer.runtime_mut();
+        if rt.state.model.pictures().is_some() {
+            let (phase, before) = match state {
+                UIGestureRecognizerState::Began => (GesturePhase::Began, 1.0),
+                UIGestureRecognizerState::Changed => (GesturePhase::Moved, self.pinched),
+                _ => (GesturePhase::Ended, scale),
+            };
+            self.pinched = scale;
+            let at = session::in_view(rt, at);
+            rt.magnify_event(
+                MagnifyEvent::new(scale / before.max(0.01) - 1.0)
+                    .at(at.0, at.1)
+                    .phase(phase),
+            );
+            self.wake();
+            return;
+        }
+        let s = &mut rt.state;
         match state {
             UIGestureRecognizerState::Began => self.pinch_from = Some(s.config.settings.font_size),
             UIGestureRecognizerState::Changed => {
@@ -762,7 +814,13 @@ define_class!(
         fn pinch(&self, recognizer: &UIPinchGestureRecognizer) {
             let state = recognizer.state();
             let scale = recognizer.scale() as f32;
-            super::with_host(move |host| host.pinch(state, scale));
+            let at = recognizer.locationInView(Some(self));
+            super::with_host(move |host| host.pinch(state, scale, (at.x as f32, at.y as f32)));
+        }
+
+        #[unsafe(method(closePicture:))]
+        fn close_picture(&self, _button: &AnyObject) {
+            super::with_host(Host::close_pressed);
         }
 
         #[unsafe(method(scroll:))]
@@ -770,11 +828,13 @@ define_class!(
             let state = recognizer.state();
             let at = recognizer.locationInView(Some(self));
             let moved = recognizer.translationInView(Some(self));
+            let flags = recognizer.modifierFlags().0 as u32;
             super::with_host(move |host| {
                 host.scroll(
                     state,
                     (at.x as f32, at.y as f32),
                     (moved.x as f32, moved.y as f32),
+                    flags,
                 )
             });
         }
@@ -1390,13 +1450,17 @@ impl MetalView {
             session,
             trace: Trace::default(),
             timer: None,
+            pinch_touches: pinch.allowedTouchTypes(),
+            pinch,
             pinch_from: None,
+            pinched: 1.0,
             keyboard_height: 0.0,
             keyboard: Keyboard::default(),
             held: None,
             scrolled: (0.0, 0.0),
             seen: Default::default(),
             loupe: Loupe::default(),
+            close: CloseButton::default(),
         });
         super::with_host(Host::layout);
         super::with_host(Host::hardware_keyboard_changed);
