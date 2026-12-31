@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -189,6 +190,23 @@ class SharedDependencies(unittest.TestCase):
         self.assertEqual(self.build(self.checkout("third")), ["app", "leaf", "middle"])
         self.assertEqual(self.build(self.checkout("fourth"), "run"), ["app"])
 
+    def test_a_checkout_deleted_while_its_dependencies_are_kept_leaves_nothing_broken(self):
+        first = self.checkout("first")
+        self.build(first, HORDE_DEPENDENCIES_DIR=str(self.root / "elsewhere"))
+        shutil.rmtree(first / "target/debug/deps")
+        shutil.rmtree(first / "target/.shared-dependencies")
+        keep = [first / "scripts/shared-dependencies", "keep", first / "target"]
+        subprocess.run(keep, env=self.environment, check=True)
+        self.assertEqual(self.build(self.checkout("second")), ["app", "leaf", "middle"])
+        self.assertEqual(self.build(self.checkout("third"), "run"), ["app"])
+
+    def test_a_dependency_stored_without_its_files_is_replaced(self):
+        self.build(self.checkout("first"))
+        for file in (self.store / "debug/deps").glob("*leaf-*"):
+            file.unlink()
+        self.assertEqual(self.build(self.checkout("second")), ["app", "leaf", "middle"])
+        self.assertEqual(self.build(self.checkout("third"), "run"), ["app"])
+
     def test_dependencies_nothing_has_built_with_for_a_month_go(self):
         first = self.checkout("first")
         self.build(first)
@@ -201,6 +219,63 @@ class SharedDependencies(unittest.TestCase):
         self.assertTrue(all(unit.exists() for unit in used))
         left = [name for folder in (".fingerprint", "build", "deps") for name in os.listdir(self.store / "release" / folder)]
         self.assertEqual(left, [])
+
+
+class AndroidNdk(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def sdk(self, name):
+        version = re.search(r"^ndk_version=(.+)", (SCRIPTS / "android-env").read_text(), re.M)[1]
+        ndk = self.root / name / "ndk" / version
+        for host in ("linux-x86_64", "darwin-x86_64"):
+            for target in ("aarch64", "x86_64"):
+                clang = ndk / f"toolchains/llvm/prebuilt/{host}/bin/{target}-linux-android33-clang"
+                write(clang, "#!/bin/sh\n")
+                clang.chmod(0o755)
+        write(ndk / "source.properties", "")
+        return self.root / name
+
+    def linker(self, sdk):
+        home = {"HOME": str(self.root), "XDG_CACHE_HOME": str(self.root / "caches"), "ANDROID_HOME": str(sdk)}
+        done = subprocess.run([SCRIPTS / "android-env"], env=os.environ | home, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return Path(re.search(r"^CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=(.+)", done.stdout, re.M)[1])
+
+    def copies_take_no_space(self):
+        write(self.root / "file", "")
+        copy = ["cp", "-c"] if sys.platform == "darwin" else ["cp", "--reflink=always"]
+        return subprocess.run([*copy, "file", "copy"], cwd=self.root, capture_output=True).returncode == 0
+
+    def test_checkouts_with_their_own_sdk_share_one_linker(self):
+        first, second = self.sdk("first"), self.sdk("second")
+        linker = self.linker(first)
+        self.assertEqual(self.linker(second), linker)
+        shutil.rmtree(first)
+        self.assertEqual(self.linker(second), linker)
+        self.assertTrue(linker.exists())
+
+    def test_deleting_the_sdk_it_came_from_leaves_the_linker(self):
+        if not self.copies_take_no_space():
+            self.skipTest("copies take space on this disk, so the linker is a link")
+        first = self.sdk("first")
+        linker = self.linker(first)
+        shutil.rmtree(first)
+        self.assertTrue(linker.exists())
+
+    def test_a_link_from_before_becomes_a_copy(self):
+        if not self.copies_take_no_space():
+            self.skipTest("copies take space on this disk, so the linker is a link")
+        first = self.sdk("first")
+        copy = self.linker(first).parents[5]
+        shutil.rmtree(copy)
+        copy.symlink_to(first / "ndk" / copy.name)
+        linker = self.linker(first)
+        self.assertFalse(copy.is_symlink())
+        shutil.rmtree(first)
+        self.assertTrue(linker.exists())
+        self.assertEqual(os.listdir(copy.parent), [copy.name])
 
 
 if __name__ == "__main__":

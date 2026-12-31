@@ -18,13 +18,27 @@ case $(uname -s) in
     *) fail "the NDK has no build for $(uname -s)" ;;
 esac
 # Cargo compiles everything again when the linker's path changes, and checkouts can have SDKs of their own.
-if [[ $(uname -s) == Darwin ]]; then caches=$HOME/Library/Caches; else caches=${XDG_CACHE_HOME:-$HOME/.cache}; fi
-link=$caches/horde-ndk/$ndk_version
-if [[ ! -d $link/toolchains ]]; then
-    mkdir -p "${link%/*}"
-    ln -sfn "$ndk" "$link" || [[ -d $link/toolchains ]]
+if [[ $(uname -s) == Darwin ]]; then
+    caches=$HOME/Library/Caches copy=(cp -c)
+else
+    caches=${XDG_CACHE_HOME:-$HOME/.cache} copy=(cp --reflink=always)
 fi
-ndk=$link
+shared=$caches/horde-ndk/$ndk_version
+if [[ -L $shared || ! -d $shared ]]; then
+    mkdir -p "${shared%/*}"
+    part=$(mktemp -d "$shared.XXXXXX")
+    trap 'rm -rf "$part"' EXIT
+    if "${copy[@]}" "$ndk/source.properties" "$part/" 2>/dev/null; then
+        "${copy[@]}" -p -R "$ndk" "$part/ndk"
+        [[ -L $shared ]] && rm -f "$shared"
+        # A plain mv would put it inside a copy another checkout just made.
+        python3 -I -c 'import os, sys; os.rename(*sys.argv[1:])' "$part/ndk" "$shared" 2>/dev/null || [[ -d $shared ]]
+    elif [[ ! -d $shared ]]; then
+        # This disk can't copy without taking the space again, as on GitHub's runners.
+        ln -sfn "$ndk" "$shared" || [[ -d $shared ]]
+    fi
+fi
+ndk=$shared
 bin=$ndk/toolchains/llvm/prebuilt/$host/bin
 
 echo "ANDROID_HOME=$sdk"
