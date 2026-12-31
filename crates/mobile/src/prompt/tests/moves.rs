@@ -394,3 +394,30 @@ fn a_finger_on_apples_keyboard_with_no_text_known_sends_nothing() {
     phone.wait();
     assert_eq!(phone.shell, b"ls");
 }
+
+#[test]
+fn a_drag_goes_past_the_word_typed_before_pi_said_what_follows_it() {
+    let mut phone = Phone::new(20);
+    phone.pi_has("fix bug", "");
+    phone.clicked = Some(("fix ".into(), "bug".into()));
+    phone.taps();
+    phone.types("teh");
+    phone.wait();
+    phone.news.clear();
+    phone.drags(2);
+    phone.wait();
+    assert_eq!((&*phone.before, &*phone.after), ("fix tehbu", "g"));
+    assert_eq!(phone.sides().1, "g");
+}
+
+#[test]
+fn a_drag_crosses_a_long_line_without_a_space() {
+    let mut phone = Phone::new(5);
+    let line = "0123456789".repeat(56);
+    phone.pi_has("", &line);
+    for _ in 0..28 {
+        phone.drags(20);
+        phone.wait();
+    }
+    assert_eq!((&*phone.before, &*phone.after), (&*line, ""));
+}

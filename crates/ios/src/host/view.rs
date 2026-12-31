@@ -223,7 +223,6 @@ impl Host {
         let news = prompt::turn(&view.field, rt, view.soft.get() && on_screen);
         let caret = prompt::caret(rt).unwrap_or_default();
         view.caret.set(caret.map(|v| v * rt.zoom()));
-        view.row.set(prompt::width(rt));
         // In this order: told of the text first, a third-party keyboard gets the traits one change late.
         if news.traits {
             self.view.reloadInputViews();
@@ -723,7 +722,6 @@ pub struct ViewIvars {
     corners: OnceCell<Retained<UIView>>,
     field: RefCell<Field>,
     caret: Cell<[f32; 4]>,
-    row: Cell<u16>,
     delegate: RefCell<Option<Weak<ProtocolObject<dyn UITextInputDelegate>>>>,
     tokenizer: OnceCell<Retained<UITextInputStringTokenizer>>,
 }
@@ -1119,10 +1117,13 @@ define_class!(
 
         #[unsafe(method(beginFloatingCursorAtPoint:))]
         fn begin_floating_cursor(&self, at: CGPoint) {
-            let [_, _, w, h] = self.ivars().caret.get();
-            let row = self.ivars().row.get();
             let at = (at.x as f32, at.y as f32);
-            self.ivars().field.borrow_mut().grab(at, (w, h), row);
+            super::with_host(move |host| {
+                let width = prompt::width(host.layer.runtime());
+                let view = host.view.ivars();
+                let [_, _, w, h] = view.caret.get();
+                view.field.borrow_mut().grab(at, (w, h), width);
+            });
         }
 
         #[unsafe(method(updateFloatingCursorAtPoint:))]
@@ -1191,7 +1192,6 @@ impl MetalView {
             corners: OnceCell::new(),
             field: RefCell::default(),
             caret: Cell::default(),
-            row: Cell::default(),
             delegate: RefCell::default(),
             tokenizer: OnceCell::new(),
         });

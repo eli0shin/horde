@@ -111,6 +111,30 @@ fn apples_keyboard_drags_the_cursor_through_the_lines_of_an_answer() {
 }
 
 #[test]
+fn apples_keyboard_drags_the_cursor_through_the_rows_an_answer_wraps_to() {
+    let mut phone = answering();
+    let text = "merge it once the build is green and then start the next one ".repeat(7);
+    phone.does(|field| field.insert(&text));
+    phone.wait();
+    let width = width(&phone.horde.rt);
+    let at = |phone: &App| phone.horde.rt.ime_area.expect("a cursor");
+    let mut last = at(&phone);
+    for rows in 1..=2 {
+        slides(&mut phone, width, &[(0.0, -1.0)]);
+        phone.wait();
+        let now = at(&phone);
+        assert!(
+            now[1] < last[1] - 0.8 * last[3],
+            "{rows}: {now:?}, {last:?}"
+        );
+        assert!((now[0] - last[0]).abs() < 1.0, "{rows}: {now:?}, {last:?}");
+        last = now;
+    }
+    slides(&mut phone, width, &[(0.0, 9.0)]);
+    assert_eq!(phone.sides().1, "");
+}
+
+#[test]
 fn at_every_zoom_the_keyboard_is_told_a_letter_in_an_answer_is_as_wide_as_in_pis_prompt() {
     let mut phone = App::new(2);
     phone.draws = true;

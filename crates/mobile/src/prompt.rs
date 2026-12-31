@@ -386,6 +386,9 @@ impl Field {
         if text || line.is_some() != self.line.is_some() {
             self.line = line;
             self.over = over;
+        } else if let (Some(known), Some(line)) = (&mut self.line, line) {
+            // The keyboard asks for this as the cursor gets there, and needn't be told.
+            known.after = line.after;
         }
         if text {
             self.selected = None;
@@ -454,10 +457,20 @@ pub fn caret(rt: &Runtime<State>) -> Option<[f32; 4]> {
 /// The most characters in a row of the text box in use.
 pub fn width(rt: &Runtime<State>) -> u16 {
     let s = &rt.state;
-    let answering = s.mobile_answer(rt.presented_focus_key()).is_some();
-    let address = s.model.keyboard_terminal().filter(|_| !answering);
-    let pane = address.and_then(|address| s.viewers.get(address)?.pane.as_ref());
-    pane.map_or(u16::MAX, |pane| pane.snapshot.cols.saturating_sub(2).max(1))
+    let focused = rt.presented_focus_key();
+    let width = if s.mobile_answer(focused).is_some() {
+        let elements = rt.elements();
+        let field = elements.iter().find(|e| e.key.as_deref() == focused);
+        field.map(|field| {
+            let [left, _, right, _] = field.inset;
+            ((field.rect[2] - left - right) / s.face(rt.env.scale).cell_pt().0) as u16
+        })
+    } else {
+        let address = s.model.keyboard_terminal();
+        let pane = address.and_then(|address| s.viewers.get(address)?.pane.as_ref());
+        pane.map(|pane| pane.snapshot.cols.saturating_sub(2))
+    };
+    width.map_or(u16::MAX, |width| width.max(1))
 }
 
 #[cfg(test)]
