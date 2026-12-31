@@ -113,8 +113,10 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
 - **Holding the space bar and dragging moves the cursor** in Pi's prompt and in the answer to a question, with Hordex
   and with Apple's keyboard (ticket 209). In Pi's prompt it goes as presses of Left and Right, and what's typed next goes
   in at the cursor however far behind Pi is.
-  - It stays in the line the cursor is on, through all the rows it wraps to: Pi tells Horde of no other line, and Up and
-    Down can swap the prompt for an earlier one.
+  - It goes to every line of the prompt. An extension of Eli's in Pi (`prompt-text.ts`, in his dotfiles) says what's
+    around the cursor, and one from before 2026-12-31 says it of the cursor's line only. A drag stays in that line until
+    that Pi is reloaded.
+  - Up and Down are never pressed for it: they can swap the prompt for an earlier one.
   - A shell and any other program get no drag: they don't say what their text is, so the keyboard has none to move in.
 - **A held hardware key repeats** after macOS's delay and at its rate (UIKit sends one press and
   no repeats), as on the desktop.

@@ -19,6 +19,11 @@ pub struct Prompt {
     pub raw: bool,
     pub before: String,
     pub after: String,
+    /// The lines above the cursor's, up to and with the line break before it. Empty from a program
+    /// that doesn't send them.
+    pub above: String,
+    /// What follows the cursor's line, from the line break after it.
+    pub below: String,
 }
 
 impl Prompt {
@@ -37,6 +42,8 @@ impl Prompt {
                 "raw" => prompt.raw = value == "1",
                 "before" => prompt.before = text(value)?,
                 "after" => prompt.after = text(value)?,
+                "above" => prompt.above = text(value)?,
+                "below" => prompt.below = text(value)?,
                 _ => {}
             }
         }
@@ -134,7 +141,22 @@ mod tests {
             raw: true,
             before: before.into(),
             after: "!".into(),
+            ..Prompt::default()
         })
+    }
+
+    #[test]
+    fn the_lines_around_the_cursors_are_read_from_a_program_that_sends_them() {
+        let mut stream = message("hi");
+        stream.truncate(stream.len() - 2);
+        let (above, below) = (STANDARD.encode("one\n\n"), STANDARD.encode("\nfour"));
+        stream.extend(format!(":above={above}:later=1:below={below}\x07").into_bytes());
+        let whole = Prompt {
+            above: "one\n\n".into(),
+            below: "\nfour".into(),
+            ..prompt("hi").unwrap()
+        };
+        assert_eq!(heard(&mut Scanner::default(), &stream), [Some(whole)]);
     }
 
     #[test]

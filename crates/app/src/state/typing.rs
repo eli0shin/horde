@@ -7,10 +7,10 @@ use unicode_segmentation::UnicodeSegmentation;
 const CUT: usize = 255;
 /// The least of a line's end that says it's the same line.
 const ENOUGH: usize = 32;
-/// With less than this left on a side of a line that goes on, more of it is taken from Pi.
-const LOW: usize = 128;
+/// The same for the lines above and below the cursor's, of which it sends 512.
+const LINES_CUT: usize = 511;
 
-/// The line Pi's cursor is on: what Pi last said of it, and what's been typed since.
+/// The text around Pi's cursor: what Pi last said of it, and what's been typed since.
 pub(super) struct Known {
     pub confirmed: Line,
     pub unconfirmed: VecDeque<Edit>,
@@ -26,11 +26,13 @@ pub enum Edit {
     Right,
 }
 
+/// The text around the cursor. That's all the lines of Pi's prompt, or only the cursor's from a Pi
+/// that sends no other.
 #[derive(Clone, Debug, Default)]
 pub struct Line {
     pub before: String,
     pub after: String,
-    /// The line may go on to the left of `before`.
+    /// The text may go on to the left of `before`.
     pub cut: bool,
     /// It may go on to the right of `after`.
     pub cut_after: bool,
@@ -39,6 +41,8 @@ pub struct Line {
 impl Edit {
     pub fn key(self) -> Vec<u8> {
         match self {
+            // A bare line feed or Return could send the prompt.
+            Edit::Type('\n') => b"\x1b[13;2~".to_vec(),
             Edit::Type(c) => c.to_string().into_bytes(),
             Edit::Backspace => b"\x7f".to_vec(),
             Edit::Return => b"\r".to_vec(),
@@ -50,11 +54,26 @@ impl Edit {
 
 impl Line {
     pub(super) fn of(prompt: &Prompt) -> Line {
+        let cut = |line: &str, lines: &str| {
+            lines.is_empty() && units(line) >= CUT || units(lines) >= LINES_CUT
+        };
         Line {
-            before: prompt.before.clone(),
-            after: prompt.after.clone(),
-            cut: units(&prompt.before) >= CUT,
-            cut_after: units(&prompt.after) >= CUT,
+            before: [&*prompt.above, &prompt.before].concat(),
+            after: [&*prompt.after, &prompt.below].concat(),
+            cut: cut(&prompt.before, &prompt.above),
+            cut_after: cut(&prompt.after, &prompt.below),
+        }
+    }
+
+    /// Only the line the cursor is on.
+    pub(super) fn cursors(&self) -> Line {
+        let before = self.before.rsplit('\n').next().unwrap_or_default();
+        let after = self.after.split('\n').next().unwrap_or_default();
+        Line {
+            cut: self.cut && before.len() == self.before.len(),
+            cut_after: self.cut_after && after.len() == self.after.len(),
+            before: before.to_owned(),
+            after: after.to_owned(),
         }
     }
 
@@ -89,22 +108,22 @@ impl Line {
         last.map_or(0, |(at, _)| at)
     }
 
-    fn is(&self, prompt: &Prompt) -> bool {
-        let (ours, theirs) = (self.before.as_str(), prompt.before.as_str());
+    fn is(&self, pis: &Line) -> bool {
+        let (ours, theirs) = (self.before.as_str(), pis.before.as_str());
         let same = ours == theirs
-            || units(theirs) >= CUT && ours.ends_with(theirs)
+            || pis.cut && ours.ends_with(theirs)
             || self.cut && units(ours) >= ENOUGH && theirs.ends_with(ours);
-        let (ours, theirs) = (self.after.as_str(), prompt.after.as_str());
+        let (ours, theirs) = (self.after.as_str(), pis.after.as_str());
         let same_after = ours == theirs
-            || units(theirs) >= CUT && ours.starts_with(theirs)
+            || pis.cut_after && ours.starts_with(theirs)
             || self.cut_after && units(ours) >= ENOUGH && theirs.starts_with(ours);
         same && same_after
     }
 
-    /// Takes more of the line from `prompt`, which is the same one. Whether there was any.
-    fn refill(&mut self, prompt: &Prompt) -> bool {
-        let low = |ours: &str, theirs: &str| units(ours) < LOW && ours.len() < theirs.len();
-        let theirs = Line::of(prompt);
+    /// Takes more of the text from `theirs`, which is the same one, on a side where less than half
+    /// as much is left. Whether there was any.
+    fn refill(&mut self, theirs: Line) -> bool {
+        let low = |ours: &str, theirs: &str| 2 * units(ours) < units(theirs);
         let before = low(&self.before, &theirs.before);
         if before {
             (self.before, self.cut) = (theirs.before, theirs.cut);
@@ -157,15 +176,16 @@ impl Known {
 
     /// What Pi has now that it didn't before, or `None` when its text isn't what was typed.
     pub fn confirm(&mut self, prompt: &Prompt) -> Option<Vec<Edit>> {
+        let pis = Line::of(prompt);
         let mut line = self.confirmed.clone();
         let mut edits = self.unconfirmed.iter();
         let mut done = 0;
-        while !line.is(prompt) {
+        while !line.is(&pis) {
             line.edit(*edits.next()?);
             done += 1;
         }
         let confirmed = self.unconfirmed.drain(..done).collect();
-        if line.refill(prompt) {
+        if line.refill(pis) {
             self.line = line.clone();
             for &edit in &self.unconfirmed {
                 self.line.edit(edit);
@@ -177,11 +197,12 @@ impl Known {
 
     /// How many of the first `sent` Pi has: the most its text allows, so that nothing goes twice.
     pub fn arrived(&self, prompt: &Prompt, sent: usize) -> Option<(usize, Line)> {
+        let pis = Line::of(prompt);
         let mut line = self.confirmed.clone();
-        let mut arrived = line.is(prompt).then(|| (0, line.clone()));
+        let mut arrived = line.is(&pis).then(|| (0, line.clone()));
         for (i, &edit) in self.unconfirmed.iter().take(sent).enumerate() {
             line.edit(edit);
-            if line.is(prompt) {
+            if line.is(&pis) {
                 arrived = Some((i + 1, line.clone()));
             }
         }

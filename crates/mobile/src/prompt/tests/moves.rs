@@ -421,3 +421,144 @@ fn a_drag_crosses_a_long_line_without_a_space() {
     }
     assert_eq!((&*phone.before, &*phone.after), (&*line, ""));
 }
+
+/// A Pi that says what's on every line of its prompt.
+fn with_lines(lag: usize, before: &str, after: &str) -> Phone {
+    let mut phone = Phone::new(lag);
+    phone.lines = true;
+    phone.pi_has(before, after);
+    phone.news.clear();
+    phone
+}
+
+#[test]
+fn a_drag_goes_to_the_other_lines_and_whats_typed_goes_in_there() {
+    for lag in [1, 20, 60] {
+        let mut phone = with_lines(lag, "one\n\nthree", "\nfour");
+        assert_eq!(phone.sides(), ("one\n\nthree".into(), "\nfour".into()));
+        phone.drags(-7);
+        assert_eq!(phone.sides(), ("one".into(), "\n\nthree\nfour".into()));
+        phone.types(" teh");
+        phone.corrects("teh", "the");
+        phone.wait();
+        phone.both_have("one the", "\n\nthree\nfour");
+        phone.drags(10);
+        phone.types("x");
+        phone.wait();
+        phone.both_have("one the\n\nthree\nfox", "ur");
+        assert_eq!(phone.messages, [""; 0], "nothing is sent");
+        assert_eq!(phone.news, [], "the keyboard follows its own moves");
+    }
+}
+
+#[test]
+fn the_app_drags_the_cursor_to_another_line() {
+    let mut phone = App::new(5);
+    phone.lines = true;
+    phone.pi_has("fix the bug\nand test it", "");
+    phone.lag = 30;
+    phone.moves(-14);
+    phone.types("ig b");
+    phone.wait();
+    phone.both_have("fix the big b", "ug\nand test it");
+}
+
+#[test]
+fn a_finger_on_apples_keyboard_goes_up_to_a_shorter_line_and_back() {
+    let mut phone = with_lines(20, "a longer line\nshort\nanother line", "");
+    let points = [(0.0, -1.0), (0.0, -2.0), (0.0, 0.0)];
+    let befores = slides(&mut phone, 38, &points);
+    let expected = [
+        "a longer line\nshort",
+        "a longer lin",
+        "a longer line\nshort\nanother line",
+    ];
+    assert_eq!(befores, expected);
+}
+
+#[test]
+fn a_drag_goes_through_more_lines_than_pi_sends() {
+    for lag in [1, 20] {
+        let text = "a line 🎉 of it\n\n".repeat(100) + &"0123456789 ".repeat(40) + "\nend";
+        let mut phone = with_lines(lag, &text, "");
+        while !phone.before.is_empty() {
+            let left = phone.before.len();
+            phone.drags(-60);
+            phone.wait();
+            assert!(phone.before.len() < left, "stuck {left} from the start");
+        }
+        while !phone.after.is_empty() {
+            let left = phone.after.len();
+            phone.drags(60);
+            phone.wait();
+            assert!(phone.after.len() < left, "stuck {left} from the end");
+        }
+        phone.types("s");
+        phone.wait();
+        assert_eq!(phone.before, format!("{text}s"));
+    }
+}
+
+#[test]
+fn a_backspace_at_the_start_of_a_line_joins_it_to_the_one_above() {
+    let mut phone = with_lines(20, "one\n", "two");
+    phone.does(Field::delete);
+    assert_eq!(phone.sides(), ("one".into(), "two".into()));
+    phone.wait();
+    phone.both_have("one", "two");
+    assert_eq!(phone.news, []);
+}
+
+#[test]
+fn a_change_on_a_line_above_the_cursors_sends_nothing() {
+    let mut phone = with_lines(5, "teh\nbug", "");
+    phone.does(|field| field.replace(0..3, "the"));
+    phone.wait();
+    phone.both_have("teh\nbug", "");
+    assert_eq!(phone.messages, [""; 0]);
+}
+
+#[test]
+fn a_new_line_deleted_and_lost_with_the_connection_never_sends_the_prompt() {
+    let mut phone = with_lines(20, "one\ntwo", "");
+    phone.types("!");
+    phone.up.clear();
+    phone.stops_answering();
+    (0..6).for_each(|_| phone.does(Field::delete));
+    phone.types("x");
+    phone.before = "changed\n".into();
+    phone.reconnects();
+    phone.wait();
+    assert_eq!(phone.messages, [""; 0]);
+    assert_eq!(phone.sides(), (phone.before.clone(), String::new()));
+}
+
+#[test]
+fn a_command_is_one_only_on_the_first_line_and_a_shell_line_makes_all_of_it_one() {
+    let mut phone = with_lines(5, "/mo", "");
+    assert_eq!(phone.traits(), RAW);
+    phone.pi_has("say\n/mo", "");
+    assert_eq!(phone.traits(), CORRECTS);
+    phone.raw = true;
+    phone.pi_has("!echo\nteh", "");
+    phone.types(" ");
+    assert_eq!(phone.traits(), RAW);
+}
+
+#[test]
+fn on_a_slow_connection_letters_typed_on_a_line_dragged_to_are_drawn_there() {
+    let mut phone = with_lines(40, "fix\nthe bug", "\nnow");
+    phone.draws = true;
+    phone.pi_has("fix\nthe bug", "\nnow");
+    phone.drags(-3);
+    phone.types("big ");
+    let lines = |second: &str| vec!["fix".into(), second.into(), "now".into()];
+    assert_eq!(read(drawn(&phone)), (lines("the big bug"), (1, 8)));
+    phone.drags(-9);
+    phone.wait();
+    phone.types("s");
+    assert_eq!(read(drawn(&phone)).0[..1], ["fixs".to_owned()]);
+    phone.drags(-2);
+    phone.wait();
+    assert!(!is_ahead(&phone));
+}

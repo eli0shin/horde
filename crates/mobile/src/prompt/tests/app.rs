@@ -105,13 +105,15 @@ impl Horde for WholeApp {
             Said::Screen(bytes) => bytes,
             Said::Repaint => b"\x1b[!p".to_vec(),
             Said::Prompt(p) => format!(
-                "\x1b]7173;pid={}:focus={}:ack={}:raw={}:before={}:after={}\x1b\\",
+                "\x1b]7173;pid={}:focus={}:ack={}:raw={}:before={}:after={}:above={}:below={}\x1b\\",
                 p.pid,
                 u8::from(p.focus),
                 p.ack,
                 u8::from(p.raw),
                 STANDARD.encode(p.before),
                 STANDARD.encode(p.after),
+                STANDARD.encode(p.above),
+                STANDARD.encode(p.below),
             )
             .into_bytes(),
         };
@@ -299,14 +301,7 @@ fn a_pasted_text_and_a_new_line_are_before_what_is_corrected() {
             phone.horde.shift();
             phone.types("\n");
         } else {
-            phone.horde.key(KeyEvent {
-                key: Key::Enter,
-                mods: rune::Mods {
-                    shift: true,
-                    ..Default::default()
-                },
-            });
-            phone.frame();
+            phone.new_line();
         }
         assert_eq!(phone.traits(), CORRECTS);
         phone.types("teh");
@@ -389,7 +384,8 @@ fn letters_are_drawn_at_once_from_either_keyboard() {
 
 #[test]
 fn the_text_shown_in_the_app_is_never_wrong() {
-    types_at_random::<WholeApp>(2, 150);
+    types_at_random::<WholeApp>(2, 150, false);
+    types_at_random::<WholeApp>(6, 150, true);
 }
 
 #[test]

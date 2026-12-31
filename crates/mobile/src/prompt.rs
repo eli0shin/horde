@@ -249,8 +249,9 @@ impl Field {
         }
     }
 
-    /// In Pi's prompt nothing is typed for a range that isn't all before the cursor: backspaces
-    /// can't reach it.
+    /// In Pi's prompt nothing is typed for a range that isn't all before the cursor, where
+    /// backspaces can't reach it, or that has a line break after it, which would send the prompt
+    /// when typed again.
     pub fn replace(&mut self, range: Range<usize>, text: &str) -> Typed {
         self.selected = None;
         if self.place == Some(Place::Answer) {
@@ -258,7 +259,9 @@ impl Field {
         }
         let before = self.parts().0;
         let (start, end) = match (byte(before, range.start), byte(before, range.end)) {
-            (Some(start), Some(end)) if start <= end => (start, end),
+            (Some(start), Some(end)) if start <= end && !before[end..].contains('\n') => {
+                (start, end)
+            }
             _ => return self.typed(String::new()),
         };
         let mut kept = before.len();

@@ -306,16 +306,7 @@ fn a_shell_command_stays_one_through_its_spaces_and_other_keys() {
 type NewLine = (&'static str, fn(&mut Phone));
 
 const NEW_LINES: [NewLine; 2] = [
-    ("a hardware keyboard", |phone| {
-        phone.horde.key(rune::KeyEvent {
-            key: Key::Enter,
-            mods: rune::Mods {
-                shift: true,
-                ..Default::default()
-            },
-        });
-        phone.frame();
-    }),
+    ("a hardware keyboard", Phone::new_line),
     ("the key bar's Shift", |phone| {
         phone.horde.shift();
         phone.types("\n");
@@ -556,6 +547,9 @@ fn arriving<H: Horde>(phone: &Rig<H>) -> Line {
     };
     for (_, out) in &phone.up {
         let Out::Input(bytes) = out else { continue };
+        if SHIFT_RETURN.iter().any(|key| bytes.starts_with(key)) {
+            line.edit(Edit::Type('\n'));
+        }
         match ARROWS.iter().position(|arrow| bytes.starts_with(arrow)) {
             Some(0) => line.edit(Edit::Left),
             Some(_) => line.edit(Edit::Right),
@@ -574,13 +568,15 @@ fn arriving<H: Horde>(phone: &Rig<H>) -> Line {
     line
 }
 
-pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
+/// `lines` is whether Pi says what's on the other lines, and new lines are typed.
+pub fn types_at_random<H: Horde>(seed: u64, steps: usize, lines: bool) {
     let mut dice = seed;
     let mut roll = |sides: u64| {
         dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         (dice >> 33) % sides
     };
     let mut phone = Rig::<H>::new([1, 5, 12, 40][seed as usize % 4]);
+    phone.lines = lines;
     let lag = phone.lag;
     let (mut shown, mut frames) = (0, 0);
     // What should be there once the letters lost with a connection are typed again.
@@ -591,6 +587,7 @@ pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
         match act {
             0 => phone.repaints(),
             1 => phone.ctrl('e'),
+            24..28 if lines => phone.new_line(),
             2 => phone.types("\n"),
             3 => {
                 phone.focus(OTHER);
@@ -624,6 +621,7 @@ pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
         }
         if let Some(line) = &mut mended {
             match act {
+                24..28 if lines => line.edit(Edit::Type('\n')),
                 2 => line.edit(Edit::Return),
                 7..15 => line.edit(Edit::Backspace),
                 15..24 => {
@@ -671,5 +669,7 @@ pub fn types_at_random<H: Horde>(seed: u64, steps: usize) {
 
 #[test]
 fn the_text_shown_is_never_wrong_whatever_is_typed_dropped_or_delayed() {
-    (1..=100).for_each(|seed| types_at_random::<Logic>(seed, 150));
+    for lines in [false, true] {
+        (1..=100).for_each(|seed| types_at_random::<Logic>(seed, 150, lines));
+    }
 }

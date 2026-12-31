@@ -9,6 +9,20 @@ const TEXT: &str = "whats the state of the build? i think the worker stopped and
 
 const FRAMES_A_KEY: usize = 7;
 
+/// The rows of the prompt's lines, and where in it each starts.
+fn rows(text: &str, width: usize) -> Vec<(usize, &str)> {
+    let mut at = 0;
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        for row in wrap(line, width) {
+            rows.push((at, row));
+            at += row.len();
+        }
+        at += 1;
+    }
+    rows
+}
+
 /// Rows of a line as Pi wraps it: the last space before a word that doesn't fit ends a row.
 fn wrap(line: &str, width: usize) -> Vec<&str> {
     let mut rows = Vec::new();
@@ -31,41 +45,38 @@ fn wrap(line: &str, width: usize) -> Vec<&str> {
 
 /// The prompt's rows, and its cursor's row and column among them.
 fn prompt(before: &str, after: &str, cols: usize) -> (Vec<String>, (usize, usize)) {
-    let line = format!("{before}{after}");
-    let rows = wrap(&line, cols - 1);
-    let (mut start, mut cursor) = (0, (0, 0));
-    for (y, row) in rows.iter().enumerate() {
+    let text = format!("{before}{after}");
+    let rows = rows(&text, cols - 1);
+    let mut cursor = (0, 0);
+    for (y, &(start, _)) in rows.iter().enumerate() {
         if start <= before.len() {
             cursor = (y, before[start..].chars().count());
         }
-        start += row.len();
     }
     (
-        rows.iter().map(|r| r.trim_end().to_owned()).collect(),
+        rows.iter().map(|(_, r)| r.trim_end().to_owned()).collect(),
         cursor,
     )
 }
 
 /// What Pi draws, with its prompt's border on row 3.
 pub fn frame(cols: usize, before: &str, after: &str) -> Vec<u8> {
-    let line = format!("{before}{after} ");
+    let text = format!("{before}{after}");
     let (_, (row, col)) = prompt(before, after, cols);
     let border = "─".repeat(cols);
     let mut out = format!("\x1b[?2026h\x1b[?7l\x1b[H\x1b[Jreply\x1b[3;1H{border}");
-    let mut left = before.len();
-    let rows = wrap(line.strip_suffix(' ').unwrap(), cols - 1);
+    let rows = rows(&text, cols - 1);
     let last = rows.len() - 1;
-    for (y, text) in rows.into_iter().enumerate() {
+    for (y, (start, text)) in rows.into_iter().enumerate() {
         out += &format!("\x1b[{};1H", y + 4);
         if y == row {
-            let (head, tail) = text.split_at(left);
+            let (head, tail) = text.split_at(before.len() - start);
             let on = tail.graphemes(true).next().unwrap_or(" ");
             let rest = tail.get(on.len()..).unwrap_or("");
             out += &format!("{head}\x1b[7m{on}\x1b[27m{rest}");
         } else {
             out += text;
         }
-        left = left.saturating_sub(text.len());
         if y == last {
             out += &format!("\x1b[{};1H{border}", y + 5);
         }

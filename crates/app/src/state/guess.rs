@@ -133,7 +133,7 @@ impl Guesses {
         }
         // What was held may delete letters that aren't there, and would take Pi's instead.
         let word = known.deleted_into(sent).unwrap_or_default();
-        let word = Some(word).filter(|word| !prompt.before.ends_with(word));
+        let word = Some(word).filter(|word| !Line::of(prompt).before.ends_with(word));
         let word: Vec<Edit> = word
             .iter()
             .flat_map(|w| w.chars())
@@ -420,7 +420,7 @@ impl Guesses {
         }
         let place = Place::of(snapshot)?;
         let (fit, line, edits) = self.left_to_draw(&place)?;
-        let (cells, col) = place.draw(fit, line, &edits)?;
+        let (cells, col) = place.draw(fit, line.cursors(), &edits)?;
         let row = Row {
             cells,
             matches: Vec::new(),
@@ -500,6 +500,7 @@ impl<'a> Place<'a> {
     }
 
     fn fits(&self, line: &Line) -> Option<Fit> {
+        let line = line.cursors();
         if self.after != line.after.trim_end() {
             return None;
         }
