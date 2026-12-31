@@ -214,6 +214,7 @@ impl Host {
 
     pub fn insets(&mut self, insets: Insets) {
         let hidden = self.insets.keyboard > 0.0 && insets.keyboard <= 0.0;
+        let shown = self.insets.keyboard <= 0.0 && insets.keyboard > 0.0;
         self.insets = insets;
         if hidden
             && self.focused
@@ -225,6 +226,18 @@ impl Host {
             let rt = layer.runtime_mut();
             let focused = rt.presented_focus_key().map(str::to_owned);
             rt.state.mobile_keyboard_dismissed(focused.as_deref());
+        }
+        // Turning the phone takes the keyboard away for a moment, and Android brings it back unasked.
+        if shown
+            && self.focused
+            && !self.keyboard
+            && !self.hardware_keyboard
+            && let Some(layer) = &mut self.layer
+        {
+            self.keyboard = true;
+            let rt = layer.runtime_mut();
+            let focused = rt.presented_focus_key().map(str::to_owned);
+            rt.state.mobile_keyboard_returned(focused.as_deref());
         }
         self.apply_insets();
     }
