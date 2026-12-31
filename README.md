@@ -173,6 +173,14 @@ On Linux and Android the build downloads our own prebuilt copy instead, from thi
 `libghostty-vt-1.0.2-1` pre-release, into `~/.cache/ghostty-vt-sys`. For a new libghostty-vt
 version, the `prebuild ghostty-vt` workflow builds the copies once and publishes them.
 
+Every checkout on a machine shares its compiled dependencies, so a new one compiles only Horde's own
+crates. They live in `~/Library/Caches/horde-dependencies`, or `~/.cache/horde-dependencies` on Linux
+(set `HORDE_DEPENDENCIES_DIR` to move them), about 1 to 2 GB for each kind of build: debug, release,
+the iPhone simulator, Android. A checkout's copy takes no space of its own on APFS or btrfs. A
+dependency no build has used for 30 days is deleted, and deleting the whole folder is safe: the next
+build fills it again. Each checkout logs what went wrong with it in
+`target/.shared-dependencies/log`.
+
 herdr-client's tests start their own isolated herdr-core (a `test-*` session with scratch dirs under
 `/tmp`), never yours. They use the `hc` on your machine, or `HERDR_TEST_HC=/path/to/herdr-core`, and
 skip without one. CI installs the pinned hc release.

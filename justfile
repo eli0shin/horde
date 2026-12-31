@@ -14,6 +14,7 @@ test: check-pins
     python3 scripts/rerun_unacquired_test.py
     python3 scripts/play_upload_test.py
     python3 scripts/testflight_upload_test.py
+    python3 scripts/shared_dependencies_test.py
     cargo fmt --all -- --check
     cargo clippy --all-targets --locked -- -D warnings
     cargo test --locked

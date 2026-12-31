@@ -1,3 +1,6 @@
+[build]
+rustc-wrapper = "scripts/rustc-wrapper"
+
 # The simulator build settles cpufeatures' SHA3 check at compile time: Frostline's simulator on
 # Linux answers no hw.optional sysctls, where cpufeatures panics. Every Apple-silicon Mac has SHA3.
 [target.aarch64-apple-ios-sim]

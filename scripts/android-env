@@ -17,6 +17,14 @@ case $(uname -s) in
     Darwin) host=darwin-x86_64 ;;
     *) fail "the NDK has no build for $(uname -s)" ;;
 esac
+# Cargo compiles everything again when the linker's path changes, and checkouts can have SDKs of their own.
+if [[ $(uname -s) == Darwin ]]; then caches=$HOME/Library/Caches; else caches=${XDG_CACHE_HOME:-$HOME/.cache}; fi
+link=$caches/horde-ndk/$ndk_version
+if [[ ! -d $link/toolchains ]]; then
+    mkdir -p "${link%/*}"
+    ln -sfn "$ndk" "$link"
+fi
+ndk=$link
 bin=$ndk/toolchains/llvm/prebuilt/$host/bin
 
 echo "ANDROID_HOME=$sdk"

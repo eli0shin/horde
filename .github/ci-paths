@@ -22,7 +22,10 @@ scripts/own-dependencies                            all
 Cargo.toml                                          all
 Cargo.lock                                          all
 rust-toolchain.toml                                 all
-.cargo/config.toml                                  ios android
+.cargo/config.toml                                  all
+scripts/rustc-wrapper                               all
+scripts/shared-dependencies                         linux macos
+scripts/shared_dependencies_test.py                 linux macos
 justfile                                            all
 crates/*/Cargo.toml                                 all
 crates/*/build.rs                                   all
