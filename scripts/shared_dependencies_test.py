@@ -171,6 +171,16 @@ class SharedDependencies(unittest.TestCase):
         self.assertEqual(self.build(self.checkout("second"), LEAF="1"), ["app", "leaf", "middle"])
         self.assertEqual(self.build(self.checkout("third"), LEAF="1"), ["app"])
 
+    def test_a_replaced_dependency_takes_what_was_built_on_it_along(self):
+        self.build(self.checkout("first"))
+        second = self.checkout("second")
+        manifest = (second / "Cargo.toml").read_text()
+        write(second / "Cargo.toml", manifest.replace(self.dependency("middle"), ""))
+        write(second / "src/main.rs", "fn main() { println!(\"{}\", leaf::MADE); }\n")
+        self.assertEqual(self.build(second, LEAF="1"), ["app", "leaf"])
+        self.assertEqual(self.build(self.checkout("third")), ["app", "leaf", "middle"])
+        self.assertEqual(self.build(self.checkout("fourth"), "run"), ["app"])
+
     def test_dependencies_nothing_has_built_with_for_a_month_go(self):
         first = self.checkout("first")
         self.build(first)

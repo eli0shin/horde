@@ -135,6 +135,20 @@ def choose(source, destination, roots, own=(), replace=False):
     return copied, needed
 
 
+def built_on(replaced, builds):
+    """The other units that need a replaced one, directly or not. Cargo would compile them again."""
+    stale = set(replaced)
+    while True:
+        more = {
+            key
+            for key, unit in builds.units.items()
+            if key not in stale and any(builds.by_fingerprint.get(needed) in stale for needed in unit.dependencies())
+        }
+        if not more:
+            return stale - set(replaced)
+        stale |= more
+
+
 def copy_all(paths, source, destination):
     destination.mkdir(parents=True, exist_ok=True)
     for start in range(0, len(paths), 500):
@@ -215,6 +229,9 @@ def keep(target, store):
         last = mtime(state / "kept")
         built = [key for key, unit in source.units.items() if unit.built > last]
         copied, needed = choose(source, destination, built, own_packages(), replace=True)
+        stale = built_on(copied & destination.units.keys(), destination) - copied
+        for kind in {kind for kind, _ in stale}:
+            remove(store / kind, {unit_hash(name) for other, name in stale if other == kind})
         copy(copied, source, destination)
         for kind, name in needed:
             if destination.has((kind, name)):

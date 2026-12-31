@@ -26,7 +26,7 @@ darwin-check:
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ $(uname -s) == Linux && -z ${CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER:-} ]]; then
-        env=$(scripts/darwin-sdk target/darwin-sdk)
+        env=$(scripts/darwin-sdk)
         while IFS== read -r key value; do export "$key=$value"; done <<<"$env"
     fi
     rustup target add aarch64-apple-darwin
@@ -148,7 +148,7 @@ ios-sim-app:
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ $(uname -s) == Linux && -z ${XTOOL:-} ]]; then
-        env=$(scripts/ios-sdk target/ios-sdk)
+        env=$(scripts/ios-sdk)
         while IFS== read -r key value; do export "$key=$value"; done <<<"$env"
     fi
     rustup target add aarch64-apple-ios-sim

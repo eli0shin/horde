@@ -45,7 +45,7 @@ load_env() {
     while IFS='=' read -r key value; do export "$key=$value"; done <<<"$env"
 }
 if [[ -z ${CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER:-} ]]; then
-    load_env scripts/darwin-sdk target/darwin-sdk
+    load_env scripts/darwin-sdk
     rustup target add aarch64-apple-darwin >&2
 fi
 [[ -n ${RCODESIGN:-} ]] || load_env scripts/macos-release-tools target/macos-release-tools

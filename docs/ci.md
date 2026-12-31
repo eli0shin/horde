@@ -94,7 +94,7 @@ is checked too. It runs nothing it builds.
   the target, not the host.
 - **`.github/actions/darwin-sdk`** installs clang, lld, llvm and unzip, adds the target and sets that
   environment, so any Linux job, a release's too, can build for `aarch64-apple-darwin`.
-  `just darwin-check` fetches the SDK into `target/darwin-sdk` itself when it runs on Linux without
+  `just darwin-check` fetches the SDK into `~/.cache/horde-darwin-sdk` itself when it runs on Linux without
   that environment, and on a Mac needs none.
 
 ## Jobs GitHub never started

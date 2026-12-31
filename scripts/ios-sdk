@@ -2,7 +2,7 @@
 set -euo pipefail
 
 [[ $(uname -s) == Linux ]] || { echo 'ios-sdk needs Linux; a Mac builds the iOS app with Xcode.' >&2; exit 1; }
-(($# == 1)) || { echo 'usage: scripts/ios-sdk <dir>  (XCODE_SDK_DEPLOY_KEY: a key that reads eli0shin/xcode-sdk)' >&2; exit 2; }
+(($# <= 1)) || { echo 'usage: scripts/ios-sdk [dir]  (XCODE_SDK_DEPLOY_KEY: a key that reads eli0shin/xcode-sdk)' >&2; exit 2; }
 
 fail() {
     echo "ios-sdk: $*" >&2
@@ -13,7 +13,11 @@ XCODE=27.3-27C47
 XCODE_SDK_REPO=git@github.com:eli0shin/xcode-sdk.git
 XTOOL=2.0.0-beta.5
 
-dir=$(mkdir -p "$1" && cd "$1" && pwd)
+# Cargo compiles everything again when the linker's path changes, so a machine's checkouts share one SDK.
+dir=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/horde-ios-sdk}
+dir=$(mkdir -p "$dir" && cd "$dir" && pwd)
+exec 9>"$dir/lock"
+flock 9
 case $(uname -m) in
     x86_64) xtool_name=xtool-x86_64.AppImage xtool_sha=40f3e09574912254486c3f27456618409e7cb305b1997e59ddbe09b4f42f14b9 ;;
     aarch64) xtool_name=xtool-aarch64.AppImage xtool_sha=7078c51d8e55fc42df406609608a69cd7f6099c485adfd1d6292122d331bca11 ;;
@@ -34,7 +38,7 @@ ar=$(newest_llvm_tool llvm-ar)
 xcode=$dir/xcode-$XCODE/Xcode.app
 if [[ ! -f $xcode/Contents/version.plist ]]; then
     start=$SECONDS
-    rm -rf "$dir/xcode-$XCODE" "$dir/xcode-sdk"
+    rm -rf "$dir/xcode-$XCODE" "$dir/xcode-$XCODE.part" "$dir/xcode-sdk"
     key=
     if [[ -n ${XCODE_SDK_DEPLOY_KEY:-} ]]; then
         key=$(mktemp "${RUNNER_TEMP:-/tmp}/xcode-sdk-key.XXXXXX")
@@ -49,13 +53,13 @@ if [[ ! -f $xcode/Contents/version.plist ]]; then
     mkdir -p "$dir/xcode-$XCODE.part"
     cat "$dir/xcode-sdk/$XCODE"/Xcode.tar.zst.part-* | zstd -d -q | tar -xf - -C "$dir/xcode-$XCODE.part"
     rm -rf "$dir/xcode-sdk"
+    # LLD (18 and 23 tried) doesn't know arm64e.x1, and one unknown architecture makes it refuse the
+    # whole stub. Horde is arm64, so the stubs lose nothing it links against.
+    find "$dir/xcode-$XCODE.part/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform" -name '*.tbd' -type f -print0 |
+        LC_ALL=C xargs -0 sed -i 's/, arm64e\.x1-ios\b//g'
     mv "$dir/xcode-$XCODE.part" "$dir/xcode-$XCODE"
     echo "ios-sdk: Xcode $XCODE fetched and unpacked in $((SECONDS - start)) s" >&2
 fi
-# LLD (18 and 23 tried) doesn't know arm64e.x1, and one unknown architecture makes it refuse the
-# whole stub. Horde is arm64, so the stubs lose nothing it links against.
-find "$xcode/Contents/Developer/Platforms/iPhoneOS.platform" -name '*.tbd' -type f -print0 |
-    LC_ALL=C xargs -0 sed -i 's/, arm64e\.x1-ios\b//g'
 sdkroot() { echo "$xcode/Contents/Developer/Platforms/$1.platform/Developer/SDKs/$1.sdk"; }
 for sdk in iPhoneOS iPhoneSimulator; do
     [[ -f $(sdkroot "$sdk")/SDKSettings.json ]] || fail "$xcode has no $sdk SDK"
@@ -77,11 +81,12 @@ fi
 mkdir -p "$dir/bin"
 write_cc() {
     local triple=$1 sdk=$2 cc=$dir/bin/$1-cc
-    cat >"$cc" <<EOF
+    cat >"$cc.part" <<EOF
 #!/usr/bin/env bash
 exec clang --target=$triple -isysroot "$(sdkroot "$sdk")" -fuse-ld=lld -B"$(dirname "$lld")" "\$@"
 EOF
-    chmod +x "$cc"
+    chmod +x "$cc.part"
+    mv "$cc.part" "$cc"
     echo "$cc"
 }
 device_cc=$(write_cc arm64-apple-ios iPhoneOS)

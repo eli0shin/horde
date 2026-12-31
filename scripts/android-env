@@ -22,7 +22,7 @@ if [[ $(uname -s) == Darwin ]]; then caches=$HOME/Library/Caches; else caches=${
 link=$caches/horde-ndk/$ndk_version
 if [[ ! -d $link/toolchains ]]; then
     mkdir -p "${link%/*}"
-    ln -sfn "$ndk" "$link"
+    ln -sfn "$ndk" "$link" || [[ -d $link/toolchains ]]
 fi
 ndk=$link
 bin=$ndk/toolchains/llvm/prebuilt/$host/bin

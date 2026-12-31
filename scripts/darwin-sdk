@@ -2,7 +2,7 @@
 set -euo pipefail
 
 [[ $(uname -s) == Linux ]] || { echo 'darwin-sdk needs Linux; a Mac builds for aarch64-apple-darwin as is.' >&2; exit 1; }
-(($# == 1)) || { echo 'usage: scripts/darwin-sdk <dir>' >&2; exit 2; }
+(($# <= 1)) || { echo 'usage: scripts/darwin-sdk [dir]' >&2; exit 2; }
 
 fail() {
     echo "darwin-sdk: $*" >&2
@@ -12,7 +12,11 @@ fail() {
 XMAC_BUILD=15a873d4b961
 SDK=26.5
 
-dir=$(mkdir -p "$1" && cd "$1" && pwd)
+# Cargo compiles everything again when the linker's path changes, so a machine's checkouts share one SDK.
+dir=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/horde-darwin-sdk}
+dir=$(mkdir -p "$dir" && cd "$dir" && pwd)
+exec 9>"$dir/lock"
+flock 9
 case $(uname -m) in
     x86_64) xmac_name=xmac-linux-x64 xmac_sha=5b0af73a7d1d79d5944f15fafcae79d61c502f9e9912c877d88841845ea1c1a7 ;;
     aarch64) xmac_name=xmac-linux-arm64 xmac_sha=87451d1068b256034f4d5a5cab263180364bdd0041ac3958780a0d3c01e24492 ;;
