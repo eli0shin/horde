@@ -41,8 +41,9 @@ without the spaces. Between the marks it's ASCII.
 - Each message has the totals, so a lost one costs nothing. At most one is sent a frame, and none when nothing changed.
 - Hordex checks the name before each message and stops once it doesn't say `selection`.
 
-Hordex decides which thumb has which end, how long both are held first, and how much further a fast slide goes. Horde
-decides what a distance is in characters and lines, what happens at the edges, and all that shows.
+Hordex decides which thumb has which end, how long both are held first, and how much further a fast slide goes. A thumb
+sliding along drifts up or down a little, and Hordex leaves that out. Horde decides what a distance is in characters and
+lines, what happens at the edges, and all that shows.
 
 ## What Horde does with them
 

@@ -36,6 +36,8 @@ pub struct Snapshot {
     pub moving: Option<SelectionEnd>,
     /// Whether anything is selected, though it may be out of sight.
     pub selected: bool,
+    /// The last [`SelectEvent`](crate::SelectEvent) in this.
+    pub select_seq: u64,
     pub dirty: Dirty,
     pub cursor: Cursor,
     pub colors: Colors,

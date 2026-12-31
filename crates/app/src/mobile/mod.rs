@@ -283,6 +283,8 @@ pub struct Mobile {
     pub selection: Option<String>,
     /// Whether the terminal has shown it.
     pub selected: bool,
+    /// The long press, which the terminal hasn't shown until its snapshot has this.
+    pub select_seq: u64,
     pub handle: Option<(Handle, (f32, f32))>,
     pub thumbs: Option<Thumbs>,
     /// The last drag to end. A message of it can still come.
@@ -419,6 +421,7 @@ impl Mobile {
             tapped_link: None,
             selection: None,
             selected: false,
+            select_seq: 0,
             handle: None,
             thumbs: None,
             thumbs_ended: None,

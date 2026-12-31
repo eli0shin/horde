@@ -76,6 +76,29 @@ fn a_slow_slide_moves_as_far_as_the_same_slide_at_once() {
 }
 
 #[test]
+fn going_along_a_line_takes_an_end_to_the_middle_of_it() {
+    let mut vt = vt(5, "one two three\r\nfour five six");
+    grab(&mut vt, 5, 0);
+    vt.move_ends([STILL, cells(0.0, 0.4)]);
+    vt.move_ends([STILL, (4.0, 0.0)]);
+    vt.move_ends([STILL, (-4.0, 0.0)]);
+    vt.move_ends([STILL, cells(0.0, 0.2)]);
+    assert_eq!(
+        text(&vt),
+        "two three\nfour fi",
+        "a thumb trembling sideways"
+    );
+    vt.grab_ends();
+    vt.move_ends([STILL, cells(0.0, -1.0)]);
+    vt.move_ends([STILL, cells(0.0, 0.4)]);
+    vt.move_ends([STILL, cells(2.0, 0.0)]);
+    vt.move_ends([STILL, cells(0.0, 0.4)]);
+    assert_eq!(text(&vt), "two t", "the first 0.4 is forgotten");
+    vt.move_ends([STILL, cells(0.0, 0.2)]);
+    assert_eq!(text(&vt), "two three\nfour five");
+}
+
+#[test]
 fn an_end_goes_past_the_other_and_back() {
     let mut vt = vt(5, "one two three");
     grab(&mut vt, 5, 0);
@@ -226,6 +249,31 @@ fn a_selection_whose_first_lines_scroll_away_keeps_the_others() {
     vt.write(b"line 5\r\nline 6\r\n");
     assert!(vt.snapshot().selected);
     assert_eq!(text(&vt), "line 3");
+}
+
+#[test]
+fn one_letter_scrolled_off_leaves_nothing_selected() {
+    let mut vt = vt(5, "\x1b[?1049h\x1b[Hone\r\na\r\ndog\r\n");
+    grab(&mut vt, 0, 1);
+    assert_eq!(text(&vt), "a");
+    vt.write(b"\x1b[5;1H\r\n");
+    assert!(vt.snapshot().selected);
+    assert_eq!(text(&vt), "a");
+    vt.write(b"\r\n");
+    assert!(!vt.snapshot().selected);
+}
+
+#[test]
+fn one_letter_left_of_a_selection_stays_selected() {
+    let mut vt = vt(5, "\x1b[?1049h\x1b[Hone\r\ntwo\r\n");
+    grab(&mut vt, 1, 0);
+    vt.move_ends([STILL, cells(-2.0, 1.0)]);
+    assert_eq!(text(&vt), "one\nt");
+    vt.write(b"\x1b[5;1H\r\n");
+    assert!(vt.snapshot().selected);
+    assert_eq!(text(&vt), "t");
+    vt.write(b"\r\n");
+    assert!(!vt.snapshot().selected);
 }
 
 #[test]

@@ -44,6 +44,18 @@ pub(crate) fn runtime_on(
     size: (f32, f32),
     fake: herdr_frontend::link::Fake,
 ) -> (Runtime<State>, herdr_frontend::link::Fake, PathBuf) {
+    let (mut rt, dir) = unsettled(name, size, &fake);
+    rt.state.settle();
+    frames(&mut rt, 3);
+    (rt, fake, dir)
+}
+
+/// What the terminals say comes in as it does in the app, some time later.
+pub(crate) fn unsettled(
+    name: &str,
+    size: (f32, f32),
+    fake: &herdr_frontend::link::Fake,
+) -> (Runtime<State>, PathBuf) {
     let device = if size.0.min(size.1) < 700.0 {
         Device::Phone
     } else {
@@ -65,9 +77,7 @@ pub(crate) fn runtime_on(
         .set_mobile(Mobile::new(device, machines, AppKey::default()));
     rt.state.window_sized(size.0, size.1);
     rt.state.connect(Box::new(fake.clone()));
-    rt.state.settle();
-    frames(&mut rt, 3);
-    (rt, fake, dir)
+    (rt, dir)
 }
 
 pub(crate) fn frames(rt: &mut Runtime<State>, n: usize) {

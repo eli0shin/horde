@@ -20,24 +20,22 @@ pub(super) struct Selector {
     extending: bool,
     last: Option<SelectEvent>,
     tick_at: Option<Instant>,
-    ends: Option<Ends>,
+    last_row: Option<LastRow>,
     /// How far [`Vt::move_ends`] has taken each end from the middle of its cell.
     carried: [(f32, f32); 2],
+    /// How far each has gone along its line since it last went up or down.
+    along: [f32; 2],
 }
 
-/// The selection's ends. Ghostty moves one whose row is gone to the top left.
-struct Ends {
-    start: Tracked,
-    end: Tracked,
-    apart: bool,
-}
+/// Two cells of the selection's last row, the last of its rows to go.
+struct LastRow([Tracked; 2]);
 
-impl Ends {
-    fn are_gone(&self) -> bool {
-        let top_left = |end: &Tracked| end.get(GHOSTTY_POINT_TAG_SCREEN) == Some(Pos::new(0, 0));
-        // A screen without scrollback doesn't say that a row it scrolled away is gone.
-        !self.start.is_there() && !self.end.is_there()
-            || self.apart && top_left(&self.start) && top_left(&self.end)
+impl LastRow {
+    fn is_gone(&self) -> bool {
+        let top_left = |mark: &Tracked| mark.get(GHOSTTY_POINT_TAG_SCREEN) == Some(Pos::new(0, 0));
+        // A screen without scrollback moves what's on a row it scrolls away to the top left, and
+        // doesn't say so.
+        !self.0.iter().any(Tracked::is_there) || self.0.iter().all(top_left)
     }
 }
 
@@ -66,8 +64,9 @@ impl Selector {
                 extending: false,
                 last: None,
                 tick_at: None,
-                ends: None,
+                last_row: None,
                 carried: Default::default(),
+                along: Default::default(),
             }
         }
     }
@@ -153,6 +152,7 @@ impl Vt {
         self.selector.last = None;
         self.selector.tick_at = None;
         self.selector.carried = Default::default();
+        self.selector.along = Default::default();
         let Some(selection) = self.selection() else {
             return;
         };
@@ -193,9 +193,15 @@ impl Vt {
         let bar = self.scrollbar();
         let (top, rows) = (bar.offset as usize, usize::from(size.rows.max(1)));
         let seen = (top..top + rows).contains(&at.row);
+        let along = &mut self.selector.along[which];
+        *along = if by.1 == 0.0 { *along + by.0 } else { 0.0 };
         let carried = &mut self.selector.carried[which];
         carried.0 += by.0;
         carried.1 += by.1;
+        // What's left of an earlier move up or down doesn't count toward the next.
+        if along.abs() >= line / 2.0 {
+            carried.1 = 0.0;
+        }
         if !seen {
             // The view goes to an end that's out of sight, so a thumb at rest mustn't move it.
             carried.0 = 0.0;
@@ -243,7 +249,12 @@ impl Vt {
 
     /// Clears the selection once none of its text is left.
     pub(super) fn drop_lost_selection(&mut self) {
-        if self.selector.ends.as_ref().is_some_and(Ends::are_gone) {
+        if self
+            .selector
+            .last_row
+            .as_ref()
+            .is_some_and(LastRow::is_gone)
+        {
             self.clear_selection();
         }
     }
@@ -256,16 +267,14 @@ impl Vt {
                 ptr::from_ref(selection).cast(),
             )
         };
-        self.selector.ends = self.track(selection);
+        self.selector.last_row = self.last_row(selection);
     }
 
-    fn track(&self, selection: &GhosttySelection) -> Option<Ends> {
-        let (start, end) = (self.pos_of(&selection.start)?, self.pos_of(&selection.end)?);
-        Some(Ends {
-            start: Tracked::new(self.term, start)?,
-            end: Tracked::new(self.term, end)?,
-            apart: start != end,
-        })
+    fn last_row(&self, selection: &GhosttySelection) -> Option<LastRow> {
+        let ends = [&selection.start, &selection.end].map(|end| self.pos_of(end));
+        let row = ends[0]?.row.max(ends[1]?.row);
+        let mark = |col| Tracked::new(self.term, Pos::new(row, col));
+        Some(LastRow([mark(0)?, mark(1)?]))
     }
 
     pub fn autoscroll_deadline(&self) -> Option<Instant> {
@@ -320,7 +329,7 @@ impl Vt {
     }
 
     pub fn clear_selection(&mut self) {
-        self.selector.ends = None;
+        self.selector.last_row = None;
         unsafe { set(self.term, GHOSTTY_TERMINAL_OPT_SELECTION, ptr::null()) };
     }
 

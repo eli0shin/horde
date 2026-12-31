@@ -6,7 +6,7 @@ use herdr_frontend::{State, fixtures};
 use model::{Action, Mode, Popup};
 use rune::{Key, KeyEvent, Mods, Runtime, TouchPhase};
 
-use crate::mobile_input::{PAD, frames, hold, placed, runtime_on, tap, touch_now};
+use crate::mobile_input::{PAD, frames, hold, placed, runtime_on, tap, touch_now, unsettled};
 
 const PANE: &str = "pn-1";
 const NOWHERE: (f32, f32) = (0.0, 0.0);
@@ -217,4 +217,53 @@ fn a_popup_over_the_terminal_takes_its_selection_from_the_thumbs() {
     rt.update(|s, tx| s.mobile_back(tx));
     rt.update(|s, tx| s.mobile_back(tx));
     frames(&mut rt, 3);
+}
+
+#[test]
+fn a_long_press_on_a_blank_spot_keeps_the_menu_though_a_word_was_selected() {
+    let fake = fixtures::demo_core();
+    fake.core()
+        .screens
+        .insert("t1".into(), b"hello world".to_vec());
+    let (mut rt, _) = unsettled("thumbs-blank", PAD, &fake);
+    let shown = |rt: &Runtime<State>| {
+        let address = rt.state.model.world().address_of(PANE).unwrap();
+        let pane = rt.state.viewers.get(address).unwrap().pane.as_ref();
+        pane.map(|pane| (pane.snapshot.selected, pane.snapshot.select_seq))
+    };
+    until(&mut rt, "the text", |rt| {
+        let address = rt.state.model.world().address_of(PANE);
+        address
+            .and_then(|a| rt.state.viewers.get(a)?.pane.as_ref())
+            .is_some_and(|pane| pane.snapshot.line(0) == "hello world")
+    });
+    let grid = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("screen") && e.path.contains("pane-pn-1/"))
+        .expect("t1's grid")
+        .rect;
+    let press = |rt: &mut Runtime<State>, at: (f32, f32)| {
+        touch_now(rt, 1, TouchPhase::Started, at.0, at.1);
+        hold(rt, 0.8);
+        touch_now(rt, 1, TouchPhase::Ended, at.0, at.1);
+    };
+    press(&mut rt, (grid[0] + 12.0, grid[1] + 8.0));
+    until(&mut rt, "the word", |rt| shown(rt) == Some((true, 2)));
+    assert!(menu(&rt));
+    press(&mut rt, (grid[0] + 12.0, grid[1] + grid[3] / 2.0));
+    until(&mut rt, "nothing selected", |rt| {
+        shown(rt) == Some((false, 4))
+    });
+    assert!(menu(&rt), "it has Paste");
+}
+
+fn until(rt: &mut Runtime<State>, what: &str, done: impl Fn(&Runtime<State>) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done(rt) {
+        assert!(std::time::Instant::now() < end, "never got {what}");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        frames(rt, 1);
+    }
+    frames(rt, 2);
 }

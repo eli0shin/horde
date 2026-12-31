@@ -3878,7 +3878,7 @@ impl State {
                         .terminal
                         .mouse(report(MouseAction::Motion, Some(*held), true)),
                     Some((a, Gesture::Select)) if *a == address => {
-                        viewer.terminal.select(select(SelectAction::Drag))
+                        viewer.terminal.select(select(SelectAction::Drag));
                     }
                     _ => {}
                 }
