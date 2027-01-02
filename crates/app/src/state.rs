@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -1999,7 +1999,12 @@ impl State {
             self.mono_family = Some(mono);
         }
         match self.ui.focus.take() {
-            Some(Focus::Pane(pane)) => tx.focus_when_shown(pane_key(&pane), false),
+            Some(Focus::Pane(pane)) => {
+                match self.chat_in(&pane).filter(|_| self.mobile.is_none()) {
+                    Some(key) => tx.focus_when_shown(crate::view::chat::field_key(&key), false),
+                    None => tx.focus_when_shown(pane_key(&pane), false),
+                }
+            }
             Some(Focus::Popup) => {
                 tx.focus_when_shown(crate::view::popup::focus_key(self.model.mode()), false)
             }
@@ -2558,10 +2563,15 @@ impl State {
                 });
                 grids.collect::<BTreeMap<_, _>>()
             });
+            let as_chats = self.viewers.keys().filter(|a| self.behind_chat(a));
+            let as_chats: BTreeSet<String> = as_chats.cloned().collect();
             for viewer in self.viewers.values_mut() {
                 let Attach::Want { fresh } = viewer.attach else {
                     continue;
                 };
+                if as_chats.contains(&viewer.address) && !viewer.typing.holds_any() {
+                    continue;
+                }
                 let claim = match &on_screen {
                     None => None,
                     Some(shown) => match shown.get(&viewer.address) {
@@ -2597,10 +2607,10 @@ impl State {
     }
 
     fn stream_on_screen(&mut self) {
+        self.leave_to_chats();
         if self.mobile.is_none() {
             return;
         }
-        self.leave_to_chats();
         let shown = self.model.terminals_on_screen();
         let display = self.display();
         for (address, viewer) in &mut self.viewers {
@@ -4270,7 +4280,9 @@ impl State {
         if matches!(self.model.mode(), model::Mode::Popup(_)) {
             return;
         }
-        if let Some(address) = self.typing_into() {
+        if let Some(key) = self.chat_writing_to() {
+            self.chat_paste(&key, content);
+        } else if let Some(address) = self.typing_into() {
             self.paste_content(&address, content);
         }
         self.after_input(tx);
@@ -4293,16 +4305,7 @@ impl State {
                 viewer.terminal.key(ctrl_v());
             }
         } else if let Some(image) = image {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
-            self.send(
-                address,
-                vec![Upload::Bytes {
-                    name: format!("herdr-paste-{stamp}.png"),
-                    data: image.png().into(),
-                }],
-            );
+            self.send(address, vec![pasted_image(image)]);
         }
     }
 
@@ -4345,6 +4348,16 @@ fn headless_scale() -> Option<f32> {
 
 pub fn whole(lines: f32) -> f32 {
     ((lines * 1000.0).round() / 1000.0).trunc()
+}
+
+fn pasted_image(image: &rune::ClipboardImage) -> Upload {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    Upload::Bytes {
+        name: format!("herdr-paste-{stamp}.png"),
+        data: image.png().into(),
+    }
 }
 
 fn wheel(button: MouseButton) -> bool {

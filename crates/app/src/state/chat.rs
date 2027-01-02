@@ -1,14 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use model::Event;
 use model::chat::{
-    self, Attached, Chat, Copy, Entry, Item, Key, Known as Kind, Outgoing, Picture, Told, Unlanded,
-    conversation::Piece,
+    self, Attached, Chat, Conversation, Copy, Entry, Item, Key, Known as Kind, Outgoing, Picture,
+    Told, Unlanded, conversation::Piece, outbox::Landed,
 };
 use model::{Mode, Token};
-use rune::{Image, KeyEvent, TextEdit, Tx};
+use rune::{ClipboardContent, Image, KeyEvent, TextEdit, Tx};
 use rune_kit::markdown::Rendered;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -18,8 +19,9 @@ use crate::link::{PutFailed, Upload};
 use crate::mobile::{Edit, Handle, Request};
 use crate::view::chat::field_key;
 
-/// The room a picture's small copy gets, in points.
+/// The room a picture's small copy gets, in points, on a phone and on a desktop.
 const TILE: (f32, f32) = (166.0, 140.0);
+const DESK_TILE: (f32, f32) = (248.0, 155.0);
 /// Pictures that scrolled away and stay decoded.
 const IMAGES: usize = 60;
 
@@ -61,7 +63,13 @@ pub struct Chats {
     /// Changes with the theme and the fonts.
     pub(crate) looks: u64,
     sans: Option<Option<&'static str>>,
+    /// Whether chats show, and go on while the window isn't in front.
+    offered: (bool, bool),
+    apart: Recalled,
 }
+
+/// What was read off this thread of sessions that aren't on screen.
+type Recalled = Arc<Mutex<Vec<(Key, Option<Conversation>)>>>;
 
 /// A file on its way to a terminal's machine.
 struct Going {
@@ -366,22 +374,28 @@ impl<'a> Selected<'a> {
 }
 
 /// How big a picture's small copy is drawn, in points.
-pub fn tile(picture: &Picture) -> (f32, f32) {
+fn tile(picture: &Picture, room: (f32, f32)) -> (f32, f32) {
     if picture.w == 0 || picture.h == 0 {
-        return (TILE.0, 104.0);
+        return (room.0, (room.0 / 1.6).round());
     }
     let (w, h) = (picture.w as f32, picture.h as f32);
-    let scale = (TILE.0 / w).min(TILE.1 / h).min(1.0);
+    let scale = (room.0 / w).min(room.1 / h).min(1.0);
     ((w * scale).max(24.0), (h * scale).max(24.0))
 }
 
 impl State {
     pub(super) fn offer_chats(&mut self) {
-        let on = self.config.settings.chat_view && self.mobile.is_some();
-        if on != self.model.chats() {
-            self.step(self.now, Event::Chat(chat::Event::On(on)));
+        let (on, unfocused) = (self.config.settings.chat_view, self.mobile.is_none());
+        if (on, unfocused) != self.chats.offered {
+            self.chats.offered = (on, unfocused);
+            self.step(self.now, Event::Chat(chat::Event::On { on, unfocused }));
             self.redraw = true;
         }
+    }
+
+    /// Whether a terminal shows as its chat, and nowhere as itself.
+    pub(super) fn behind_chat(&self, address: &str) -> bool {
+        self.model.peeked() != Some(address) && self.model.chat_shown(address).is_some()
     }
 
     /// Detaches from the terminals that show as their chats.
@@ -465,12 +479,25 @@ impl State {
                 let saved = self.chats.store.read(&key);
                 self.step(self.now, Event::Chat(chat::Event::Saved(key, saved)));
             }
-            Told::Save(key) => {
+            Told::Recall(key) if self.synchronous => {
+                let saved = self.chats.store.read(&key);
+                self.step(self.now, Event::Chat(chat::Event::Recalled(key, saved)));
+            }
+            Told::Recall(key) => {
+                let (apart, waker) = (self.chats.apart.clone(), self.waker.clone());
+                self.chats.store.recall(key, move |key, saved| {
+                    let mut read = apart.lock().unwrap_or_else(PoisonError::into_inner);
+                    read.push((key, saved));
+                    drop(read);
+                    if let Some(wake) = waker {
+                        wake();
+                    }
+                });
+            }
+            Told::Save(key, conversation) => {
                 let known = self.chat_known(&key);
-                if let (false, Some(known), Some(chat)) =
-                    (self.behind, known, self.model.chat(&key))
-                {
-                    self.chats.store.save(known, chat.conversation());
+                if let (false, Some(known)) = (self.behind, known) {
+                    self.chats.store.save(known, conversation);
                 }
             }
             Told::Picture(key, copy, bytes) => {
@@ -527,8 +554,16 @@ impl State {
         self.chats.images.insert((key, copy), image);
     }
 
+    pub(crate) fn chat_tile(&self, picture: &Picture) -> (f32, f32) {
+        let room = match self.mobile {
+            Some(_) => TILE,
+            None => DESK_TILE,
+        };
+        tile(picture, room)
+    }
+
     pub(crate) fn chat_copy(&self, picture: &Picture) -> Copy {
-        let (w, h) = tile(picture);
+        let (w, h) = self.chat_tile(picture);
         let px = |side: f32| {
             (side * self.zoom() * self.scale)
                 .round()
@@ -569,6 +604,13 @@ impl State {
             return;
         }
         self.recall_written();
+        let recalled = {
+            let mut read = (self.chats.apart.lock()).unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *read)
+        };
+        for (key, saved) in recalled {
+            self.step(self.now, Event::Chat(chat::Event::Recalled(key, saved)));
+        }
         if self.chats.known.is_none() && !self.model.listed() {
             let mut known = self.chats.store.known();
             known.reverse();
@@ -597,6 +639,9 @@ impl State {
                 self.chats.store.read_last(key);
             }
             self.chats.reading.clone_from(&shown);
+            if self.mobile.is_none() {
+                self.write_in_chat();
+            }
         }
         let kept = self.chats.touch.as_ref().is_none_or(|t| {
             shown.contains(&t.key)
@@ -679,8 +724,10 @@ impl State {
     pub(super) fn chats_taken_from(&mut self, shown: &mut State) {
         self.model.take_chats(&mut shown.model);
         let looks = self.chats.looks.max(shown.chats.looks) + 1;
+        let offered = self.chats.offered;
         self.chats = std::mem::take(&mut shown.chats);
         self.chats.looks = looks;
+        self.chats.offered = offered;
         self.chats.wanted.clear();
         self.chats.going.clear();
     }
@@ -700,7 +747,8 @@ impl State {
     }
 
     pub fn chat_to_newest(&mut self, key: &Key, tx: &mut Tx) {
-        tx.scroll_to_bottom_instant(crate::view::chat::scroll_key(key));
+        let pane = self.chat_pane(key);
+        tx.scroll_to_bottom_instant(self.chat_scroll(pane.as_deref(), key));
     }
 
     /// What Pi asks in its terminal and nowhere else: a question of its own is in the questions.
@@ -710,24 +758,85 @@ impl State {
         (!listed.iter().any(|q| q.address == address)).then_some(asked)
     }
 
-    fn pane_with(&self, key: &Key) -> Option<String> {
-        let world = self.model.world();
-        let shows = world
-            .live()
-            .filter(|t| self.model.chat_shown(&t.address).as_ref() == Some(key));
-        shows.filter_map(|t| world.pane_of(&t.address)).next()
+    /// The panes on screen that show a session as its chat.
+    fn panes_with(&self, key: &Key) -> impl Iterator<Item = String> {
+        let panes = self.model.pane_rects().into_iter().map(|(pane, _)| pane);
+        panes.filter(|pane| self.chat_in(pane).as_ref() == Some(key))
     }
 
-    pub fn chat_pressed(&mut self, key: &Key, tx: &mut Tx) {
+    /// The pane a session is used in, when it's on screen.
+    fn chat_pane(&self, key: &Key) -> Option<String> {
+        let focused = self.model.focused_pane();
+        let mut panes = self.panes_with(key);
+        let first = panes.next();
+        let other = panes.find(|p| focused.as_ref() == Some(p));
+        other.or(first)
+    }
+
+    /// Whether the message box is in this pane: a session has one, also when it's open in two.
+    pub fn chat_box_in(&self, pane: Option<&str>, key: &Key) -> bool {
+        let used = self.chat_pane(key);
+        pane.is_none() || used.is_none() || used.as_deref() == pane
+    }
+
+    /// The key of a pane's messages, its own when the session is open in two.
+    pub fn chat_scroll(&self, pane: Option<&str>, key: &Key) -> String {
+        let first = self.panes_with(key).next();
+        let scroll = crate::view::chat::scroll_key(key);
+        match pane.filter(|pane| first.is_some_and(|first| first != *pane)) {
+            Some(pane) => format!("{scroll}@{}", pane.replace('/', ":")),
+            None => scroll,
+        }
+    }
+
+    fn go_to_chat(&mut self, pane: Option<&str>, tx: &mut Tx) {
+        let focused = self.model.focused_pane();
+        if let Some(pane) = pane.filter(|p| focused.as_deref() != Some(p)) {
+            self.act(model::Action::FocusPane(pane.to_owned()), tx);
+        }
+    }
+
+    pub fn chat_pressed(&mut self, pane: Option<&str>, tx: &mut Tx) {
+        if self.mobile.is_none() {
+            self.chat_use(pane, tx);
+            return;
+        }
         self.chats.writing = None;
         if self.chat_tap() {
             return;
         }
-        if let Some(pane) = self
-            .pane_with(key)
-            .filter(|p| self.model.focused_pane().as_ref() != Some(p))
-        {
-            self.act(model::Action::FocusPane(pane), tx);
+        self.go_to_chat(pane, tx);
+    }
+
+    /// Goes to a chat's pane, with the keyboard in its message box.
+    fn chat_use(&mut self, pane: Option<&str>, tx: &mut Tx) {
+        self.go_to_chat(pane, tx);
+        self.write_in_chat();
+        self.apply_ui(tx);
+    }
+
+    /// Text in a chat was selected with the mouse.
+    pub fn chat_dragged(
+        &mut self,
+        pane: Option<&str>,
+        key: &Key,
+        change: &rune::SelectionChange,
+        tx: &mut Tx,
+    ) {
+        let here = self.chat_writing_to().as_ref() == Some(key)
+            && self.model.focused_pane().as_deref() == pane;
+        let elsewhere = change.started() && !here;
+        if elsewhere {
+            self.chat_use(pane, tx);
+        }
+        if !self.copy_selected(change, tx) && !elsewhere {
+            tx.live_only();
+        }
+    }
+
+    pub fn chat_menu(&mut self, pane: Option<&str>, tx: &mut Tx) {
+        if let Some(pane) = pane {
+            self.act(model::Action::TerminalMenu(pane.to_owned()), tx);
         }
     }
 
@@ -1103,16 +1212,11 @@ impl State {
         }
     }
 
-    pub fn chat_box_focus(&mut self, key: &Key, gained: bool, tx: &mut Tx) {
+    pub fn chat_box_focus(&mut self, pane: Option<&str>, key: &Key, gained: bool, tx: &mut Tx) {
         if !gained {
             return;
         }
-        if let Some(pane) = self
-            .pane_with(key)
-            .filter(|p| self.model.focused_pane().as_ref() != Some(p))
-        {
-            self.act(model::Action::FocusPane(pane), tx);
-        }
+        self.go_to_chat(pane, tx);
         self.chats.writing = Some(key.clone());
     }
 
@@ -1147,7 +1251,12 @@ impl State {
         let cache = cache.filter(|_| PICTURES.contains(&extension.as_str()))?;
         let bytes: Arc<[u8]> = match self.chats.added.get(&file.id) {
             Some(Upload::Bytes { data, .. }) => data.clone(),
-            _ => std::fs::read(self.chats.store.kept(file)?).ok()?.into(),
+            Some(Upload::File(path)) => std::fs::read(path).ok()?.into(),
+            _ => {
+                let here = self.landed_here(file);
+                let path = here.or_else(|| self.chats.store.kept(file))?;
+                std::fs::read(path).ok()?.into()
+            }
         };
         let image = cache.load_scaled(bytes, 2.0 * THUMB.0, self.zoom() * self.scale);
         if self.synchronous {
@@ -1177,9 +1286,81 @@ impl State {
         self.chat_wrote(key);
     }
 
-    /// Opens the phone's pickers for a file to go with the message.
-    pub fn chat_share(&mut self, key: &Key) {
-        self.mobile_request(Request::Share(crate::chats::target(key)));
+    /// Pastes as a terminal does, with files and pictures going with the message.
+    pub(super) fn chat_paste(&mut self, key: &Key, content: &ClipboardContent) {
+        if !content.files().is_empty() {
+            self.chat_add_files(key, content.files());
+        } else if !content.text().is_empty() {
+            self.chat_pasted(key, content.text());
+        } else if let Some(image) = content.image() {
+            self.chat_attach(key, vec![super::pasted_image(image)]);
+        }
+    }
+
+    pub fn chat_dropped(&mut self, pane: Option<&str>, key: &Key, paths: &[PathBuf], tx: &mut Tx) {
+        self.chat_add_files(key, paths);
+        self.chat_use(pane, tx);
+    }
+
+    /// Opens the phone's pickers, or the desktop's file dialog, for files to go with the message.
+    pub fn chat_share(&mut self, key: &Key, tx: &mut Tx) {
+        if self.mobile.is_some() {
+            self.mobile_request(Request::Share(crate::chats::target(key)));
+            return;
+        }
+        let options = rune::FileDialogOptions {
+            title: "Attach".into(),
+            ..Default::default()
+        };
+        let pane = self.chat_pane(key);
+        let key = key.clone();
+        tx.open_files(options, move |s: &mut State, picked, tx| {
+            match picked {
+                Ok(paths) => s.chat_add_files(&key, &paths.unwrap_or_default()),
+                Err(error) => s.toast(model::Toast::new(
+                    model::Level::Error,
+                    "Can't pick a file",
+                    error.to_string(),
+                )),
+            }
+            s.chat_use(pane.as_deref(), tx);
+        });
+    }
+
+    fn chat_add_files(&mut self, key: &Key, paths: &[PathBuf]) {
+        let world = self.model.world();
+        let beside = world
+            .live()
+            .filter(|t| self.on_this_device(&t.address))
+            .find(|t| self.model.chat_offered(&t.address).as_ref() == Some(key))
+            .and_then(|t| world.place_of(&t.address));
+        let Some(beside) = beside else {
+            let uploads = paths.iter().cloned().map(Upload::File);
+            self.chat_attach(key, uploads.collect());
+            return;
+        };
+        // Pi is on this machine too, so it reads them where they are.
+        let files = paths.iter().map(|path| {
+            let name = Upload::File(path.clone()).name();
+            Attached {
+                landed: Some(Landed {
+                    path: path.to_string_lossy().into_owned(),
+                    beside: beside.clone(),
+                }),
+                ..Attached::new(name.unwrap_or_else(|| "a file".into()))
+            }
+        });
+        let attach = chat::Event::Attach(key.clone(), files.collect());
+        self.step(self.now, Event::Chat(attach));
+        self.redraw = true;
+    }
+
+    /// Where a file is that Pi read from this machine.
+    fn landed_here(&self, file: &Attached) -> Option<PathBuf> {
+        let landed = file.landed.as_ref().filter(|_| self.mobile.is_none())?;
+        let here = self.model.world().core_of(None) == Some(&*landed.beside.core);
+        let path = PathBuf::from(&landed.path);
+        (here && path.exists()).then_some(path)
     }
 
     pub(crate) fn chat_attach(&mut self, key: &Key, uploads: Vec<Upload>) {
@@ -1244,6 +1425,7 @@ impl State {
         let Some(key) = self.chat_writing_to() else {
             return false;
         };
+        let pane = self.model.focused_pane();
         let field = field_key(&key);
         let in_box = focused == Some(&*field);
         if !in_box && focused.is_some_and(|f| !f.starts_with("pane-") && f != "chat-away") {
@@ -1260,7 +1442,19 @@ impl State {
                 true
             }
             Typed::Tab => true,
-            Typed::Command('v') => {
+            _ if self.mobile.is_none()
+                && matches!(
+                    self.terminal_key(ev, tx),
+                    Some(model::TerminalAction::Paste | model::TerminalAction::PasteImage)
+                ) =>
+            {
+                tx.read_clipboard(move |s: &mut State, content, tx| {
+                    s.chat_paste(&key, content);
+                    s.chat_use(pane.as_deref(), tx);
+                });
+                true
+            }
+            Typed::Command('v') if self.mobile.is_some() => {
                 self.mobile_paste(Some(&field));
                 true
             }
@@ -1303,8 +1497,16 @@ impl State {
     }
 
     fn send_chat_file(&mut self, token: Token, key: Key, file: &Attached, address: &str) {
+        let here = self.landed_here(file);
+        if let Some(path) = here.as_ref().filter(|_| self.on_this_device(address)) {
+            let landed = Ok(path.to_string_lossy().into_owned());
+            let landed = chat::Event::Uploaded(key, token, landed);
+            self.step(self.now, Event::Chat(landed));
+            return;
+        }
         let added = self.chats.added.get(&file.id).cloned();
-        let Some(upload) = added.or_else(|| self.chats.store.kept(file).map(Upload::File)) else {
+        let kept = || here.or_else(|| self.chats.store.kept(file));
+        let Some(upload) = added.or_else(|| kept().map(Upload::File)) else {
             let gone = Unlanded::Refused("It's no longer on this device".into());
             let landed = chat::Event::Uploaded(key, token, Err(gone));
             self.step(self.now, Event::Chat(landed));
@@ -1417,10 +1619,12 @@ mod tests {
             w,
             h,
         };
-        assert_eq!(tile(&picture(1600, 1000)), (166.0, 103.75));
-        assert_eq!(tile(&picture(1000, 2000)), (70.0, 140.0));
-        assert_eq!(tile(&picture(40, 30)), (40.0, 30.0));
-        assert_eq!(tile(&picture(0, 0)), (166.0, 104.0));
+        assert_eq!(tile(&picture(1600, 1000), TILE), (166.0, 103.75));
+        assert_eq!(tile(&picture(1000, 2000), TILE), (70.0, 140.0));
+        assert_eq!(tile(&picture(40, 30), TILE), (40.0, 30.0));
+        assert_eq!(tile(&picture(0, 0), TILE), (166.0, 104.0));
+        assert_eq!(tile(&picture(1600, 1000), DESK_TILE), (248.0, 155.0));
+        assert_eq!(tile(&picture(0, 0), DESK_TILE), (248.0, 155.0));
     }
 
     #[test]

@@ -19,6 +19,8 @@ const SF_MONO: &[&str] = &[
 pub fn system_sans() -> Option<Vec<u8>> {
     let path = if cfg!(target_os = "ios") {
         "/System/Library/Fonts/Core/SFUI.ttf"
+    } else if cfg!(target_os = "macos") {
+        "/System/Library/Fonts/SFNS.ttf"
     } else if cfg!(target_os = "android") {
         "/system/fonts/Roboto-Regular.ttf"
     } else {

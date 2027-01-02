@@ -130,7 +130,7 @@ impl World {
         })
     }
 
-    pub(crate) fn core_of(&self, machine: Option<&str>) -> Option<&str> {
+    pub fn core_of(&self, machine: Option<&str>) -> Option<&str> {
         let core = match machine {
             None => self.core_id()?,
             Some(name) => {

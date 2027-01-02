@@ -48,11 +48,40 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-questions-none", shell_questions_none),
     ("shell-questions-copy", shell_questions_copy),
     ("shell-picture", shell_picture),
-    ("mobile-chat", mobile_chat),
-    ("mobile-chat-group", mobile_chat_group),
-    ("mobile-chat-live", mobile_chat_live),
-    ("mobile-chat-draft", mobile_chat_draft),
-    ("mobile-chat-waiting", mobile_chat_waiting),
+    ("mobile-chat", |s| drop(mobile_chat(s))),
+    ("mobile-chat-group", |s| {
+        let on = mobile_chat(s);
+        chat_group(s, on)
+    }),
+    ("mobile-chat-live", |s| {
+        let on = mobile_chat(s);
+        chat_live(s, on)
+    }),
+    ("mobile-chat-draft", |s| {
+        let on = mobile_chat(s);
+        chat_draft(s, on)
+    }),
+    ("mobile-chat-waiting", |s| {
+        let on = mobile_chat(s);
+        chat_waiting(s, on)
+    }),
+    ("shell-chat", |s| drop(shell_chat(s))),
+    ("shell-chat-group", |s| {
+        let on = shell_chat(s);
+        chat_group(s, on)
+    }),
+    ("shell-chat-live", |s| {
+        let on = shell_chat(s);
+        chat_live(s, on)
+    }),
+    ("shell-chat-draft", |s| {
+        let on = shell_chat(s);
+        chat_draft(s, on)
+    }),
+    ("shell-chat-waiting", |s| {
+        let on = shell_chat(s);
+        chat_waiting(s, on)
+    }),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -357,10 +386,9 @@ fn shell_picture(s: &mut State) {
     s.settle();
 }
 
-fn mobile_chat_fake(s: &mut State) -> (Fake, model::chat::Key) {
+fn mobile_chat(s: &mut State) -> Chatting {
     use crate::mobile::{AppKey, Device, Machines, Mobile};
     let mut config = s.config.clone();
-    config.settings.chat_view = true;
     config.settings.zoom = 1.0;
     s.configure(config);
     let mut machines = Machines::default();
@@ -368,6 +396,16 @@ fn mobile_chat_fake(s: &mut State) -> (Fake, model::chat::Key) {
     machines.last = Some("MacBook".into());
     s.set_mobile(Mobile::new(Device::Phone, machines, AppKey::default()));
     s.sidebar.hidden = true;
+    shell_chat(s)
+}
+
+/// On a Pi's chat, with the core that answers for it.
+type Chatting = (Fake, model::chat::Key);
+
+fn shell_chat(s: &mut State) -> Chatting {
+    let mut config = s.config.clone();
+    config.settings.chat_view = true;
+    s.configure(config);
     let fake = fixtures::chat_core();
     s.connect(Box::new(fake.clone()));
     s.settle();
@@ -380,12 +418,7 @@ fn mobile_chat_fake(s: &mut State) -> (Fake, model::chat::Key) {
     (fake, key)
 }
 
-fn mobile_chat(s: &mut State) {
-    mobile_chat_fake(s);
-}
-
-fn mobile_chat_group(s: &mut State) {
-    let (fake, key) = mobile_chat_fake(s);
+fn chat_group(s: &mut State, (fake, key): Chatting) {
     let open = model::chat::Event::Group(key, "17.0".into());
     s.step(0.0, model::Event::Chat(open));
     s.settle();
@@ -409,8 +442,7 @@ fn mobile_chat_group(s: &mut State) {
     s.settle();
 }
 
-fn mobile_chat_live(s: &mut State) {
-    let (fake, _) = mobile_chat_fake(s);
+fn chat_live(s: &mut State, (fake, _): Chatting) {
     let text = "The widget had its own copy of the parser, so the fix never reached it. I’ve moved both to one file, and the widget now shows";
     let live = serde_json::json!({
         "h": "31",
@@ -426,8 +458,7 @@ fn mobile_chat_live(s: &mut State) {
     s.settle();
 }
 
-fn mobile_chat_draft(s: &mut State) {
-    let (_, key) = mobile_chat_fake(s);
+fn chat_draft(s: &mut State, (_, key): Chatting) {
     let files = [
         ("IMG_0042.png", fixtures::chart(380, 240, [122, 162, 247])),
         ("stations.csv", b"a,b".to_vec()),
@@ -443,9 +474,8 @@ fn mobile_chat_draft(s: &mut State) {
     s.settle();
 }
 
-fn mobile_chat_waiting(s: &mut State) {
+fn chat_waiting(s: &mut State, (fake, key): Chatting) {
     use model::chat::Event;
-    let (fake, key) = mobile_chat_fake(s);
     fake.lose_connection();
     s.settle();
     for words in ["Make the labels bigger.", "Then put it on my phone."] {

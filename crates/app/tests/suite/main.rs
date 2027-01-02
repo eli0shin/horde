@@ -13,6 +13,7 @@ mod agent_jump;
 mod attention;
 mod control;
 mod copy_mode;
+mod desktop_chat;
 mod glyph_placement;
 mod harness_probes;
 mod hello_window;

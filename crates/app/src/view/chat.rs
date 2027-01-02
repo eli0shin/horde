@@ -23,6 +23,7 @@ use crate::view::icons::{
 use crate::view::sidebar::{LIVE_TITLE, hex};
 use crate::view::spinner;
 use crate::view::terminal::look::color;
+use crate::view::wheel::{self, Axis};
 
 const PAD: f32 = 14.0;
 const GAP: f32 = 14.0;
@@ -31,6 +32,10 @@ const CARD: f32 = 46.0;
 const ROUND: f32 = 34.0;
 const CARD_EDGE: f32 = 10.0;
 const CARD_BOTTOM: f32 = 12.0;
+/// The widest the messages, one of his and the message box get on a desktop.
+const COLUMN: f32 = 740.0;
+const BUBBLE: f32 = 590.0;
+const BOX: f32 = 764.0;
 const PI_CODE: &str = "#A798D7";
 const OUTPUT: &str = "#9DA3AB";
 const TOOL_TEXT: &str = "#D4D4D4";
@@ -39,9 +44,24 @@ const REMOVED: &str = "#E58A7A";
 const PART_ON: &str = "#505052";
 const CHIP: &str = "#3A3D3E";
 const STOP: &str = "#F44747";
-const LINE: f32 = 21.0;
 /// The most lines the message box grows to.
 const LINES: usize = 6;
+
+/// A message's text and how far apart its lines are.
+fn sizes(s: &State) -> (f32, f32) {
+    match s.mobile() {
+        Some(_) => (15.0, 21.0),
+        None => (15.5, 23.0),
+    }
+}
+
+/// What a mouse can select, across messages too. A finger has its own way.
+fn selectable(s: &State, el: El) -> El {
+    match s.mobile() {
+        Some(_) => el,
+        None => el.selectable(true).selection_color(selection_color(s).0),
+    }
+}
 
 const TOUCH_START: &str = "chat-touch-start";
 const TOUCH_END: &str = "chat-touch-end";
@@ -65,9 +85,12 @@ pub fn scroll_key(key: &Key) -> String {
 #[derive(Clone)]
 struct Around {
     key: Key,
+    pane: Option<String>,
     /// The terminal it's the chat of, unless it's only what was saved.
     source: Option<String>,
+    /// How wide the messages are, and the room beside them.
     width: f32,
+    pad: f32,
     mono: TextStyle,
 }
 
@@ -82,40 +105,56 @@ pub fn view(
 ) -> El {
     let c = &s.chrome;
     let name = pane.map_or_else(|| "chat-away".to_owned(), pane_key);
+    let desktop = s.mobile().is_none();
+    let most = if desktop { COLUMN } else { f32::MAX };
+    let width = (w - 2.0 * PAD).min(most);
     let around = Around {
         key: key.clone(),
+        pane: pane.map(str::to_owned),
         source: source.map(str::to_owned),
-        width: w,
+        width,
+        pad: (w - width) / 2.0,
         mono: s.face(cx.env().scale).style(),
     };
     let chat = s.model.chat(key).filter(|chat| chat.loaded());
     let body = match chat {
-        Some(chat) if !empty(chat) => talk(chat, around, h, cx),
+        Some(chat) if !empty(chat) => talk(s, chat, around, h, cx),
         Some(chat) => nothing(s, chat),
         None => el().grow(1.0).w_full(),
     };
     let up = s.chats.up.contains(key) && chat.is_some();
-    let (long, tapped) = (key.clone(), key.clone());
-    col()
+    let here = pane.map(str::to_owned);
+    let (long, tapped) = (key.clone(), here.clone());
+    let talk = col()
+        .key("chat-talk")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .on_background_press_tx(move |s: &mut State, tx| s.chat_pressed(tapped.as_deref(), tx))
+        .child(body);
+    let talk = match desktop {
+        true => talk,
+        false => talk
+            .on_secondary_press_local(move |s: &mut State, p, tx| s.chat_long_press(&long, p, tx)),
+    };
+    let chat = col()
         .key(name)
         .size(w, h)
         .fill(c.canvas)
         .focusable(true)
         .no_focus_ring()
-        .child(
-            col()
-                .key("chat-talk")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .on_background_press_tx(move |s: &mut State, tx| s.chat_pressed(&tapped, tx))
-                .on_secondary_press_local(move |s: &mut State, p, tx| {
-                    s.chat_long_press(&long, p, tx)
-                })
-                .child(body),
-        )
-        .child(message_box(s, key, up))
-        .children(selection(s, key, w, cx))
+        .child(talk)
+        .child(message_box(s, pane, key, w, up))
+        .children(selection(s, key, w, cx));
+    if !desktop {
+        return chat;
+    }
+    let (menu, dropped, key) = (here.clone(), here, key.clone());
+    chat.preserve_focus_on_press(true)
+        .on_secondary_press(move |s: &mut State, _, tx| s.chat_menu(menu.as_deref(), tx))
+        .on_drop_files(move |s: &mut State, paths, tx| {
+            s.chat_dropped(dropped.as_deref(), &key, paths, tx)
+        })
 }
 
 /// How far chats go on below the shell: only a terminal's last line has to stay clear of the screen's
@@ -152,13 +191,14 @@ fn quiet(s: &State, words: impl Into<String>) -> El {
         .color(s.chrome.muted)
 }
 
-fn talk(chat: &Chat, around: Around, h: f32, cx: &Cx<State>) -> El {
-    let scroll = scroll_key(&around.key);
+fn talk(s: &State, chat: &Chat, around: Around, h: f32, cx: &Cx<State>) -> El {
+    let scroll = s.chat_scroll(around.pane.as_deref(), &around.key);
     let room = cx
         .layout_size(&scroll)
         .map_or(h - CARD - CARD_BOTTOM, |[_, h]| h);
     let count = shown::rows(chat);
     let (named, seen, moved) = (around.key.clone(), around.key.clone(), around.key.clone());
+    let (pane, dragged) = (around.pane.clone(), around.key.clone());
     let rows = col()
         .key("chat-rows")
         .w_full()
@@ -176,8 +216,16 @@ fn talk(chat: &Chat, around: Around, h: f32, cx: &Cx<State>) -> El {
             move |s: &State, i| build(s, &around, i).unwrap_or_else(el),
         )
         .on_visible_rows(move |s: &mut State, rows| s.chat_seen(&seen, rows));
-    col()
-        .key(scroll)
+    let rows = match s.mobile() {
+        Some(_) => rows,
+        None => rows
+            .selection_group(true)
+            .on_selection_change(move |s: &mut State, change, tx| {
+                s.chat_dragged(pane.as_deref(), &dragged, change, tx)
+            }),
+    };
+    let talk = col()
+        .key(scroll.clone())
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -192,7 +240,8 @@ fn talk(chat: &Chat, around: Around, h: f32, cx: &Cx<State>) -> El {
                 .pt(6.0)
                 .pb(10.0)
                 .child(rows),
-        )
+        );
+    wheel::notches_at_once(talk, scroll, Axis::Y, s)
 }
 
 fn build(s: &State, around: &Around, i: usize) -> Option<El> {
@@ -215,7 +264,7 @@ fn build(s: &State, around: &Around, i: usize) -> Option<El> {
             outgoing(s, around, message, part)
         }
     };
-    let row = col().key(name).w_full().px(PAD).pb(GAP).child(body);
+    let row = col().key(name).w_full().px(around.pad).pb(GAP).child(body);
     Some(if wide(&row_text(chat, i)) {
         row
     } else {
@@ -337,6 +386,7 @@ fn item(s: &State, around: &Around, chat: &Chat, item: &Item, i: usize, row: &Ro
                 .wrap()
                 .w_full()
                 .text_highlights(part().plain(0));
+            let words = selectable(s, words);
             let whole = chat.whole(&item.id);
             let more = (*more == 1).then(|| {
                 let words = if whole.is_some() {
@@ -380,7 +430,7 @@ fn rest(s: &State, around: &Around, chat: &Chat, id: &str, marks: Vec<TextHighli
         el().w_full()
             .px(12.0)
             .pb(8.0)
-            .child(output(around, id, words, false, marks)),
+            .child(output(s, around, id, words, false, marks)),
     )
 }
 
@@ -394,7 +444,14 @@ fn boxed(s: &State) -> El {
         .clip_rounded(8.0)
 }
 
-fn output(around: &Around, id: &str, words: &str, diff: bool, marks: Vec<TextHighlight>) -> El {
+fn output(
+    s: &State,
+    around: &Around,
+    id: &str,
+    words: &str,
+    diff: bool,
+    marks: Vec<TextHighlight>,
+) -> El {
     let font = TextStyle {
         size: 12.0,
         line_height: 17.0,
@@ -413,7 +470,7 @@ fn output(around: &Around, id: &str, words: &str, diff: bool, marks: Vec<TextHig
             at += line.len();
         }
     }
-    text(words.to_owned())
+    let words = text(words.to_owned())
         .key(format!("chat-o-{id}"))
         .font(font)
         .color(hex(OUTPUT))
@@ -421,7 +478,8 @@ fn output(around: &Around, id: &str, words: &str, diff: bool, marks: Vec<TextHig
         .wrap()
         .w_full()
         .mt(5.0)
-        .text_highlights(marks)
+        .text_highlights(marks);
+    selectable(s, words)
 }
 
 fn opened(
@@ -457,7 +515,7 @@ fn opened(
         let bold = Span::new(0, tool).weight(700.0).color(hex(LIVE_TITLE));
         let call = row.kind == chat::Row::CALL;
         let head = first.map(|n| {
-            text(line)
+            let head = text(line)
                 .key(format!("chat-x-{}", row.id))
                 .font(TextStyle {
                     size: 13.0,
@@ -473,11 +531,12 @@ fn opened(
                 .spans((tool > 0).then_some(bold).into_iter().collect::<Vec<_>>())
                 .wrap()
                 .w_full()
-                .text_highlights(texts.plain(n))
+                .text_highlights(texts.plain(n));
+            selectable(s, head)
         });
         let out = second.map(|n| {
             let words = whole.output.as_deref().unwrap_or_default();
-            output(around, &row.id, words, row.diff == 1, texts.plain(n))
+            output(s, around, &row.id, words, row.diff == 1, texts.plain(n))
         });
         let state = match (row.running, row.failed) {
             (1.., _) => Some("Running…"),
@@ -550,9 +609,13 @@ fn fold(s: &State, row_name: &str, key: &str, words: String, open: bool, event: 
 }
 
 fn bubble(s: &State, around: &Around, body: El) -> El {
+    let most = match s.mobile() {
+        Some(_) => f32::MAX,
+        None => BUBBLE,
+    };
     col()
         .key("chat-bubble")
-        .max_w(((around.width - 2.0 * PAD) * 0.84).max(80.0))
+        .max_w((around.width * 0.84).clamp(80.0, most))
         .radius(16.0)
         .px(13.0)
         .py(9.0)
@@ -565,7 +628,7 @@ fn tiles(s: &State, around: &Around, pictures: &[Picture]) -> Option<El> {
         return None;
     }
     let tiles = pictures.iter().map(|picture| {
-        let (w, h) = shown::tile(picture);
+        let (w, h) = s.chat_tile(picture);
         let tile = el()
             .key(format!("chat-picture-{}", picture.id))
             .size(w, h)
@@ -598,6 +661,10 @@ fn worked(seconds: u64) -> String {
 }
 
 fn now(s: &State, around: &Around, chat: &Chat) -> Option<El> {
+    if let (None, crate::state::Status::Down(why)) = (s.mobile(), &s.status) {
+        let words = quiet(s, format!("herdr-core unavailable: {why}"));
+        return Some(words.key("chat-error").wrap().w_full());
+    }
     if let Some(source) = &around.source
         && let Some(asked) = s.chat_asks(source)
     {
@@ -731,9 +798,10 @@ fn chips(s: &State, key: &Key, files: &[Attached]) -> Option<El> {
     })
 }
 
-fn message_box(s: &State, key: &Key, up: bool) -> El {
+fn message_box(s: &State, pane: Option<&str>, key: &Key, w: f32, up: bool) -> El {
     let c = &s.chrome;
-    let newest = up.then(|| {
+    let here = s.chat_box_in(pane, key);
+    let newest = (up && here).then(|| {
         let key = key.clone();
         let button = el()
             .key("chat-newest")
@@ -749,11 +817,13 @@ fn message_box(s: &State, key: &Key, up: bool) -> El {
     });
     let draft = s.model.draft(key);
     let none = TextEdit::default();
+    let (size, line_height) = sizes(s);
     let font = TextStyle {
-        line_height: LINE,
-        ..s.chat_font(15.0, 400.0)
+        line_height,
+        ..s.chat_font(size, 400.0)
     };
     let (edited, wrote, focused) = (key.clone(), key.clone(), key.clone());
+    let place = pane.map(str::to_owned);
     let field = text_input(s.chat_box(key).unwrap_or(&none), font)
         .key(field_key(key))
         .label("Message Pi")
@@ -766,7 +836,22 @@ fn message_box(s: &State, key: &Key, up: bool) -> El {
             s.chat_edit_box(&edited)
         }))
         .on_input_change(move |s: &mut State, _| s.chat_wrote(&wrote))
-        .on_focus_change(move |s: &mut State, gained, tx| s.chat_box_focus(&focused, gained, tx));
+        .on_focus_change(move |s: &mut State, gained, tx| {
+            s.chat_box_focus(place.as_deref(), &focused, gained, tx)
+        });
+    let (said, ink) = match draft.text.is_empty() {
+        true => ("Message Pi", c.muted),
+        false => (draft.text.as_str(), c.foreground),
+    };
+    let to = pane.map(str::to_owned);
+    // One text can't be edited in two places.
+    let elsewhere = text(said.to_owned())
+        .key("chat-message-elsewhere")
+        .font(font)
+        .color(ink)
+        .truncate()
+        .w_full()
+        .on_press_tx(move |s: &mut State, tx| s.chat_pressed(to.as_deref(), tx));
     let words = el()
         .key("chat-message")
         .grow(1.0)
@@ -774,14 +859,17 @@ fn message_box(s: &State, key: &Key, up: bool) -> El {
         .px(3.0)
         .pt(6.0)
         .pb(7.0)
-        .child(auto_grow(field, 1, LINES));
+        .child(match here {
+            true => auto_grow(field, 1, LINES),
+            false => elsewhere,
+        });
     let adds = key.clone();
     let add = round("chat-attach", "Attach").child(icon(&PLUS, 20.0).color(c.foreground));
     let line = row()
         .w_full()
         .items_end()
         .gap(5.0)
-        .child(pressed(add, move |s, _| s.chat_share(&adds)))
+        .child(pressed(add, move |s, tx| s.chat_share(&adds, tx)))
         .child(words)
         .child(go(s, key, !draft.is_empty()));
     let card = col()
@@ -795,10 +883,14 @@ fn message_box(s: &State, key: &Key, up: bool) -> El {
         .border(1.0, c.border)
         .children(chips(s, key, &draft.files))
         .child(line);
+    let (edge, bottom) = match s.mobile() {
+        Some(_) => (CARD_EDGE, CARD_BOTTOM),
+        None => (((w - BOX) / 2.0).max(CARD_EDGE), CARD_BOTTOM + 2.0),
+    };
     swipes(s, el().key("chat-card"))
         .w_full()
-        .px(CARD_EDGE)
-        .pb(CARD_BOTTOM)
+        .px(edge)
+        .pb(bottom)
         .child(el().w_full().child(card).children(newest))
 }
 
@@ -1058,7 +1150,12 @@ fn markdown(s: &State, around: &Around, source: &str, words: Words, look: Look) 
         (around.width.to_bits(), around.mono.size.to_bits()),
     );
     let from = around.source.clone();
-    let id = format!("chat-markdown-{}-{}", self::id(&around.key), words.name);
+    let pane = around.pane.as_deref().unwrap_or_default();
+    let id = format!(
+        "chat-markdown-{pane}-{}-{}",
+        self::id(&around.key),
+        words.name
+    );
     memo(id, version, || {
         let drawn = match look {
             Look::Live => growing(source).unwrap_or_else(|| source.to_owned()),
@@ -1069,9 +1166,12 @@ fn markdown(s: &State, around: &Around, source: &str, words: Words, look: Look) 
             .hard_breaks(look == Look::You)
             .wrap_anywhere(true)
             .scroll_wide(true)
+            .selectable(s.mobile().is_none())
             .on_link_tx(move |s: &mut State, url, tx| s.chat_link(from.as_deref(), url, tx))
             .highlights(marks)
             .render(&style(s, around))
+            // One with the other messages.
+            .selection_group(false)
     })
 }
 
@@ -1081,6 +1181,7 @@ fn style(s: &State, around: &Around) -> MarkdownStyle {
         line_height: line,
         ..s.chat_font(size, weight)
     };
+    let (size, line) = sizes(s);
     let code = TextStyle {
         size: 13.0,
         line_height: 19.0,
@@ -1090,10 +1191,10 @@ fn style(s: &State, around: &Around) -> MarkdownStyle {
         .text(c.foreground)
         .muted(c.muted)
         .link(c.accent)
-        .body_font(font(15.0, 21.0, 400.0))
+        .body_font(font(size, line, 400.0))
         .heading_font(1, font(18.0, 24.0, 700.0))
         .heading_font(2, font(16.0, 22.0, 700.0))
-        .heading_font(3, font(15.0, 21.0, 700.0))
+        .heading_font(3, font(size, line, 700.0))
         .strong_weight(700.0)
         .strong_color(hex(LIVE_TITLE))
         .inline_code_font(0.9, around.mono.weight)
