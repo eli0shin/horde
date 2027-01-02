@@ -38,9 +38,12 @@ impl Attached {
         }
     }
 
-    fn beside(&self, place: &Place) -> Option<&str> {
-        let landed = self.landed.as_ref().filter(|l| l.beside == *place);
-        landed.map(|l| l.path.as_str())
+    /// Whether it's on a terminal's machine, for as long as the terminal it's beside is there.
+    fn near(&self, place: &Place, world: &World) -> bool {
+        self.landed.as_ref().is_some_and(|l| {
+            let beside = world.address_at(&l.beside);
+            l.beside.core == place.core && beside.is_some_and(|a| world.is_live(&a))
+        })
     }
 }
 
@@ -482,10 +485,11 @@ impl Model {
 
     /// Where else the next message could go. Only for when nobody is there to take it: another Pi
     /// can't tell that the first one has it.
-    fn another_with(&self, key: &Key) -> Option<Place> {
+    fn another_with(&self, key: &Key) -> Option<(Place, Feed)> {
         let (used, _) = self.terminal_with(key)?;
         let mut others = self.terminals_with(key).filter(|(a, _)| *a != used);
-        self.world.place_of(&others.next()?.0)
+        let (address, feed) = others.next()?;
+        Some((self.world.place_of(&address)?, feed))
     }
 
     /// Sends what waits, whichever sessions are on screen.
@@ -537,7 +541,7 @@ impl Model {
                 continue;
             };
             let mut files = message.draft.files.iter().filter(|_| !message.tried);
-            if let Some(file) = files.find(|f| f.beside(&place).is_none()) {
+            if let Some(file) = files.find(|f| !f.near(&place, &self.world)) {
                 outbox.doing = Some(Doing::Upload(token, file.id.clone()));
                 fx.push(Effect::Chat(Told::Upload {
                     token,
@@ -623,7 +627,6 @@ impl Model {
         match (landed, beside) {
             (Ok(path), Some(beside)) => {
                 file.landed = Some(Landed { path, beside });
-                outbox.again.answered(&());
                 saved(fx);
             }
             (Ok(_), None) | (Err(Unlanded::Lost), _) => outbox.again.failed((), now),
@@ -679,8 +682,10 @@ impl Model {
             }
             Err(failure) => failure,
         };
-        if other.is_some() {
-            outbox.messages[at].from = other;
+        if let Some((place, feed)) = other {
+            outbox.messages[at].from = Some(place);
+            // It waits like any other try, as that one may be gone too.
+            outbox.feed = Some(feed);
             saved(fx);
         }
         if first && feed::never_came(ran) {

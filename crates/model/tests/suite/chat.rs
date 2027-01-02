@@ -1781,3 +1781,65 @@ fn a_message_for_a_pi_thats_gone_goes_to_the_other_with_its_session() {
     rig.at(60.0);
     assert!(sent_to(&rig).is_empty());
 }
+
+#[test]
+fn with_both_pis_gone_a_message_is_tried_ever_less_often() {
+    for file in [None, Some("shot.png")] {
+        let mut rig = open_twice();
+        rig.told();
+        if let Some(name) = file {
+            rig.hear(chat::Event::Attach(key(), vec![Attached::new(name)]));
+        }
+        write(&mut rig, "Hi");
+        if file.is_some() {
+            let (token, _, address) = upload(&mut rig);
+            assert_eq!(address, "t2");
+            rig.hear(chat::Event::Uploaded(
+                key(),
+                token,
+                Ok("/f/shot.png".into()),
+            ));
+        }
+        let first = Feed::parse(LABEL).unwrap().socket;
+        let sockets = ["/tmp/again.sock", &first];
+        let mut now = 0.0;
+        let waits = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0];
+        for (i, wait) in waits.into_iter().enumerate() {
+            assert_eq!(sent_to(&rig), [sockets[i % 2]], "{file:?} {wait}");
+            rig.answer("/send", exited(7));
+            rig.at(now + wait - 0.1);
+            assert!(sent_to(&rig).is_empty(), "{file:?} {wait}: not yet");
+            now += wait;
+            rig.at(now);
+        }
+        let again = |t: &Told| matches!(t, Told::Upload { .. });
+        assert!(!rig.told().iter().any(again), "the file is there");
+    }
+}
+
+#[test]
+fn a_file_whose_terminal_closed_is_sent_again() {
+    let mut rig = open_twice();
+    rig.told();
+    rig.hear(chat::Event::Attach(key(), vec![Attached::new("shot.png")]));
+    write(&mut rig, "Hi");
+    let (token, ..) = upload(&mut rig);
+    rig.hear(chat::Event::Uploaded(
+        key(),
+        token,
+        Ok("/f/shot.png".into()),
+    ));
+    rig.answer("/send", exited(7));
+    rig.step(Event::Lost);
+    rig.core.terminals.remove("t2");
+    back(&mut rig);
+    rig.at(1.0);
+    let (token, _, address) = upload(&mut rig);
+    assert_eq!(address, "t1");
+    rig.hear(chat::Event::Uploaded(
+        key(),
+        token,
+        Ok("/g/shot.png".into()),
+    ));
+    assert_eq!(sending(&rig)[0]["x"], "/g/shot.png Hi");
+}
