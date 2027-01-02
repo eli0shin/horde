@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.39.0
+
+### Minor Changes
+
+- [#379](https://github.com/eli0shin/horde/pull/379) [`1810f7e`](https://github.com/eli0shin/horde/commit/1810f7eed0cc5e26aad845cae8687c464f3c8ef6) Thanks [@eli0shin](https://github.com/eli0shin)! - Read and write a Pi session as a chat on the desktop too. Set `chat_view` to `true` in `settings.json`, and the switch beside the machine's name goes between the chat and the terminal. On every device, a session you've read before is caught up when it finishes a turn, so it's current when you open it.
+
 ## 0.38.0
 
 ### Minor Changes
