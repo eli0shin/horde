@@ -1,5 +1,15 @@
 # herdr-frontend
 
+## 0.37.0
+
+### Minor Changes
+
+- [#370](https://github.com/eli0shin/horde/pull/370) [`de7aed6`](https://github.com/eli0shin/horde/commit/de7aed6946c8444e3d9542b3d1b829521d63de4a) Thanks [@eli0shin](https://github.com/eli0shin)! - While an agent's question waits for you, a Questions row tops the Agents list, in the sidebar and in the phone's drawer. It shows how many are waiting and the one that has waited longest, and opens the questions popup.
+
+### Patch Changes
+
+- [#369](https://github.com/eli0shin/horde/pull/369) [`9db2562`](https://github.com/eli0shin/horde/commit/9db25620ce2815151ebcc8432713b494403ce929) Thanks [@eli0shin](https://github.com/eli0shin)! - With nothing connected, the messages in the terminal area and in the Agents sidebar wrap inside it, with even space around them. They used to run off the sides. A long error wraps too, and scrolls when it's taller than the terminal area.
+
 ## 0.36.1
 
 ### Patch Changes
