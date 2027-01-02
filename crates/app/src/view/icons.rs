@@ -42,6 +42,14 @@ pub static LAYERS: Icon = Icon {
     ),
 };
 
+pub static ASK: Icon = Icon {
+    name: "herdr-ask",
+    view: 24.0,
+    body: lucide!(
+        r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M9.5 8a2.6 2.6 0 0 1 5 .8c0 1.7-2.5 2.2-2.5 2.2"/><path d="M12 14h.01"/>"#
+    ),
+};
+
 pub static CHECK: Icon = Icon {
     name: "herdr-check",
     view: 24.0,

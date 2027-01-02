@@ -215,6 +215,30 @@ fn on_iphone_and_ipad_the_chip_opens_the_popup_across_the_screen_above_the_keybo
 }
 
 #[test]
+fn in_the_drawer_the_questions_row_opens_the_popup_on_the_oldest_and_goes_with_the_last_answer() {
+    let (mut rt, fake) = runtime("row-phone", PHONE, PHONE_SAFE);
+    rt.update(|s, tx| s.mobile_sidebar(true, tx));
+    frames(&mut rt, 3);
+    rt.state.toasts.shown.clear();
+    frames(&mut rt, 1);
+    let focused = rt.state.model.focused_pane();
+    tap(&mut rt, "waiting-questions");
+    assert!(showing(&rt));
+    assert_eq!(shown(&rt).as_deref(), Some("q1"), "the oldest");
+    assert_eq!(rt.state.model.focused_pane(), focused);
+    for answer in ["yes\n", "no\n"] {
+        assert!(element(&rt, "waiting-questions").is_some());
+        soft_type(&mut rt, answer);
+    }
+    assert_eq!(
+        answers(&fake),
+        [("q1".into(), "yes".into()), ("q2".into(), "no".into())]
+    );
+    assert!(!showing(&rt));
+    assert!(element(&rt, "waiting-questions").is_none());
+}
+
+#[test]
 fn on_iphone_the_on_screen_keyboard_and_key_bar_answer_as_the_desktops_keys_do() {
     let (mut rt, fake) = runtime("answer-phone", PHONE, PHONE_SAFE);
     let id = rt
@@ -687,9 +711,11 @@ fn on_iphone_and_ipad_five_questions_list_two_rows_that_scroll_above_the_context
 fn on_iphone_typing_always_lands_in_the_answer() {
     let (mut rt, fake) = runtime("focus-phone", PHONE, PHONE_SAFE);
     ask(&mut rt, &fake, &FIVE);
+    let toasts = std::mem::take(&mut rt.state.toasts.shown);
     rt.update(|s, tx| s.mobile_sidebar(true, tx));
     frames(&mut rt, 3);
     host_tap(&mut rt, "ag-t12/body/line2/questions");
+    rt.state.toasts.shown = toasts;
     rt.set_keyboard_inset(336.0);
     frames(&mut rt, 2);
     lands(&mut rt, true, "on open");

@@ -1,4 +1,4 @@
-use model::agents::{AgentRow, Branch, Fold, Header, List, Row, Sort, SubRow, Tree};
+use model::agents::{AgentRow, Branch, Fold, Header, List, Row, Sort, SubRow, Tree, duration};
 use model::mode::{ListPopup, PopupState};
 use model::{Action, AppCommand, Mode, Popup, PopupAction};
 use rune::{Align, Color, Cursor, Cx, El, Icon, Side, col, el, icon, row, text};
@@ -6,7 +6,7 @@ use rune::{Align, Color, Cursor, Cx, El, Icon, Side, col, el, icon, row, text};
 use crate::State;
 use crate::config::theme::{Chrome, Rgba};
 use crate::view::icons::{
-    CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, GIT_PULL_REQUEST, LAYERS, MONITOR,
+    ASK, CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, CLOCK, GIT_PULL_REQUEST, LAYERS, MONITOR,
 };
 use crate::view::shell::{program_icon, top_bar};
 use crate::view::spinner;
@@ -144,6 +144,8 @@ pub(crate) fn glyph(glyph: &'static Icon, size: f32, color: Color) -> El {
 fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
     let c = &s.chrome;
     let jumping = matches!(s.model.mode(), Mode::Popup(PopupState::Jump(_)));
+    let waiting = waiting(s);
+    let top = waiting.is_none();
     let rows: Vec<El> = list
         .rows
         .iter()
@@ -154,7 +156,7 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
                 .get(i + 1)
                 .is_some_and(|next| depth(next) > depth(r));
             match r {
-                Row::Header(h) => header(s, h),
+                Row::Header(h) => header(s, h, h.first && top),
                 Row::Agent(a) => agent(s, list, a, stem, jumping, cx),
                 Row::Sub(k) => sub(s, k, stem, cx),
             }
@@ -184,6 +186,7 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
                 .min_h(0.0)
                 .px(8.0)
                 .scroll(rune::ScrollSpec::default())
+                .children(waiting)
                 .children(empty)
                 .children(rows),
             "ag-list",
@@ -192,15 +195,15 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
         ))
 }
 
-fn header(s: &State, h: &Header) -> El {
+fn header(s: &State, h: &Header, first: bool) -> El {
     let c = &s.chrome;
     let font = s.ui_font(11.0, 500.0);
     row()
         .key(key("hdr", &h.id))
         .w_full()
         .px(8.0)
-        .pt(if h.first { 0.0 } else { 8.0 })
-        .h(if h.first { 20.0 } else { 30.0 })
+        .pt(if first { 0.0 } else { 8.0 })
+        .h(if first { 20.0 } else { 30.0 })
         .gap(6.0)
         .items_center()
         .child(
@@ -355,6 +358,96 @@ pub(crate) fn chip(key: &str) -> El {
         .fill(CHIP)
 }
 
+fn questions_chip(s: &State, count: usize) -> El {
+    let c = &s.chrome;
+    chip("questions").fill(a(c.blocked, 0x1F)).child(
+        text(format!("? {count}"))
+            .font(s.ui_font(11.5, 600.0))
+            .color(c.blocked),
+    )
+}
+
+fn card(c: &Chrome, depth: usize, outline: Color) -> El {
+    row()
+        .w_full()
+        .pl(indent(depth))
+        .pr(ROW_PAD)
+        .py(AGENT_PAD)
+        .radius(8.0)
+        .border(1.0, outline)
+        .border_layout()
+        .hover_fill(c.hover)
+        .cursor(Cursor::Pointer)
+}
+
+fn card_edge(color: Color) -> El {
+    el().key("edge")
+        .pin(Some(0.0), Some(8.0), None, Some(8.0))
+        .w(2.5)
+        .radius(2.0)
+        .fill(color)
+}
+
+fn waiting(s: &State) -> Option<El> {
+    let c = &s.chrome;
+    let questions = s.model.questions();
+    let longest = questions.longest_waiting()?;
+    let words: Vec<&str> = longest.question.split_whitespace().collect();
+    let waited = crate::state::wall_ms().saturating_sub(longest.asked_ms);
+    let line1 = row()
+        .key("line1")
+        .w_full()
+        .h(LINE1)
+        .gap(9.0)
+        .items_center()
+        .child(glyph(&ASK, ICON_SLOT, c.blocked).key("icon"))
+        .child(
+            text("Questions")
+                .key("title")
+                .font(s.ui_font(14.5, 400.0))
+                .color(hex(LIVE_TITLE))
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    let line2 = row()
+        .key("line2")
+        .w_full()
+        .h(LINE2)
+        .gap(6.0)
+        .items_center()
+        .child(
+            text(words.join(" "))
+                .key("longest-waiting")
+                .font(s.ui_font(12.5, 400.0))
+                .color(c.muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(questions_chip(s, questions.listed().len()))
+        .child(
+            text(duration(waited))
+                .key("ago")
+                .font(s.ui_font(12.5, 400.0))
+                .color(a(c.dim, 0xD9)),
+        );
+    Some(
+        card(c, 0, Color::TRANSPARENT)
+            .key("waiting-questions")
+            .on_press_tx(|s: &mut State, tx| s.act(Action::Open(Popup::Questions), tx))
+            .child(card_edge(c.blocked))
+            .child(
+                col()
+                    .key("body")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(line1)
+                    .child(line2),
+            ),
+    )
+}
+
 fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &Cx<State>) -> El {
     let c = &s.chrome;
     let live = r.status != Displayed::Idle;
@@ -423,17 +516,11 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
     });
     let questions = (r.questions > 0).then(|| {
         let target = r.address.clone();
-        chip("questions")
-            .fill(a(c.blocked, 0x1F))
-            .cursor(rune::Cursor::Pointer)
+        questions_chip(s, r.questions)
+            .cursor(Cursor::Pointer)
             .on_press_tx(move |s: &mut State, tx| {
                 s.act(Action::OpenQuestionsOf(target.clone()), tx)
             })
-            .child(
-                text(format!("? {}", r.questions))
-                    .font(s.ui_font(11.5, 600.0))
-                    .color(c.blocked),
-            )
     });
     let workers = match r.workers {
         _ if r.chief => Some("chief of staff".to_owned()),
@@ -500,13 +587,7 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
         .min_w(0.0)
         .child(line1)
         .child(line2);
-    let edge = r.edge.map(|status| {
-        el().key("edge")
-            .pin(Some(0.0), Some(8.0), None, Some(8.0))
-            .w(2.5)
-            .radius(2.0)
-            .fill(tone(c, status))
-    });
+    let edge = r.edge.map(|status| card_edge(tone(c, status)));
     let (outline, wash) = if r.focused {
         (a(c.working, 0x73), a(c.working, 0x12))
     } else {
@@ -518,18 +599,9 @@ fn agent(s: &State, list: &List, r: &AgentRow, stem: bool, jumping: bool, cx: &C
         AGENT_PAD + LINE1 + LINE2
     };
     let target = r.address.clone();
-    row()
+    card(c, agent_lines(r).len(), outline)
         .key(key("ag", &r.address))
-        .w_full()
-        .pl(indent(agent_lines(r).len()))
-        .pr(ROW_PAD)
-        .py(AGENT_PAD)
-        .radius(8.0)
-        .border(1.0, outline)
-        .border_layout()
         .fill(wash)
-        .hover_fill(c.hover)
-        .cursor(Cursor::Pointer)
         .on_press_tx(move |s: &mut State, tx| s.act(Action::FocusAgent(target.clone()), tx))
         .children(edge)
         .children(guides(
