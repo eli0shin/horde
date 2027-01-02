@@ -10,11 +10,11 @@ use rune::{ElementInfo, Env, Runtime};
 const SHORT: &str = "MacBook";
 const LONG: &str = "elioshinskys-macbook-pro-14-inch-2026";
 
-struct Pose {
-    name: &'static str,
-    size: (f32, f32),
-    safe: [f32; 4],
-    strip: Option<Strip>,
+pub(crate) struct Pose {
+    pub(crate) name: &'static str,
+    pub(crate) size: (f32, f32),
+    pub(crate) safe: [f32; 4],
+    pub(crate) strip: Option<Strip>,
 }
 
 const fn beside(side: Side, top: f32, clear: f32, round: Round) -> Option<Strip> {
@@ -33,7 +33,7 @@ const SHARP: Round = Round {
     bottom: 0.0,
 };
 
-const POSES: [Pose; 7] = [
+pub(crate) const POSES: [Pose; 8] = [
     Pose {
         name: "phone-upright",
         size: (402.0, 874.0),
@@ -80,6 +80,20 @@ const POSES: [Pose; 7] = [
         }),
     },
     Pose {
+        name: "duo-open-sideways",
+        size: (951.0, 669.0),
+        safe: [0.0, 84.0, 34.0, 0.0],
+        strip: beside(
+            Side::Right,
+            95.667,
+            15.0,
+            Round {
+                top: 55.0,
+                bottom: 55.0,
+            },
+        ),
+    },
+    Pose {
         name: "pad-upright",
         size: (744.0, 1133.0),
         safe: [24.0, 0.0, 20.0, 0.0],
@@ -94,6 +108,14 @@ const POSES: [Pose; 7] = [
 ];
 
 fn runtime(pose: &Pose, fake: &Fake, machine: &str) -> Runtime<State> {
+    let mut rt = unconnected(pose, machine);
+    rt.state.connect(Box::new(fake.clone()));
+    rt.state.settle();
+    frames(&mut rt);
+    rt
+}
+
+pub(crate) fn unconnected(pose: &Pose, machine: &str) -> Runtime<State> {
     let phone = pose.name.starts_with("phone") || pose.name.starts_with("duo");
     let device = if phone { Device::Phone } else { Device::Pad };
     let mut rt = app().headless_runtime(pose.size, Env::new(true, 2.0));
@@ -108,20 +130,18 @@ fn runtime(pose: &Pose, fake: &Fake, machine: &str) -> Runtime<State> {
     rt.state.window_sized(pose.size.0, pose.size.1);
     rt.set_safe_area(pose.safe);
     rt.update(|s, _| s.mobile_strip(pose.strip));
-    rt.state.connect(Box::new(fake.clone()));
-    rt.state.settle();
     frames(&mut rt);
     rt
 }
 
-fn frames(rt: &mut Runtime<State>) {
+pub(crate) fn frames(rt: &mut Runtime<State>) {
     for _ in 0..4 {
         rt.invalidate();
         rt.frame(1.0 / 60.0);
     }
 }
 
-fn element(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
+pub(crate) fn element(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
     let mut elements = rt.elements().into_iter();
     elements.find(|e| e.key.as_deref() == Some(key) && !e.exiting)
 }

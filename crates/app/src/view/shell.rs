@@ -1,5 +1,5 @@
 use model::geometry::{self, GRIP_ROW};
-use rune::{Color, Cursor, Cx, Drag, El, PointerButton, TextStyle, col, el, row, text};
+use rune::{Align, Color, Cursor, Cx, Drag, El, PointerButton, TextStyle, col, el, row, text};
 
 use crate::State;
 use crate::config::programs::Program;
@@ -8,9 +8,14 @@ use crate::config::theme::Rgba;
 use crate::state::{Status, pane_key};
 use crate::view::terminal::look::color;
 use crate::view::top_bar::TopBar;
+use crate::view::wheel::{self, Axis};
 
 pub const HANDLE: f32 = 6.0;
 const GRIP: (f32, f32) = (28.0, 18.0);
+
+const STATUS_SCROLL: &str = "status-scroll";
+const STATUS_PAD: f32 = 24.0;
+const STATUS_MAX: f32 = 460.0;
 
 const WORK: &str = "work";
 
@@ -116,7 +121,7 @@ const MAIN: &str = "main";
 
 fn main(s: &State, cx: &mut Cx<State>) -> El {
     let c = &s.chrome;
-    let area = el().key(MAIN).grow(1.0).w_full().clip_soft(0.0);
+    let area = el().key(MAIN).grow(1.0).min_h(0.0).w_full().clip_soft(0.0);
     let laid = laid(s, cx);
     let world = s.model.world();
     let shown: Vec<_> = laid
@@ -140,8 +145,7 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
         };
         return crate::mobile::view::swipes(s, area)
             .fill(c.canvas)
-            .center()
-            .child(text(message).key("status").font(label(s)).color(c.muted));
+            .child(status(s, message));
     }
     let face = s.face(cx.env().scale);
     let background = s.theme.background.map_or(c.canvas, color);
@@ -208,6 +212,34 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
         .children(laid.dividers.into_iter().map(divider))
         .children(grips)
         .children(preview)
+}
+
+fn status(s: &State, message: String) -> El {
+    let space = |key: &str| el().key(key.to_owned()).grow(1.0).min_h(STATUS_PAD);
+    wheel::notches_at_once(
+        col()
+            .key(STATUS_SCROLL)
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .px(STATUS_PAD)
+            .items_center()
+            .scroll(rune::ScrollSpec::default())
+            .child(space("status-above"))
+            .child(
+                text(message)
+                    .key("status")
+                    .font(label(s))
+                    .color(s.chrome.muted)
+                    .align(Align::Center)
+                    .max_w(STATUS_MAX)
+                    .wrap_anywhere(),
+            )
+            .child(space("status-below")),
+        STATUS_SCROLL,
+        Axis::Y,
+        s,
+    )
 }
 
 fn divider(d: geometry::Divider) -> El {
