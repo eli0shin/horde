@@ -40,7 +40,7 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
         .pb(match (keyboard > 0.0, &bar) {
             (true, _) => keyboard.max(bottom),
             (false, Some(_)) => 0.0,
-            (false, None) => strip(s).map_or(0.0, |strip| strip.under(s.zoom())),
+            (false, None) => under(s, cx),
         })
         .child(behind)
         .child(
@@ -89,6 +89,15 @@ pub fn room(s: &State, cx: &Cx<State>) -> [f32; 4] {
         || safe_area(s, cx),
         |strip| strip.room(cx.safe_area(), s.zoom()),
     )
+}
+
+/// What's left free under the shell with nothing else there.
+pub fn under(s: &State, cx: &Cx<State>) -> f32 {
+    let beside = matches!(strip(s), Some(Strip::Side { .. }));
+    if keyboard_inset(s, cx) > 0.0 || (bar_shown(s) && !beside) {
+        return 0.0;
+    }
+    strip(s).map_or(0.0, |strip| strip.under(s.zoom()))
 }
 
 /// Rune gives the window's points, whatever the zoom.

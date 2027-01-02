@@ -77,11 +77,6 @@ impl Home {
         std::fs::read(self.state.join(name)).ok()
     }
 
-    /// Removes a file, or a folder with all that's in it, after what was saved before.
-    pub fn remove(&self, name: &str) {
-        self.saver.remove(self.state.join(name));
-    }
-
     pub fn save_now(&self, name: &str, text: String) {
         self.saver.save_now(self.state.join(name), text);
     }
@@ -171,12 +166,8 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::remove_file(from)
 }
 
-enum Job {
-    Write(PathBuf, u64, Make),
-    Remove(PathBuf),
-}
-
 type Make = Box<dyn FnOnce() -> Vec<u8> + Send>;
+type Job = (PathBuf, u64, Make);
 
 #[derive(Clone)]
 struct Saver {
@@ -196,21 +187,12 @@ impl Saver {
                 while let Ok(first) = inbox.recv() {
                     let jobs: Vec<Job> = std::iter::once(first).chain(inbox.try_iter()).collect();
                     let mut newest: HashMap<PathBuf, u64> = HashMap::new();
-                    for job in &jobs {
-                        if let Job::Write(path, version, _) = job {
-                            newest.insert(path.clone(), *version);
-                        }
+                    for (path, version, _) in &jobs {
+                        newest.insert(path.clone(), *version);
                     }
-                    for job in jobs {
-                        match job {
-                            Job::Write(path, version, make) if newest[&path] == version => {
-                                write(&shared, &path, version, &make());
-                            }
-                            Job::Write(..) => {}
-                            Job::Remove(path) => {
-                                let _ = std::fs::remove_file(&path)
-                                    .or_else(|_| std::fs::remove_dir_all(&path));
-                            }
+                    for (path, version, make) in jobs {
+                        if newest[&path] == version {
+                            write(&shared, &path, version, &make());
                         }
                     }
                 }
@@ -233,11 +215,7 @@ impl Saver {
 
     fn save_with(&self, path: PathBuf, make: Make) {
         let version = self.version();
-        let _ = self.queue.send(Job::Write(path, version, make));
-    }
-
-    fn remove(&self, path: PathBuf) {
-        let _ = self.queue.send(Job::Remove(path));
+        let _ = self.queue.send((path, version, make));
     }
 
     fn save_now(&self, path: PathBuf, text: String) {

@@ -1,7 +1,5 @@
 //! The Pi sessions read as chats, as this device keeps them.
 
-use std::collections::BTreeMap;
-
 use model::Place;
 use model::chat::{Conversation, Copy, Key};
 use serde::{Deserialize, Serialize};
@@ -10,7 +8,6 @@ use crate::home::Home;
 
 const FOLDER: &str = "chats";
 const INDEX: &str = "chats/index.json";
-const KEPT: usize = 50;
 
 /// A session with a saved conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -64,7 +61,7 @@ impl Store {
         Store { home }
     }
 
-    /// The last one used comes last.
+    /// The last one read comes last.
     pub fn known(&self) -> Vec<Known> {
         let text = self.home.as_ref().and_then(|home| home.read(INDEX));
         text.and_then(|text| serde_json::from_str(&text).ok())
@@ -85,17 +82,29 @@ impl Store {
             serde_json::to_vec(&saved).expect("a conversation always serializes")
         });
         let mut all = self.known();
-        if all.last() == Some(&known) {
-            return;
+        match all.iter_mut().find(|k| k.key == known.key) {
+            Some(old) if *old == known => return,
+            Some(old) => *old = known,
+            None => all.push(known),
         }
-        all.retain(|k| k.key != known.key);
-        all.push(known);
-        let over = all.len().saturating_sub(KEPT);
-        for old in all.drain(..over) {
-            home.remove(&folder(&old.key));
+        self.list(&all);
+    }
+
+    /// Makes a session the last one read.
+    pub fn read_last(&self, key: &Key) {
+        let mut all = self.known();
+        let at = all.iter().position(|k| k.key == *key);
+        if let Some(at) = at.filter(|at| at + 1 < all.len()) {
+            all[at..].rotate_left(1);
+            self.list(&all);
         }
-        let text = serde_json::to_string(&all).expect("names always serialize");
-        home.save_now(INDEX, text);
+    }
+
+    fn list(&self, all: &[Known]) {
+        if let Some(home) = &self.home {
+            let text = serde_json::to_string(all).expect("names always serialize");
+            home.save_now(INDEX, text);
+        }
     }
 
     pub fn picture(&self, key: &Key, copy: &Copy) -> Option<Vec<u8>> {
@@ -107,17 +116,6 @@ impl Store {
             home.save_with(&picture(key, copy), move || bytes.to_vec());
         }
     }
-}
-
-/// The newest session of each terminal, the last one used first.
-pub fn by_terminal(known: Vec<Known>) -> Vec<Known> {
-    let mut seen = BTreeMap::new();
-    for (i, k) in known.into_iter().rev().enumerate() {
-        seen.entry(k.place()).or_insert((i, k));
-    }
-    let mut list: Vec<(usize, Known)> = seen.into_values().collect();
-    list.sort_by_key(|(i, _)| *i);
-    list.into_iter().map(|(_, k)| k).collect()
 }
 
 #[cfg(test)]
@@ -174,24 +172,20 @@ mod tests {
     }
 
     #[test]
-    fn only_the_last_ones_used_are_kept() {
-        let (store, dir) = store("kept");
+    fn every_session_stays_in_the_order_they_were_read() {
+        let (store, dir) = store("order");
         let saved = Conversation::default();
-        for i in 0..=KEPT {
+        for i in 0..120 {
             store.save(known(&format!("s{i}"), "t1"), &saved);
         }
+        store.read_last(&known("s3", "t1").key);
+        store.save(known("s5", "t2"), &saved);
+        store.read_last(&known("other", "t1").key);
         let all = store.known();
-        assert_eq!(all.len(), KEPT);
-        assert_eq!(all[0].name, "s1");
-        until("removed", || store.read(&known("s0", "t1").key).is_none());
-        until("saved", || store.read(&all.last().unwrap().key).is_some());
+        assert_eq!(all.len(), 120);
+        assert_eq!(all.last().unwrap().name, "s3");
+        assert_eq!(all[4], known("s5", "t2"), "news of it isn't reading it");
+        until("saved", || store.read(&known("s0", "t1").key).is_some());
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn each_terminal_has_its_newest_session() {
-        let all = vec![known("a", "t1"), known("b", "t2"), known("c", "t1")];
-        let names: Vec<String> = by_terminal(all).into_iter().map(|k| k.name).collect();
-        assert_eq!(names, ["c", "b"]);
     }
 }

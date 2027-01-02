@@ -35,10 +35,10 @@ questions popup.
 ## What stays on the device
 
 The messages, and the small pictures that were on screen, are saved in the state folder's `chats/`
-for the last 50 sessions read. A session read before opens at once from there, connected or not, and
-then only what's missing is fetched: the newest messages first, and older ones after them. What a
-group holds isn't saved. Before the first connection after a launch, the saved sessions are listed in
-the Agents sidebar.
+for every session read. A session read before opens at once from there, connected or not, and then
+only what's missing is fetched: the newest messages first, and older ones after them. What a group
+holds isn't saved. Before the first connection after a launch, the saved sessions are listed in the
+Agents sidebar, the last one read first.
 
 ## How it's fetched
 

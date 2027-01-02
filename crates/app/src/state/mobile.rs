@@ -748,7 +748,7 @@ impl State {
             .as_ref()
             .and_then(|mobile| mobile.selection.clone());
         if let Some(viewer) = pane
-            .and_then(|p| self.surface_address(&p))
+            .and_then(|p| self.address_in(&p))
             .and_then(|a| self.viewers.get(&a))
         {
             viewer.terminal.clear_selection();

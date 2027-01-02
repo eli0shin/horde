@@ -11,7 +11,7 @@ use rune_kit::markdown::Rendered;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::State;
-use crate::chats::{Known, Store, by_terminal};
+use crate::chats::{Known, Store};
 use crate::mobile::{Edit, Handle};
 
 /// The room a picture's small copy gets, in points.
@@ -22,8 +22,11 @@ const IMAGES: usize = 60;
 #[derive(Default)]
 pub struct Chats {
     store: Store,
-    /// Read while nothing is connected yet.
+    /// Read while nothing is connected yet, the last one read first.
     known: Option<Vec<Known>>,
+    /// The saved one he opened.
+    chosen: Option<Key>,
+    reading: Vec<Key>,
     rows: BTreeMap<Key, Range<usize>>,
     images: BTreeMap<(Key, Copy), Image>,
     wanted: BTreeMap<Key, Vec<Copy>>,
@@ -233,11 +236,14 @@ enum Hit {
     End(Handle),
 }
 
+/// The word at a byte, or the one before it when that's a space.
 fn word(text: &str, byte: usize) -> Range<usize> {
     let words = text.split_word_bound_indices();
-    let mut words = words.map(|(at, word)| at..at + word.len());
-    let under = words.clone().find(|w| w.contains(&byte));
-    under.or_else(|| words.next_back()).unwrap_or(0..0)
+    let words = words.filter(|(at, word)| *at == 0 || !word.trim().is_empty());
+    words
+        .take_while(|(at, _)| *at <= byte)
+        .last()
+        .map_or(0..0, |(at, word)| at..at + word.len())
 }
 
 pub fn next(text: &str, byte: usize) -> usize {
@@ -384,11 +390,13 @@ impl State {
             return None;
         }
         let place = self.model.view().place.as_ref()?;
-        if self.model.view().as_terminal.contains(place) {
-            return None;
-        }
         let known = self.chats.known.as_ref()?;
-        known.iter().find(|k| k.place() == *place)
+        let mut here = known.iter().filter(|k| k.place() == *place);
+        let chosen = here
+            .clone()
+            .find(|k| self.chats.chosen.as_ref() == Some(&k.key));
+        let terminal = self.model.view().as_terminal.contains(place);
+        chosen.or_else(|| here.next().filter(|_| !terminal))
     }
 
     /// The saved sessions, while nothing has connected yet.
@@ -404,6 +412,7 @@ impl State {
     }
 
     pub fn read_chat_away(&mut self, known: &Known, tx: &mut Tx) {
+        self.chats.chosen = Some(known.key.clone());
         self.step(tx.clock(), Event::Chat(chat::Event::Place(known.place())));
         self.open_chat_away();
         self.mobile_opened();
@@ -423,6 +432,7 @@ impl State {
     pub(super) fn chat_told(&mut self, told: Told) {
         match told {
             Told::Open(key) => {
+                self.chats.wanted.remove(&key);
                 let saved = self.chats.store.read(&key);
                 self.step(self.now, Event::Chat(chat::Event::Saved(key, saved)));
             }
@@ -506,7 +516,9 @@ impl State {
             return;
         }
         if self.chats.known.is_none() && !self.model.listed() {
-            self.chats.known = Some(by_terminal(self.chats.store.known()));
+            let mut known = self.chats.store.known();
+            known.reverse();
+            self.chats.known = Some(known);
             self.redraw = true;
         }
         self.open_chat_away();
@@ -521,7 +533,17 @@ impl State {
                 self.chats.hold = Some(row);
             }
         }
+        let hidden = self.mobile.as_ref().and_then(|m| m.selection.clone());
+        if hidden.is_some_and(|pane| self.chat_in(&pane).is_some()) {
+            self.mobile_clear_selection();
+        }
         let shown = self.chats_on_screen();
+        if shown != self.chats.reading && !self.behind {
+            for key in shown.iter().filter(|k| !self.chats.reading.contains(k)) {
+                self.chats.store.read_last(key);
+            }
+            self.chats.reading.clone_from(&shown);
+        }
         let kept = self.chats.touch.as_ref().is_none_or(|t| {
             shown.contains(&t.key)
                 && self
@@ -548,7 +570,7 @@ impl State {
 
     /// For how many seconds Pi has worked, while that's known.
     pub fn chat_works(&self, key: &Key) -> Option<u64> {
-        if self.status != super::Status::Connected {
+        if self.status != super::Status::Connected || !self.model.chat_reached(key) {
             return None;
         }
         self.model.chat(key)?.worked(super::wall_ms())
@@ -971,6 +993,17 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_space_takes_the_word_before_it() {
+        let text = "the widget now shows";
+        let at = |byte| &text[word(text, byte)];
+        assert_eq!(at(0), "the");
+        assert_eq!(at(5), "widget");
+        assert_eq!(at(14), "now");
+        assert_eq!(at(text.len()), "shows");
+        assert_eq!(word("", 0), 0..0);
+    }
 
     #[test]
     fn a_long_press_takes_the_word_and_an_end_moves_by_letters() {

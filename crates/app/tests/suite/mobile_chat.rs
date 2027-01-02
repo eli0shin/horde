@@ -6,10 +6,11 @@ use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::packed;
 use herdr_frontend::link::{Fake, Offline, Out};
-use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Request};
+use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Request, Round, Side, Strip};
 use herdr_frontend::state::Attach;
 use herdr_frontend::window::Keeper;
 use herdr_frontend::{State, app};
+use herdr_proto::types::MachineState;
 use herdr_proto::{Status, StatusState};
 use rune::{ElementInfo, Env, Runtime, TouchPhase};
 use serde_json::{Value, json};
@@ -59,6 +60,50 @@ impl Phone {
         Phone::with(name, true)
     }
 
+    fn on(name: &str, fake: Fake) -> Phone {
+        let home = std::env::temp_dir().join(format!("horde-chat-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        Phone {
+            rt: launch(&home, Some(fake.clone()), true),
+            fake,
+            home,
+        }
+    }
+
+    fn session(&mut self, session: &str) {
+        let mut t = self.fake.core().terminals["t1"].clone();
+        let label = format!("1 {session} /tmp/pi-chat/{session}.sock");
+        t.labels.insert(model::chat::LABEL.into(), label);
+        self.fake.update(t);
+        self.frames(3);
+    }
+
+    /// Waits until so many conversations are on the device, with where he was.
+    fn kept(&self, conversations: usize) {
+        let chats = self.home.join("chats");
+        let there = || {
+            let folders = std::fs::read_dir(&chats).into_iter().flatten().flatten();
+            let whole = folders.filter(|f| f.path().join("conversation.json").exists());
+            whole.count() >= conversations && self.home.join("view.json").exists()
+        };
+        for _ in 0..1000 {
+            if there() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never saved");
+    }
+
+    /// The saved sessions, as the next launch lists them.
+    fn saved(&self) -> Vec<String> {
+        let text = std::fs::read_to_string(self.home.join("chats/index.json"));
+        let list: Value = serde_json::from_str(&text.unwrap_or("[]".into())).unwrap();
+        let of = |k: &Value| k["session"].as_str().unwrap().to_owned();
+        list.as_array().unwrap().iter().rev().map(of).collect()
+    }
+
     fn with(name: &str, on: bool) -> Phone {
         let home = std::env::temp_dir().join(format!("horde-chat-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
@@ -97,6 +142,16 @@ impl Phone {
         self.frames(3);
     }
 
+    fn hold(&mut self, at: (f32, f32)) {
+        self.rt.set_touch_long_press(0.5);
+        self.rt.touch(5, TouchPhase::Started, at.0, at.1, 0.0);
+        for _ in 0..40 {
+            self.frames(1);
+        }
+        self.rt.touch(5, TouchPhase::Ended, at.0, at.1, 0.9);
+        self.frames(4);
+    }
+
     fn attaches(&self) -> usize {
         let core = self.fake.core();
         core.attaches.iter().filter(|a| a.terminal == "t1").count()
@@ -132,6 +187,28 @@ impl Drop for Phone {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.home);
     }
+}
+
+/// The closed Duo, with its clock and battery at the right.
+fn beside_the_clock(rt: &mut Runtime<State>) {
+    rt.set_safe_area([0.0, 84.0, 34.0, 0.0]);
+    let strip = Strip::Side {
+        side: Side::Right,
+        edge: 27.667,
+        top: 148.333,
+        clear: 15.0,
+        bottom: 20.0,
+        round: Round {
+            top: 55.0,
+            bottom: 55.0,
+        },
+    };
+    rt.update(|s, _| s.mobile_strip(Some(strip)));
+    frames(rt, 3);
+}
+
+fn message_box(rt: &Runtime<State>) -> [f32; 4] {
+    element(rt, "chat-box-card").expect("the message box").rect
 }
 
 fn element(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
@@ -327,13 +404,7 @@ fn a_long_press_selects_a_word_and_copy_takes_it() {
     let bubble = "chat-16/chat-bubble";
     let [x, y, w, h] = phone.rt.presented(bubble).unwrap().0;
     let at = (x + w / 2.0, y + h / 2.0 - 10.0);
-    phone.rt.set_touch_long_press(0.5);
-    phone.rt.touch(5, TouchPhase::Started, at.0, at.1, 0.0);
-    for _ in 0..40 {
-        phone.frames(1);
-    }
-    phone.rt.touch(5, TouchPhase::Ended, at.0, at.1, 0.9);
-    phone.frames(4);
+    phone.hold(at);
     assert!(element(&phone.rt, "mobile-edit-menu").is_some(), "the menu");
     phone.tap("mobile-edit-copy");
     let copied = phone.rt.state.take_mobile_requests();
@@ -379,14 +450,7 @@ fn a_sideways_swipe_over_the_chat_opens_the_agents() {
 fn what_was_read_shows_at_the_next_launch_before_anything_connects() {
     let mut phone = Phone::reading("offline");
     phone.frames(2);
-    let index = phone.home.join("chats/index.json");
-    for _ in 0..200 {
-        let saved = std::fs::read_dir(phone.home.join("chats")).is_ok_and(|d| d.count() > 1);
-        if index.exists() && saved && phone.home.join("view.json").exists() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    phone.kept(1);
     let rt = launch(&phone.home, None, true);
     let shown = texts(&rt);
     assert!(
@@ -444,4 +508,146 @@ fn turned_on_while_connected_the_session_on_screen_becomes_its_chat() {
     );
     assert!(texts(&phone.rt).contains("Both are done. All 48 tests pass."));
     assert_eq!(phone.fake.core().detached, ["t1"]);
+}
+
+#[test]
+fn the_message_box_is_as_low_as_the_clock_leaves_it_connected_or_not() {
+    let mut phone = Phone::reading("low");
+    beside_the_clock(&mut phone.rt);
+    let connected = message_box(&phone.rt);
+    let end = CLOSED.0 - 68.3;
+    assert!(connected[0] + connected[2] <= end, "{connected:?}");
+    let under = CLOSED.1 - (connected[1] + connected[3]);
+    assert!((8.0..=16.0).contains(&under), "{connected:?}");
+    phone.tap("keybar-keyboard");
+    phone.kept(1);
+
+    let mut rt = launch(&phone.home, None, true);
+    beside_the_clock(&mut rt);
+    assert_eq!(message_box(&rt), connected);
+    rt.state.window_sized(CLOSED.1, CLOSED.0);
+    frames(&mut rt, 3);
+    let wide = message_box(&rt);
+    assert!(wide[0] + wide[2] <= CLOSED.1 - 68.3, "{wide:?}");
+}
+
+#[test]
+fn a_selection_in_the_terminal_goes_when_its_chat_shows() {
+    let mut phone = Phone::reading("selected");
+    phone.tap("chat-switch-terminal");
+    phone.hold((20.0, 60.0));
+    assert!(phone.rt.state.mobile().unwrap().selection.is_some());
+    phone.tap("chat-switch-chat");
+    assert_eq!(phone.rt.state.mobile().unwrap().selection, None);
+    phone.drag((60.0, 300.0), (260.0, 305.0));
+    assert!(phone.rt.state.sidebar.shown().is_some());
+}
+
+#[test]
+fn pi_on_an_added_machine_stops_working_on_screen_while_that_machine_is_away() {
+    let fake = fixtures::chat_core();
+    {
+        let mut core = fake.core();
+        core.machines = vec![fixtures::machine(
+            "devbox",
+            "devbox",
+            MachineState::Connected,
+        )];
+        let doc = core.docs.remove(&None).unwrap();
+        core.docs.insert(Some("devbox".into()), doc);
+        let own = std::mem::take(&mut core.terminals);
+        core.terminals = own
+            .into_values()
+            .map(|t| {
+                let address = format!("devbox/{}", t.address);
+                (address.clone(), herdr_proto::Terminal { address, ..t })
+            })
+            .collect();
+    }
+    let mut phone = Phone::on("added", fake);
+    phone.says(
+        "new?n=5",
+        json!({"a": null, "h": "21", "i": fixtures::chat_items(),
+            "t": {"v": "1", "now": 5_000, "w": 0}}),
+    );
+    assert!(element(&phone.rt, "chat-working").is_some());
+    let mut machines = phone.fake.core().machines.clone();
+    machines[0].state = MachineState::Unreachable;
+    phone.fake.set_machines(machines);
+    phone.frames(3);
+    assert!(texts(&phone.rt).contains("Both are done."));
+    assert!(element(&phone.rt, "chat-working").is_none());
+}
+
+#[test]
+fn a_session_read_long_ago_asks_again_for_the_pictures_that_never_came() {
+    let mut phone = Phone::new("again");
+    phone.fake.core().feed.clear();
+    phone.says(
+        "new?n=5",
+        json!({"a": null, "h": "21", "i": fixtures::chat_items()}),
+    );
+    let asked = |phone: &Phone| {
+        let core = phone.fake.core();
+        let all = core.feed_asked.iter();
+        all.filter(|a| a.starts_with("pic?d=20.0")).count()
+    };
+    assert_eq!(asked(&phone), 1);
+    phone.kept(1);
+    for i in 0..9 {
+        phone.session(&format!("other-{i}"));
+    }
+    phone.session(fixtures::CHAT_SESSION);
+    assert!(texts(&phone.rt).contains("Both are done."));
+    assert_eq!(asked(&phone), 2);
+}
+
+#[test]
+fn every_session_read_is_listed_offline_the_last_one_read_first() {
+    let mut phone = Phone::reading("listed");
+    let one = |x: &str| json!({"a": null, "h": "1", "i": [{"d": "1.0", "k": "a", "x": x}]});
+    for name in ["second", "third"] {
+        phone.session(name);
+        phone.says("new?n=5", one(name));
+    }
+    assert_eq!(phone.saved(), ["third", "second", fixtures::CHAT_SESSION]);
+    phone.session("second");
+    assert_eq!(phone.saved(), ["second", "third", fixtures::CHAT_SESSION]);
+    phone.kept(3);
+
+    let mut rt = launch(&phone.home, None, true);
+    assert!(texts(&rt).contains("second"));
+    rt.state.sidebar.hidden = false;
+    frames(&mut rt, 2);
+    let rows: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key.filter(|k| k.starts_with("chat-saved-")))
+        .collect();
+    assert_eq!(rows.len(), 3);
+    let (x, y) = rt.find(&rows[1]).unwrap();
+    rt.touch(9, TouchPhase::Started, x, y, 0.0);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.05);
+    frames(&mut rt, 3);
+    assert!(texts(&rt).contains("third"));
+    assert_eq!(phone.saved(), ["third", "second", fixtures::CHAT_SESSION]);
+}
+
+#[test]
+fn a_toast_over_the_chat_is_swiped_away_and_the_chat_stays_put() {
+    let mut phone = Phone::reading("toast");
+    for (dx, dy) in [(-120.0, 0.0), (120.0, 0.0), (0.0, 90.0)] {
+        let toast = model::Toast::new(model::Level::Error, "t", "b");
+        phone.rt.update(|s, _| s.toast(toast));
+        phone.frames(2);
+        let id = phone.rt.state.toasts.shown[0].id;
+        let [x, y, w, h] = phone.rt.presented(&format!("toast-{id}")).unwrap().0;
+        let last = |phone: &Phone| phone.rt.find("chat-16/chat-bubble");
+        let (at, before) = ((x + w / 2.0, y + h / 2.0), last(&phone));
+        phone.rt.update(|s, _| s.mobile_on_toast(true));
+        phone.drag(at, (at.0 + dx, at.1 + dy));
+        assert!(phone.rt.state.toasts.shown.is_empty(), "{dx}, {dy}");
+        assert_eq!(last(&phone), before, "{dx}, {dy}");
+        assert!(phone.rt.state.sidebar.shown().is_none(), "{dx}, {dy}");
+    }
 }

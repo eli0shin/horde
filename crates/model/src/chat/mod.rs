@@ -264,6 +264,8 @@ pub(crate) struct Chats {
     /// The last one shown comes last.
     recent: Vec<Key>,
     no_curl: BTreeSet<MachineKey>,
+    /// The picture to open when it comes, while its session stays on screen.
+    picture: Option<(Key, Token)>,
     wake: Option<f64>,
 }
 
@@ -309,6 +311,16 @@ impl Model {
 
     pub fn chat(&self, key: &Key) -> Option<&Chat> {
         self.chats.reads.get(key)
+    }
+
+    /// Whether a session on screen has its machine connected.
+    pub fn chat_reached(&self, key: &Key) -> bool {
+        let reachable = |address: &str| {
+            let machine = self.world.machine(machine_of(address));
+            machine.is_some_and(|m| m.reachable())
+        };
+        let shown = self.chats_on_screen();
+        self.connected && shown.iter().any(|(a, k, _)| k == key && reachable(a))
     }
 
     /// What Pi asks in its terminal and nowhere else.
@@ -419,10 +431,11 @@ impl Model {
             return;
         };
         let ask = Ask::File(id.clone());
-        let chat = self.chats.reads.get(key);
-        if chat.is_some_and(|c| !c.flying.contains_key(&ask)) {
-            self.ask_chat(key, &address, &feed, ask, &Call::File(id), fx);
+        let flying = |chats: &Chats| Some(chats.reads.get(key)?.flying.get(&ask)?.0);
+        if self.chats.reads.contains_key(key) && flying(&self.chats).is_none() {
+            self.ask_chat(key, &address, &feed, ask.clone(), &Call::File(id), fx);
         }
+        self.chats.picture = flying(&self.chats).map(|token| (key.clone(), token));
     }
 
     fn chats_on_screen(&self) -> Vec<(String, Key, Feed)> {
@@ -449,6 +462,8 @@ impl Model {
             .collect();
         self.chats.no_curl.retain(|m| !away.contains(m));
         let shown = self.chats_on_screen();
+        let left = |(key, _): &mut (Key, Token)| !shown.iter().any(|(_, k, _)| k == key);
+        self.chats.picture.take_if(left);
         for (_, key, _) in &shown {
             if self.chats.recent.last() != Some(key) {
                 self.chats.recent.retain(|k| k != key);
@@ -622,6 +637,7 @@ impl Model {
                 true
             }),
             Ask::File(_) => match feed::answer::<feed::File>(ran) {
+                _ if self.chats.picture.take_if(|(_, t)| *t == token).is_none() => return,
                 Ok(file) => {
                     self.open_pictures(machine, &file.list, fx);
                     return;

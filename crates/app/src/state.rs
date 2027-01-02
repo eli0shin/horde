@@ -3330,14 +3330,17 @@ impl State {
     }
 
     fn surface_address(&self, pane: &str) -> Option<String> {
-        if pane == PEEK {
-            self.model.peeked().map(str::to_owned)
-        } else {
-            let address = self.model.world().address_of(pane)?;
-            // What's typed or pasted over a chat isn't for the terminal behind it.
-            let chat = self.model.chat_shown(address).is_some();
-            (!chat).then(|| address.to_owned())
-        }
+        // What's typed or pasted over a chat isn't for the terminal behind it.
+        self.address_in(pane)
+            .filter(|_| self.chat_in(pane).is_none())
+    }
+
+    fn address_in(&self, pane: &str) -> Option<String> {
+        let address = match pane {
+            PEEK => self.model.peeked(),
+            _ => self.model.world().address_of(pane),
+        };
+        address.map(str::to_owned)
     }
 
     pub fn pane_focus(&mut self, pane: &str, gained: bool, tx: &mut Tx) {

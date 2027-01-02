@@ -121,7 +121,8 @@ const MAIN: &str = "main";
 
 fn main(s: &State, cx: &mut Cx<State>) -> El {
     let c = &s.chrome;
-    let area = el().key(MAIN).grow(1.0).min_h(0.0).w_full().clip_soft(0.0);
+    let area = el().key(MAIN).grow(1.0).min_h(0.0).w_full();
+    let under = crate::mobile::view::under(s, cx);
     let laid = laid(s, cx);
     let world = s.model.world();
     let shown: Vec<_> = laid
@@ -140,9 +141,21 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
             Some(column) => s.tab_area(column, cx.env().scale),
             None => s.model.geometry().area,
         };
-        let chat = super::chat::view(s, None, None, &known.key, (rect.w, rect.h), cx);
-        return area.fill(c.canvas).child(chat);
+        let size = (rect.w, rect.h + under);
+        let chat = super::chat::view(s, None, None, &known.key, size, cx);
+        let slot = el().key("slot-away").absolute(rect.x, rect.y);
+        return area
+            .fill(c.canvas)
+            .child(slot.size(size.0, size.1).child(chat));
     }
+    // Only a terminal's last line has to stay clear of the screen's corners.
+    let chats = shown.iter().all(|(pane, ..)| s.chat_in(pane).is_some());
+    let low = |rect: &model::Rect| rect.y + rect.h;
+    let lowest = shown.iter().map(|(_, r, _)| low(r)).fold(0.0, f32::max);
+    let area = match chats && !shown.is_empty() {
+        true => area,
+        false => area.clip_soft(0.0),
+    };
     if shown.is_empty() {
         let message = match &s.status {
             Status::Offline => "Not connected".to_owned(),
@@ -159,11 +172,16 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
     let background = s.theme.background.map_or(c.canvas, color);
     let panes = shown.into_iter().map(|(pane, rect, address)| {
         if let Some(key) = s.chat_in(&pane) {
-            let size = (rect.w, rect.h);
+            let more = if chats && low(&rect) + 1.0 > lowest {
+                under
+            } else {
+                0.0
+            };
+            let size = (rect.w, rect.h + more);
             return el()
                 .key(format!("slot-{}", pane.replace('/', ":")))
                 .absolute(rect.x, rect.y)
-                .size(rect.w, rect.h)
+                .size(size.0, size.1)
                 .child(super::chat::view(
                     s,
                     Some(&pane),

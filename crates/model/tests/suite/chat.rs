@@ -780,6 +780,26 @@ fn the_original_opens_in_the_picture_popup_and_a_failure_says_so() {
 }
 
 #[test]
+fn a_picture_that_comes_after_he_moved_on_stays_shut() {
+    let mut rig = Rig::opened();
+    rig.hear(chat::Event::File(key(), "a".into()));
+    rig.hear(chat::Event::File(key(), "b".into()));
+    rig.says("file?d=a", json!({"list": "/tmp/a.json"}));
+    assert!(rig.m.pictures().is_none(), "he opened another since");
+    rig.step(model::Action::FocusPane("p2".into()));
+    rig.says("file?d=b", json!({"list": "/tmp/b.json"}));
+    assert!(rig.m.pictures().is_none(), "another session shows");
+
+    rig.step(model::Action::FocusPane("p1".into()));
+    rig.hear(chat::Event::File(key(), "c".into()));
+    rig.step(model::Action::FocusPane("p2".into()));
+    rig.step(model::Action::FocusPane("p1".into()));
+    rig.hear(chat::Event::File(key(), "c".into()));
+    rig.says("file?d=c", json!({"list": "/tmp/c.json"}));
+    assert_eq!(rig.m.pictures().unwrap().shown(), "/tmp/c.json");
+}
+
+#[test]
 fn what_makes_no_sense_to_the_feed_isnt_repeated_and_older_ones_wait_for_news() {
     let mut rig = Rig::opened();
     rig.says(
