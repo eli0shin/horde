@@ -1,5 +1,13 @@
 # herdr-frontend
 
+## 0.38.0
+
+### Minor Changes
+
+- [#375](https://github.com/eli0shin/horde/pull/375) [`b0ef771`](https://github.com/eli0shin/horde/commit/b0ef7712400210eb76b81ba4b4efb41cb2ed5e86) Thanks [@eli0shin](https://github.com/eli0shin)! - An experiment for iPhone, iPad and Android: read a Pi session as a chat instead of its terminal. Turn on Chat View in Settings, and a Pi with the chat extension shows its messages, pictures and live replies. What you've read stays on the device and opens without a connection. The switch beside the machine's name goes to the terminal and back.
+
+- [#378](https://github.com/eli0shin/horde/pull/378) [`8b595b7`](https://github.com/eli0shin/horde/commit/8b595b7c9b5d20d36d7d70d64a79bb8b4a8ed5f8) Thanks [@eli0shin](https://github.com/eli0shin)! - Write to Pi from its chat on iPhone, iPad and Android: send messages, photos and files, and stop Pi while it works. Messages written without a connection wait on the device and go in order when it's back.
+
 ## 0.37.2
 
 ### Patch Changes
