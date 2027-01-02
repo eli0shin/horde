@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.37.2
+
+### Patch Changes
+
+- [#374](https://github.com/eli0shin/horde/pull/374) [`3e49910`](https://github.com/eli0shin/horde/commit/3e49910bf003157a9c004e6788f4beb09667044e) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, iPad and Android, a swipe dismisses a notification. It moves with your finger, and a short swipe puts it back.
+
 ## 0.37.1
 
 ### Patch Changes
