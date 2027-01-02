@@ -358,6 +358,7 @@ fn files_land_beside_the_terminal_in_pieces_here_and_on_another_machine() {
         [PutFailed {
             name: "photos".into(),
             why: "it's a folder".into(),
+            lost: false,
         }]
     );
 
@@ -472,6 +473,7 @@ fn a_big_file_that_fails_on_the_way_leaves_nothing_behind() {
         [PutFailed {
             name: "cut.mov".into(),
             why: "it got shorter while it was being sent".into(),
+            lost: false,
         }]
     );
     while landed.exists() {

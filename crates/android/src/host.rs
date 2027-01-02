@@ -605,7 +605,8 @@ impl Host {
                     self.picking = Some(era);
                     let key = self.layer.as_ref().and_then(|layer| {
                         let rt = layer.runtime();
-                        rt.presented("keybar-share").map(|key| rt.to_window(key.0))
+                        let button = herdr_frontend::mobile::share_button(&address);
+                        rt.presented(button).map(|key| rt.to_window(key.0))
                     });
                     let [x, y, w, _] = key.unwrap_or([0.0, self.size.1, self.size.0, 0.0]);
                     let at = ((x + w / 2.0) * self.scale, y * self.scale);

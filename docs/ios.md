@@ -107,11 +107,11 @@ mockups). The layout follows the phone as it opens, closes and turns, from where
   `keys.json` is the Mac's. Keys arrive with or without the on-screen keyboard.
 - **Escape is the key bar's**, and a hardware keyboard's Esc key. Nothing else stands in for it.
 - **The on-screen keyboard** comes up when a terminal is tapped or a text field is focused, and
-  types with nothing corrected (except in Pi's prompt and the answer to a question), capitalized or made smart. Return, Backspace and Tab type their
+  types with nothing corrected (except in Pi's prompt, the answer to a question and the message in a chat), capitalized or made smart. Return, Backspace and Tab type their
   keys. Its Shift is a case key: a capital or a shifted US symbol (`:`, `!`) goes as Shift with the
   key it's on, as a hardware keyboard's does (under the kitty protocol, `A` is Shift+A, not a);
   Shift on Return, Tab, the arrows and End is the key bar's.
-- **Holding the space bar and dragging moves the cursor** in Pi's prompt and in the answer to a question, with Hordex
+- **Holding the space bar and dragging moves the cursor** in Pi's prompt, the answer to a question and the message in a chat, with Hordex
   and with Apple's keyboard (ticket 209). In Pi's prompt it goes as presses of Left and Right, and what's typed next goes
   in at the cursor however far behind Pi is.
   - It goes to every line of the prompt. An extension of Eli's in Pi (`prompt-text.ts`, in his dotfiles) says what's

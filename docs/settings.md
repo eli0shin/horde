@@ -34,7 +34,7 @@ hand (`docs/cli.md` "migrate"):
 | `zoom.json` | The zoom the zoom keys set ([Zoom keys](#zoom-keys)) |
 | `window.json` | The window's position and size, saved when it closes (macOS; on Linux the compositor places the window) |
 | `view.json` | This screen's view: the space shown, each space's tab and pane, recents, seen attention |
-| `chats/` | The Pi sessions read as chats, on a phone or tablet (`docs/chat.md`). Safe to delete: they're fetched again |
+| `chats/` | The Pi sessions read as chats, on a phone or tablet (`docs/chat.md`). The sessions are fetched again if it's deleted; drafts and messages not sent yet are lost |
 | `shared.json` | The sidebar's shared state (`docs/sidebar.md`) |
 | `keys.error` | Why `keys.json` can't be used, while it can't (`docs/keys.md`) |
 | `horde.sock` | The control socket (`docs/cli.md`) |

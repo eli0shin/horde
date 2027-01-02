@@ -2,10 +2,12 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
-use model::chat::{self, Chat, Event, Item, Key, Known, Picture};
+use model::chat::conversation::Status;
+use model::chat::{self, Attached, Chat, Event, How, Item, Key, Known, Outgoing, Picture};
 use rune::text::TextHighlight;
 use rune::{
-    Color, Cx, El, GrowthSpec, ScrollSpec, Span, Spring, TextStyle, col, el, icon, memo, row, text,
+    Color, Cx, El, GrowthSpec, ScrollSpec, Span, Spring, TextEdit, TextStyle, auto_grow, col, el,
+    icon, memo, row, text, text_input,
 };
 use rune_kit::markdown::{Highlight, Markdown, MarkdownStyle, Rendered};
 
@@ -13,9 +15,11 @@ use crate::State;
 use crate::chats::Known as Saved;
 use crate::mobile::view::swipes;
 use crate::mobile::{Edit, Ends, Handle};
-use crate::state::chat::{self as shown, Block, Row, block_key, blocks, row_key};
+use crate::state::chat::{self as shown, Block, Row, THUMB, block_key, blocks, row_key};
 use crate::state::pane_key;
-use crate::view::icons::{ARROW_UP, CHAT, CHEVRON_DOWN, CHEVRON_RIGHT, PLUS, TERMINAL};
+use crate::view::icons::{
+    ARROW_UP, CHAT, CHEVRON_DOWN, CHEVRON_RIGHT, CLOSE, FILE, PLUS, TERMINAL,
+};
 use crate::view::sidebar::{LIVE_TITLE, hex};
 use crate::view::spinner;
 use crate::view::terminal::look::color;
@@ -33,12 +37,24 @@ const TOOL_TEXT: &str = "#D4D4D4";
 const ADDED: &str = "#68B78D";
 const REMOVED: &str = "#E58A7A";
 const PART_ON: &str = "#505052";
+const CHIP: &str = "#3A3D3E";
+const STOP: &str = "#F44747";
+const LINE: f32 = 21.0;
+/// The most lines the message box grows to.
+const LINES: usize = 6;
 
 const TOUCH_START: &str = "chat-touch-start";
 const TOUCH_END: &str = "chat-touch-end";
 
 fn id(key: &Key) -> String {
     key.session.replace('/', ":")
+}
+
+/// How the keys of the message boxes start.
+pub const MESSAGE: &str = "chat-message-";
+
+pub fn field_key(key: &Key) -> String {
+    format!("{MESSAGE}{}", id(key))
 }
 
 pub fn scroll_key(key: &Key) -> String {
@@ -112,7 +128,9 @@ pub fn reach(s: &State, cx: &Cx<State>) -> f32 {
 }
 
 fn empty(chat: &Chat) -> bool {
-    chat.conversation().entries().is_empty() && chat.status().is_none()
+    let said = !chat.conversation().entries().is_empty() || !chat.outgoing().is_empty();
+    let quiet = |s: &Status| s.working.is_none() && s.error.is_none();
+    !said && chat.status().is_none_or(quiet)
 }
 
 fn nothing(s: &State, chat: &Chat) -> El {
@@ -192,19 +210,9 @@ fn build(s: &State, around: &Around, i: usize) -> Option<El> {
             Some(now) => now,
             None => return Some(col().key(name).w_full()),
         },
-        Row::Queued(queued) => {
+        Row::Outgoing(message) => {
             let part = Words::new(s, around, chat, i, &row);
-            let said = bubble(
-                s,
-                around,
-                markdown(s, around, &queued.text, part, Look::You),
-            );
-            col()
-                .w_full()
-                .items_end()
-                .opacity(0.7)
-                .child(said)
-                .child(quiet(s, "waiting for Pi").font(s.chat_font(12.0, 400.0)))
+            outgoing(s, around, message, part)
         }
     };
     let row = col().key(name).w_full().px(PAD).pb(GAP).child(body);
@@ -634,15 +642,97 @@ fn asks(s: &State, source: &str, asked: &str) -> El {
         })))
 }
 
+fn round(key: &str, label: &str) -> El {
+    el().key(key.to_owned())
+        .size(ROUND, ROUND)
+        .radius(ROUND / 2.0)
+        .center()
+        .label(label.to_owned())
+}
+
+/// Send, or Stop while Pi works and nothing is written.
+fn go(s: &State, key: &Key, written: bool) -> El {
+    let c = &s.chrome;
+    let key = key.clone();
+    if !written && s.chat_works(&key).is_some() {
+        let stopping = s.model.chat(&key).is_some_and(Chat::stopping);
+        let red = hex(STOP);
+        let square = el().size(12.0, 12.0).radius(2.5).fill(red);
+        let button = round("chat-stop", "Stop")
+            .fill(red.alpha(0.2))
+            .opacity(if stopping { 0.5 } else { 1.0 })
+            .child(square);
+        return pressed(button, move |s, tx| s.chat_stop(&key, tx));
+    }
+    let fill = if written { c.foreground } else { c.border };
+    let button = round("chat-send", "Send")
+        .fill(fill)
+        .child(icon(&ARROW_UP, 18.0).color(c.canvas));
+    pressed(button, move |s, tx| s.chat_send(&key, tx))
+}
+
+/// The files that go with the message, each with a way to take it out.
+fn chips(s: &State, key: &Key, files: &[Attached]) -> Option<El> {
+    let c = &s.chrome;
+    let chip = |file: &Attached| {
+        let picture = match s.chat_thumb(&file.id) {
+            Some(image) => {
+                let (w, h) = THUMB;
+                el().size(w, h)
+                    .radius(3.0)
+                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
+            }
+            None => el()
+                .size(22.0, 24.0)
+                .center()
+                .child(icon(&FILE, 14.0).color(c.foreground)),
+        };
+        let (key, id) = (key.clone(), file.id.clone());
+        let out = el()
+            .key("chat-file-out")
+            .size(26.0, 30.0)
+            .center()
+            .label(format!("Remove {}", file.name))
+            .child(icon(&CLOSE, 12.0).color(c.muted));
+        let out = pressed(out, move |s, tx| {
+            s.chat_does(Event::Detach(key.clone(), id.clone()), tx)
+        });
+        row()
+            .key(format!("chat-file-{}", file.id))
+            .h(30.0)
+            .min_w(0.0)
+            .pl(4.0)
+            .gap(7.0)
+            .items_center()
+            .radius(6.0)
+            .fill(hex(CHIP))
+            .child(picture)
+            .child(
+                text(file.name.clone())
+                    .key("name")
+                    .font(s.ui_font(12.0, 400.0))
+                    .color(c.foreground)
+                    .min_w(0.0)
+                    .max_w(170.0)
+                    .truncate(),
+            )
+            .child(out)
+    };
+    (!files.is_empty()).then(|| {
+        row()
+            .key("chat-files")
+            .w_full()
+            .flex_wrap()
+            .gap(6.0)
+            .px(5.0)
+            .pt(5.0)
+            .pb(3.0)
+            .children(files.iter().map(chip))
+    })
+}
+
 fn message_box(s: &State, key: &Key, up: bool) -> El {
     let c = &s.chrome;
-    let round = |key: &str, label: &str| {
-        el().key(key.to_owned())
-            .size(ROUND, ROUND)
-            .radius(ROUND / 2.0)
-            .center()
-            .label(label.to_owned())
-    };
     let newest = up.then(|| {
         let key = key.clone();
         let button = el()
@@ -657,34 +747,163 @@ fn message_box(s: &State, key: &Key, up: bool) -> El {
             .child(icon(&CHEVRON_DOWN, 18.0).color(c.foreground));
         pressed(button, move |s, tx| s.chat_to_newest(&key, tx))
     });
-    let words = text("Message Pi")
+    let draft = s.model.draft(key);
+    let none = TextEdit::default();
+    let font = TextStyle {
+        line_height: LINE,
+        ..s.chat_font(15.0, 400.0)
+    };
+    let (edited, wrote, focused) = (key.clone(), key.clone(), key.clone());
+    let field = text_input(s.chat_box(key).unwrap_or(&none), font)
+        .key(field_key(key))
+        .label("Message Pi")
+        .placeholder("Message Pi", c.muted)
+        .color(c.foreground)
+        .caret(c.accent, c.accent.alpha(0.4))
+        .wrap_anywhere()
+        .w_full()
+        .on_edit(rune::edit_access(move |s: &mut State| {
+            s.chat_edit_box(&edited)
+        }))
+        .on_input_change(move |s: &mut State, _| s.chat_wrote(&wrote))
+        .on_focus_change(move |s: &mut State, gained, tx| s.chat_box_focus(&focused, gained, tx));
+    let words = el()
         .key("chat-message")
-        .font(s.chat_font(15.0, 400.0))
-        .color(c.muted)
-        .grow(1.0);
-    let card = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .px(3.0)
+        .pt(6.0)
+        .pb(7.0)
+        .child(auto_grow(field, 1, LINES));
+    let adds = key.clone();
+    let add = round("chat-attach", "Attach").child(icon(&PLUS, 20.0).color(c.foreground));
+    let line = row()
+        .w_full()
+        .items_end()
+        .gap(5.0)
+        .child(pressed(add, move |s, _| s.chat_share(&adds)))
+        .child(words)
+        .child(go(s, key, !draft.is_empty()));
+    let card = col()
         .key("chat-box-card")
         .w_full()
-        .h(CARD)
-        .padding(5.0)
-        .gap(5.0)
-        .items_center()
+        .min_h(CARD)
+        .px(5.0)
+        .py(6.0)
         .radius(20.0)
         .fill(c.raised)
         .border(1.0, c.border)
-        .child(round("chat-attach", "Attach").child(icon(&PLUS, 20.0).color(c.foreground)))
-        .child(words)
-        .child(
-            round("chat-send", "Send")
-                .fill(c.border)
-                .child(icon(&ARROW_UP, 18.0).color(c.canvas)),
-        );
+        .children(chips(s, key, &draft.files))
+        .child(line);
     swipes(s, el().key("chat-card"))
         .w_full()
         .px(CARD_EDGE)
         .pb(CARD_BOTTOM)
         .child(el().w_full().child(card).children(newest))
 }
+
+/// A message of his that isn't in the conversation yet.
+fn outgoing(s: &State, around: &Around, message: &Outgoing, part: Words) -> El {
+    let name = format!("chat-sent-{}", message.id);
+    let said = (!message.text.trim().is_empty()).then(|| {
+        let words = markdown(s, around, &message.text, part, Look::You);
+        bubble(s, around, words)
+    });
+    let note = |words: String| {
+        quiet(s, words)
+            .key("chat-note")
+            .font(s.chat_font(12.0, 400.0))
+            .truncate()
+    };
+    let files = message.files.iter().map(|file| {
+        row()
+            .key(format!("chat-sent-{}", file.id))
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
+            .child(icon(&FILE, 13.0).color(s.chrome.muted))
+            .child(note(file.name.clone()).min_w(0.0))
+    });
+    let (key, id) = (around.key.clone(), message.id.clone());
+    let button = |which: &str, words: &str, act: Act| {
+        let words = quiet(s, words)
+            .font(s.chat_font(13.0, 500.0))
+            .color(s.chrome.accent);
+        let button = row()
+            .key(which.to_owned())
+            .h(30.0)
+            .items_center()
+            .child(words);
+        pressed(button, move |s, tx| act(s, tx))
+    };
+    let (state, buttons): (Option<String>, Vec<El>) = match &message.how {
+        How::Waiting => (Some("waiting to send".into()), Vec::new()),
+        How::Sending(since) => {
+            let slow = s.chat_slow(*since);
+            (slow.then(|| "waiting to send".into()), Vec::new())
+        }
+        How::Uploading(file) => {
+            let named = message.files.iter().find(|f| f.id == *file);
+            let named = named.map_or("a file", |f| f.name.as_str());
+            let far = s.chat_progress(file);
+            let far = far.map_or(String::new(), |far| format!(", {far}"));
+            let stop: Act = Box::new(move |s, tx| s.chat_take_back(&key, &id, &key, tx));
+            (
+                Some(format!("sending {named}{far}")),
+                vec![button("chat-sent-stop", "Stop", stop)],
+            )
+        }
+        How::Queued => (Some("waiting for Pi".into()), Vec::new()),
+        How::Held => (None, Vec::new()),
+        How::Elsewhere {
+            from,
+            closed,
+            tried,
+        } => {
+            let with = |act: fn(&mut State, &Key, &str, &Key, &mut rune::Tx)| -> Act {
+                let (from, key, id) = (from.clone(), key.clone(), id.clone());
+                Box::new(move |s, tx| act(s, &from, &id, &key, tx))
+            };
+            let here = with(|s, from, id, to, tx| {
+                let (key, id, to) = (from.clone(), id.to_owned(), to.clone());
+                s.chat_does(Event::SendHere { key, id, to }, tx)
+            });
+            let edit = with(|s, from, id, to, tx| s.chat_take_back(from, id, to, tx));
+            let drop = with(|s, from, id, _, tx| {
+                s.chat_does(Event::Forget(from.clone(), id.to_owned()), tx)
+            });
+            let sent = match tried {
+                true => "may not have been sent",
+                false => "not sent",
+            };
+            let why = match closed {
+                true => "its session closed",
+                false => "another session was here",
+            };
+            let mut buttons = vec![
+                button("chat-sent-here", "Send it here", here),
+                button("chat-sent-edit", "Edit", edit),
+                button("chat-sent-drop", "Delete", drop),
+            ];
+            // It goes in once: if Pi has it, a copy would be a second.
+            buttons.drain(..if *tried { 2 } else { 0 });
+            (Some(format!("{sent}: {why}")), buttons)
+        }
+    };
+    let buttons =
+        (!buttons.is_empty()).then(|| row().key(name).gap(16.0).justify_end().children(buttons));
+    let words = col()
+        .w_full()
+        .items_end()
+        .gap(4.0)
+        .opacity(0.7)
+        .children(files)
+        .children(said)
+        .children(state.map(note));
+    col().w_full().items_end().child(words).children(buttons)
+}
+
+type Act = Box<dyn Fn(&mut State, &mut rune::Tx)>;
 
 /// A stretch of a text to draw differently, or only to find on screen by its key.
 struct Mark {

@@ -51,6 +51,8 @@ pub(crate) const SCENES: &[Scene] = &[
     ("mobile-chat", mobile_chat),
     ("mobile-chat-group", mobile_chat_group),
     ("mobile-chat-live", mobile_chat_live),
+    ("mobile-chat-draft", mobile_chat_draft),
+    ("mobile-chat-waiting", mobile_chat_waiting),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -421,6 +423,39 @@ fn mobile_chat_live(s: &mut State) {
         "t": {"v": "2", "now": 108_000, "w": 0},
     });
     fake.feed_says("new?h=21", crate::link::packed(&live));
+    s.settle();
+}
+
+fn mobile_chat_draft(s: &mut State) {
+    let (_, key) = mobile_chat_fake(s);
+    let files = [
+        ("IMG_0042.png", fixtures::chart(380, 240, [122, 162, 247])),
+        ("stations.csv", b"a,b".to_vec()),
+    ];
+    let files = files.map(|(name, data)| crate::link::Upload::Bytes {
+        name: name.into(),
+        data: data.into(),
+    });
+    s.chat_attach(&key, files.into());
+    let words = "The labels at the bottom are too small to read.\nMake them like this one.";
+    s.chat_edit_box(&key).insert(words);
+    s.chat_wrote(&key);
+    s.settle();
+}
+
+fn mobile_chat_waiting(s: &mut State) {
+    use model::chat::Event;
+    let (fake, key) = mobile_chat_fake(s);
+    fake.lose_connection();
+    s.settle();
+    for words in ["Make the labels bigger.", "Then put it on my phone."] {
+        for event in [
+            Event::Draft(key.clone(), words.into()),
+            Event::Send(key.clone()),
+        ] {
+            s.step(0.0, model::Event::Chat(event));
+        }
+    }
     s.settle();
 }
 

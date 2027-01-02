@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use herdr_frontend::State;
+use herdr_frontend::chats::targeted;
 use herdr_frontend::link::Link;
 use herdr_frontend::mobile::Machine;
 use herdr_frontend::state::Status;
@@ -122,7 +123,7 @@ impl Reach {
                 era,
                 address,
                 uploads,
-            } if era == moved.from => Waiting::Files {
+            } if era == moved.from && targeted(&address).is_none() => Waiting::Files {
                 era: moved.to,
                 address: moved.terminals.get(&address)?.clone(),
                 uploads,

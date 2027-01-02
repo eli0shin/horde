@@ -17,8 +17,55 @@ pub struct Drag {
     /// The edge of its row that the finger is still by since it came in: -1 the top, 1 the bottom.
     entered_by: f32,
     cell: (f32, f32),
-    /// The most characters in a row.
-    width: u16,
+    rows: Rows,
+}
+
+/// Where the rows of a text box are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rows {
+    /// The most characters in one, where every letter is as wide.
+    Of(u16),
+    /// Where each starts, in UTF-16 units.
+    At(Vec<usize>),
+}
+
+impl From<u16> for Rows {
+    fn from(width: u16) -> Rows {
+        Rows::Of(width)
+    }
+}
+
+impl Rows {
+    fn of(&self, characters: &[&str]) -> Vec<Range<usize>> {
+        let starts = match self {
+            Rows::Of(width) => return rows(characters, (*width).into()),
+            Rows::At(starts) => starts,
+        };
+        let mut passed = 0;
+        let (mut out, mut start) = (Vec::new(), 0);
+        for (i, c) in characters.iter().enumerate() {
+            if i > start && starts.contains(&passed) {
+                let end = if characters[i - 1] == "\n" { i - 1 } else { i };
+                out.push(start..end);
+                start = i;
+            }
+            passed += units(c);
+        }
+        let ends_a_line = characters.last() == Some(&"\n") && characters.len() > start;
+        let end = characters.len() - usize::from(ends_a_line);
+        out.push(start..end);
+        if ends_a_line {
+            out.push(characters.len()..characters.len());
+        }
+        out
+    }
+
+    fn widest(&self, rows: &[Range<usize>]) -> usize {
+        match self {
+            Rows::Of(width) => (*width).into(),
+            Rows::At(_) => rows.iter().map(Range::len).max().unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,14 +81,14 @@ enum Way {
 const RETURN: f32 = 0.2;
 
 impl Drag {
-    pub fn new(at: (f32, f32), cell: (f32, f32), width: u16) -> Option<Drag> {
+    pub fn new(at: (f32, f32), cell: (f32, f32), rows: Rows) -> Option<Drag> {
         (cell.0 > 0.0 && cell.1 > 0.0).then(|| Drag {
             from: at,
             path: [at].into(),
             way: Way::Vertical,
             entered_by: 0.0,
             cell,
-            width,
+            rows,
         })
     }
 
@@ -55,7 +102,7 @@ impl Drag {
             passed <= cursor
         });
         let cursor = before.count();
-        let rows = rows(&characters, self.width.into());
+        let rows = self.rows.of(&characters);
         let row = rows.iter().rposition(|row| row.start <= cursor);
         let row = row.unwrap_or_default();
         let col = cursor - rows[row].start;
@@ -75,7 +122,7 @@ impl Drag {
         let gone = |from: f32, at: f32, cell: f32| ((at - from) / cell).round() as isize;
         let along = col as isize + gone(self.from.0, at.0, self.cell.0);
         let new_row = down.clamp(0, rows.len() as isize - 1) as usize;
-        let most = along.clamp(0, self.width as isize) as usize;
+        let most = along.clamp(0, self.rows.widest(&rows) as isize) as usize;
         let new_col = most.min(last(&rows, new_row));
 
         if down != new_row as isize {

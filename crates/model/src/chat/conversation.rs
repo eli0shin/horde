@@ -312,6 +312,12 @@ impl Conversation {
         items.find(|i| i.id == id)
     }
 
+    /// Whether the message a Horde sent with this ID is in it.
+    pub fn has_sent(&self, id: &str) -> bool {
+        let mut items = self.entries.iter().rev().filter_map(Entry::item);
+        items.any(|i| matches!(i.known(), Some(Known::You { sent: Some(sent), .. }) if sent == id))
+    }
+
     /// What the next `new` says: `h`, `l` and `t`.
     pub fn says(&self) -> (Option<String>, Option<String>, Option<String>) {
         let have = self.have.clone();

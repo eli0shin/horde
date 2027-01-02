@@ -33,7 +33,9 @@ pub enum Place {
 }
 
 pub fn is_text_field(focused: &str) -> bool {
-    focused == FIELD || focused.starts_with("find-")
+    focused == FIELD
+        || focused.starts_with("find-")
+        || focused.starts_with(crate::view::chat::MESSAGE)
 }
 
 pub fn frame(s: &State, key: &str, place: Place, body: El) -> El {

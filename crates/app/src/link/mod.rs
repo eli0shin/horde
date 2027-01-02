@@ -175,12 +175,35 @@ impl Upload {
             Upload::Bytes { name, .. } | Upload::Open { name, .. } => Some(name.clone()),
         }
     }
+
+    pub fn copy_to(&self, to: &mut std::fs::File) -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::FileExt;
+        let file = match self {
+            Upload::File(path) => &std::fs::File::open(path)?,
+            Upload::Bytes { data, .. } => return to.write_all(data),
+            Upload::Open { file, .. } => &**file,
+        };
+        let (mut piece, mut at) = (vec![0; 256 << 10], 0);
+        loop {
+            let read = match file.read_at(&mut piece, at) {
+                Ok(0) => return Ok(()),
+                Ok(read) => read,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            to.write_all(&piece[..read])?;
+            at += read as u64;
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PutFailed {
     pub name: String,
     pub why: String,
+    /// It may go once the connection is back.
+    pub lost: bool,
 }
 
 #[derive(Default)]

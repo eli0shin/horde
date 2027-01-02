@@ -73,6 +73,25 @@ impl Home {
         self.saver.save_with(self.state.join(name), Box::new(make));
     }
 
+    /// Writes a file that `fill` fills off this thread, whole or not at all.
+    pub fn write_in_background(
+        &self,
+        name: &str,
+        fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()> + Send + 'static,
+    ) {
+        let path = self.state.join(name);
+        let write = move || {
+            let filled = fill_whole(&path, fill);
+            if let Err(error) = filled {
+                eprintln!("horde: couldn't save {}: {error}", path.display());
+            }
+        };
+        let thread = std::thread::Builder::new().name("horde-files".into());
+        if let Err(error) = thread.spawn(write) {
+            eprintln!("horde: couldn't save a file: {error}");
+        }
+    }
+
     pub fn read_bytes(&self, name: &str) -> Option<Vec<u8>> {
         std::fs::read(self.state.join(name)).ok()
     }
@@ -234,6 +253,19 @@ fn write(written: &Mutex<HashMap<PathBuf, u64>>, path: &Path, version: u64, byte
         return;
     }
     written.insert(path.to_owned(), version);
+}
+
+fn fill_whole(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".tmp");
+    fill(&mut std::fs::File::create(&part)?)?;
+    std::fs::rename(&part, path)
 }
 
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

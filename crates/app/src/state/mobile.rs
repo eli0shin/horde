@@ -268,6 +268,9 @@ impl State {
             Some(field) if !on => self.mobile_keyboard_dismissed(Some(field)),
             _ => {
                 self.mobile_tapped();
+                if on && self.write_in_chat() {
+                    return;
+                }
                 self.mobile_keyboard(on);
                 if on {
                     self.mobile_refocus_answer();
@@ -305,6 +308,14 @@ impl State {
                 .and_then(model::mode::PopupState::popup)
                 == Some(model::Popup::Questions)
             && self.model.questions().shown().is_some()
+    }
+
+    /// The message to a Pi session, while what's typed goes into it.
+    pub fn mobile_message(&self, focused: Option<&str>) -> Option<&rune::TextEdit> {
+        let key = self.chat_writing_to()?;
+        let writes = focused == Some(&*crate::view::chat::field_key(&key));
+        self.mobile.as_ref().filter(|_| writes)?;
+        self.chats.drafts.get(&key)
     }
 
     /// The answer to a question, while what's typed goes into it.
@@ -765,6 +776,9 @@ impl State {
     }
 
     pub fn mobile_keyboard_dismissed(&mut self, focused: Option<&str>) {
+        if focused.is_some_and(|f| f.starts_with(crate::view::chat::MESSAGE)) {
+            self.leave_the_box();
+        }
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.keyboard = false;
             mobile.dismissed = Some(focused.unwrap_or_default().to_owned());
@@ -775,6 +789,9 @@ impl State {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.dismissed = None;
             mobile.keyboard |= !focused.is_some_and(crate::view::overlay::is_text_field);
+        }
+        if !focused.is_some_and(crate::view::overlay::is_text_field) {
+            self.write_in_chat();
         }
     }
 
@@ -969,6 +986,14 @@ impl State {
     }
 
     pub fn mobile_paste(&mut self, focused: Option<&str>) {
+        let chat = self.chat_writing_to().filter(|key| {
+            let other = |f: &str| f != crate::view::chat::field_key(key);
+            !focused.is_some_and(|f| crate::view::overlay::is_text_field(f) && other(f))
+        });
+        if let Some(key) = chat {
+            self.mobile_request(Request::Paste(crate::chats::target(&key)));
+            return;
+        }
         if focused.is_some_and(crate::view::overlay::is_text_field) {
             self.mobile_request(Request::PasteField);
             return;
@@ -988,6 +1013,10 @@ impl State {
     }
 
     pub fn mobile_share(&mut self) {
+        if let Some(key) = self.chat_writing_to() {
+            self.chat_share(&key);
+            return;
+        }
         let Some(address) = self
             .keyboard_surface()
             .and_then(|pane| self.surface_address(&pane))
@@ -998,7 +1027,10 @@ impl State {
     }
 
     pub fn mobile_pasted(&mut self, address: &str, text: &str, tx: &mut rune::Tx) {
-        self.paste_text(address, text);
+        match crate::chats::targeted(address) {
+            Some(key) => self.chat_pasted(&key, text),
+            None => self.paste_text(address, text),
+        }
         self.after_input(tx);
     }
 
@@ -1008,7 +1040,10 @@ impl State {
         uploads: Vec<crate::link::Upload>,
         tx: &mut rune::Tx,
     ) {
-        self.send(address, uploads);
+        match crate::chats::targeted(address) {
+            Some(key) => self.chat_attach(&key, uploads),
+            None => self.send(address, uploads),
+        }
         self.after_input(tx);
     }
 
@@ -1024,6 +1059,7 @@ impl State {
     }
 
     pub fn release_link(&mut self) {
+        self.keep_written();
         std::mem::replace(&mut self.link, Box::new(Offline)).close_in_background();
     }
 

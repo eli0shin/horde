@@ -244,6 +244,7 @@ pub(crate) enum Pending {
     Questions(questions::Lookup),
     Picture(u64),
     Chat(Box<crate::chat::Sent>),
+    Message(crate::chat::Key, String),
 }
 
 #[derive(Clone, Debug)]
@@ -1018,14 +1019,14 @@ impl Model {
                     m.refresh();
                 }
                 self.pictures_reconnected(fx);
-                self.chats_connected();
+                self.chats_connected(fx);
             }
             Event::Lost => {
                 self.connected = false;
                 self.listed = false;
                 self.owners_lost();
                 self.drop_answers(fx);
-                self.chats_lost();
+                self.chats_lost(fx);
             }
             Event::Terminals(update) => self.terminals(update, fx),
             Event::Machines(mut list) => {
@@ -1409,7 +1410,8 @@ impl Model {
             | Pending::DeadSpaces { .. }
             | Pending::Questions(_)
             | Pending::Picture(_)
-            | Pending::Chat(_) => {}
+            | Pending::Chat(_)
+            | Pending::Message(..) => {}
         }
     }
 
@@ -1442,6 +1444,7 @@ impl Model {
             Pending::Questions(lookup) => self.questions_answered(lookup, &result, fx),
             Pending::Picture(opening) => self.picture_read(opening, &result, fx),
             Pending::Chat(sent) => self.chat_answered(token, *sent, &result, fx),
+            Pending::Message(key, id) => self.message_answered(token, &key, &id, &result, fx),
             Pending::Launch { .. }
             | Pending::Adopt(_)
             | Pending::Kill(_)

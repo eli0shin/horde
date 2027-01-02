@@ -11,13 +11,14 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::session;
 use drag::Drag;
+pub use drag::Rows;
 
 mod drag;
 
 const BACKSPACE: char = '\u{8}';
 
-/// The text box the on-screen keyboard is shown: all of the answer to a question, or as much of
-/// Pi's prompt as is certain. Offsets are in UTF-16 units.
+/// The text box the on-screen keyboard is shown: all of the answer to a question or of the message
+/// in a chat, or as much of Pi's prompt as is certain. Offsets are in UTF-16 units.
 #[derive(Default)]
 pub struct Field {
     place: Option<Place>,
@@ -38,6 +39,8 @@ pub struct Field {
 enum Place {
     Prompt,
     Answer,
+    /// The message in a chat, where Return may start a new line.
+    Message,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,7 +85,8 @@ impl Shown {
         }
     }
 
-    fn answer(answer: &TextEdit) -> Shown {
+    /// One of Horde's own text boxes.
+    fn own(place: Place, answer: &TextEdit) -> Shown {
         let (start, end) = answer.range();
         let line = Line {
             before: answer.text[..start].to_owned(),
@@ -95,7 +99,7 @@ impl Shown {
             ..Line::default()
         };
         Shown {
-            place: Place::Answer,
+            place,
             corrects: !typing.raw(),
             line: Some(line),
             over: answer.selected().to_owned(),
@@ -168,7 +172,7 @@ impl Field {
     /// Third-party keyboards select what they're about to delete. Pi can't be told of a selection,
     /// so there it counts for the next key only. Arrows take its cursor where the keyboard does.
     pub fn select(&mut self, range: Range<usize>) -> Option<Typed> {
-        if self.place == Some(Place::Answer) {
+        if self.is_hordes() {
             if range == self.selection() {
                 return None;
             }
@@ -206,10 +210,9 @@ impl Field {
         })
     }
 
-    /// Apple's keyboard starts dragging the cursor, in a text box whose rows have `width`
-    /// characters at most.
-    pub fn grab(&mut self, at: (f32, f32), cell: (f32, f32), width: u16) {
-        self.drag = Drag::new(at, cell, width);
+    /// Apple's keyboard starts dragging the cursor.
+    pub fn grab(&mut self, at: (f32, f32), cell: (f32, f32), rows: impl Into<Rows>) {
+        self.drag = Drag::new(at, cell, rows.into());
     }
 
     pub fn drag(&mut self, at: (f32, f32)) -> Option<Typed> {
@@ -254,7 +257,7 @@ impl Field {
     /// when typed again.
     pub fn replace(&mut self, range: Range<usize>, text: &str) -> Typed {
         self.selected = None;
-        if self.place == Some(Place::Answer) {
+        if self.is_hordes() {
             return self.replace_in_answer(range, text);
         }
         let before = self.parts().0;
@@ -333,22 +336,27 @@ impl Field {
         })
     }
 
+    fn is_hordes(&self) -> bool {
+        matches!(self.place, Some(Place::Answer | Place::Message))
+    }
+
     fn parts(&self) -> (&str, &str, &str) {
         parts(self.line.as_ref(), &self.over)
     }
 
     fn typed(&mut self, keys: String) -> Typed {
         self.unsent += 1;
-        let answer = self.place == Some(Place::Answer);
+        let (hordes, message) = (self.is_hordes(), self.place == Some(Place::Message));
         for c in keys.chars() {
             let Some(line) = &mut self.line else {
                 break;
             };
             let over = std::mem::take(&mut self.over);
             match c {
-                '\n' | '\r' if !answer => line.edit(Edit::Return),
+                '\n' | '\r' if message => line.edit(Edit::Type('\n')),
+                '\n' | '\r' if !hordes => line.edit(Edit::Return),
                 BACKSPACE | '\u{7f}' if !over.is_empty() => {}
-                BACKSPACE | '\u{7f}' if answer || !line.before.is_empty() => {
+                BACKSPACE | '\u{7f}' if hordes || !line.before.is_empty() => {
                     line.edit(Edit::Backspace);
                 }
                 c if c.is_control() => {
@@ -443,8 +451,13 @@ pub fn turn(field: &RefCell<Field>, rt: &mut Runtime<State>, keyboard: bool) -> 
     let settled = !rt.has_pending_input() && rt.state.window_active();
     field.borrow_mut().turn(settled, || {
         let focused = rt.presented_focus_key();
-        let answer = rt.state.mobile_answer(focused).map(Shown::answer);
-        let shown = answer.or_else(|| rt.state.prompt(focused).as_ref().map(Shown::prompt));
+        let answer = rt.state.mobile_answer(focused);
+        let answer = answer.map(|edit| Shown::own(Place::Answer, edit));
+        let message = rt.state.mobile_message(focused);
+        let message = message.map(|edit| Shown::own(Place::Message, edit));
+        let shown = answer
+            .or(message)
+            .or_else(|| rt.state.prompt(focused).as_ref().map(Shown::prompt));
         shown.filter(|_| keyboard)
     })
 }
@@ -452,9 +465,49 @@ pub fn turn(field: &RefCell<Field>, rt: &mut Runtime<State>, keyboard: bool) -> 
 /// The cell of the cursor in the text box in use, in the points of the zoomed view.
 pub fn caret(rt: &Runtime<State>) -> Option<[f32; 4]> {
     let [x, y, w, h] = rt.ime_area?;
+    if rt.state.mobile_message(rt.presented_focus_key()).is_some() {
+        return Some([x, y, letter(rt).unwrap_or(w), h]);
+    }
     let answering = rt.state.mobile_answer(rt.presented_focus_key()).is_some();
     let cell = || rt.state.face(rt.env.scale).cell_pt().0;
     Some([x, y, if answering { cell() } else { w }, h])
+}
+
+/// About how wide a letter of the message is.
+fn letter(rt: &Runtime<State>) -> Option<f32> {
+    let elements = rt.elements();
+    let focused = rt.presented_focus_key();
+    let field = elements.iter().find(|e| e.key.as_deref() == focused)?;
+    Some(field.text_style.as_ref()?.size * 0.5)
+}
+
+/// Where each row of the message starts, in UTF-16 units.
+fn drawn_rows(rt: &Runtime<State>) -> Option<Vec<usize>> {
+    let focused = rt.presented_focus_key()?;
+    let text = &rt.state.mobile_message(Some(focused))?.text;
+    let elements = rt.elements();
+    let field = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(focused))?;
+    let line = field.text_style.as_ref()?.line_height;
+    let [x, y, _, h] = field.rect;
+    let (left, top) = (x + field.inset[0], y + field.inset[1]);
+    let lines = (h / line.max(1.0)).round() as usize;
+    let starts = (0..lines).filter_map(|n| {
+        let middle = top + (n as f32 + 0.5) * line;
+        rt.text_offset_at(focused, left, middle)
+    });
+    let mut starts: Vec<usize> = starts.map(|at| units(&text[..at])).collect();
+    starts.dedup();
+    (starts.first() == Some(&0)).then_some(starts)
+}
+
+/// The rows of the text box in use.
+pub fn rows(rt: &Runtime<State>) -> Rows {
+    match drawn_rows(rt) {
+        Some(starts) => Rows::At(starts),
+        None => Rows::Of(width(rt)),
+    }
 }
 
 /// The most characters in a row of the text box in use.
@@ -492,6 +545,7 @@ mod tests {
     mod drawn;
     mod dropped;
     mod logic;
+    mod message;
     mod moves;
     mod rig;
     mod steady;

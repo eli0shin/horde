@@ -185,7 +185,8 @@ impl Host {
                 Request::PasteImage(address) => more |= self.paste(address, true),
                 Request::Share(address) => {
                     let rt = self.layer.runtime();
-                    let from = rt.presented("keybar-share").map(|p| rt.to_window(p.0));
+                    let from = rt.presented(herdr_frontend::mobile::share_button(&address));
+                    let from = from.map(|p| rt.to_window(p.0));
                     let target = super::share::Target {
                         address,
                         era: self.session.era,
@@ -1179,10 +1180,10 @@ define_class!(
         fn begin_floating_cursor(&self, at: CGPoint) {
             let at = (at.x as f32, at.y as f32);
             super::with_host(move |host| {
-                let width = prompt::width(host.layer.runtime());
+                let rows = prompt::rows(host.layer.runtime());
                 let view = host.view.ivars();
                 let [_, _, w, h] = view.caret.get();
-                view.field.borrow_mut().grab(at, (w, h), width);
+                view.field.borrow_mut().grab(at, (w, h), rows);
             });
         }
 

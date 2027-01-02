@@ -1152,7 +1152,9 @@ impl State {
             // These wait for a person.
             Some(MachineState::NeedsLogin | MachineState::NeedsUpdate) => false,
             _ => {
+                // Nothing attaches to the terminal behind a chat.
                 let shown = self.shown_panes().into_iter();
+                let shown = shown.filter(|(pane, ..)| self.chat_in(pane).is_none());
                 let mut viewers = shown.filter_map(|(.., a)| self.viewers.get(&a?));
                 viewers.any(|v| v.cut_off)
             }
@@ -1990,6 +1992,7 @@ impl State {
 
     fn apply_ui(&mut self, tx: &mut Tx) {
         self.mobile_native_popups();
+        self.back_to_the_box();
         let mono = self.font.families();
         if self.mono_family != Some(mono) {
             tx.set_font_families(crate::SANS, mono);
@@ -3742,9 +3745,10 @@ impl State {
         let terminal = focused.starts_with("pane-") || focused == PEEK_KEY;
         let target = crate::view::popup::focus_key(s.model.mode());
         let in_field = focused == crate::view::overlay::FIELD;
+        let focused = focused.to_owned();
         let handled = s.keymap_key(ev, terminal, tx);
         if handled || !s.model.mode().holds_keyboard() {
-            return handled;
+            return handled || s.chat_key(ev, Some(&focused), tx);
         }
         if in_field && ev.key != rune::Key::Tab {
             return false;
@@ -3770,6 +3774,9 @@ impl State {
             }
             tx.focus(crate::view::overlay::FIELD, false);
             tx.send_key(ev.clone());
+            return true;
+        }
+        if s.chat_key(ev, None, tx) {
             return true;
         }
         let Some(pane) = s.keyboard_surface() else {
@@ -4350,26 +4357,6 @@ fn ctrl_v() -> terminal::KeyEvent {
         unshifted: Some('v'),
         ..terminal::KeyEvent::press(GHOSTTY_KEY_V, terminal::Mods::CTRL)
     }
-}
-
-pub fn quote_paths(paths: &[String]) -> String {
-    let plain = |p: &str| {
-        !p.is_empty()
-            && p.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "/._-+=,:@%~".contains(c))
-    };
-    let mut out = String::new();
-    for p in paths {
-        if plain(p) {
-            out.push_str(p);
-        } else {
-            out.push('\'');
-            out.push_str(&p.replace('\'', "'\\''"));
-            out.push('\'');
-        }
-        out.push(' ');
-    }
-    out
 }
 
 #[cfg(test)]

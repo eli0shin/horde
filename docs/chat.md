@@ -1,9 +1,9 @@
-# Reading a Pi session as a chat
+# A Pi session as a chat
 
-An experiment on iPhone, iPad and Android (map 218, ticket 223): a Pi session shown as messages
-instead of its terminal. It's off until Chat View is turned on in Settings, or `chat_view` is
+An experiment on iPhone, iPad and Android (map 218, tickets 223 and 224): a Pi session shown as
+messages instead of its terminal. It's off until Chat View is turned on in Settings, or `chat_view` is
 `true` in `settings.json` (`docs/settings.md`). The design is Eli's mockups (map 218, D3 and D5).
-Sending from it is ticket 224, and the desktop's is ticket 226.
+The desktop's is ticket 226.
 
 ## When a session can be a chat
 
@@ -12,8 +12,8 @@ session opens as the chat. The two-part switch left of the machine's name goes t
 back, and the device remembers which one each session was left on. A session without the extension
 has no switch and is its terminal, as before.
 
-While the chat shows, the device isn't attached to the terminal and leaves its size alone. Nothing
-typed or pasted over the chat goes to the terminal.
+While the chat shows, the device isn't attached to the terminal and leaves its size alone. What's
+typed or pasted goes in the message box, never to the terminal.
 
 ## What it shows
 
@@ -32,6 +32,23 @@ typed or pasted over the chat goes to the terminal.
 Holding a word selects it, with handles to drag and a menu to copy. Links open as they do in the
 questions popup.
 
+## Sending
+
+- **Return** on the on-screen keyboard starts a new line, and the arrow sends. A hardware keyboard's
+  Return sends, and its Shift+Return or Option+Return starts a new line.
+- **While Pi works**, the button is Stop until something is written. A message sent then waits for
+  Pi, as one typed in its terminal does. Esc stops Pi too.
+- **Without a connection**, messages say "waiting to send" and go in order once it's back, or at the
+  next launch. Each goes in once, however often the connection drops on the way.
+- **A message for a session that ended** isn't sent to the one that took its terminal. It shows
+  there with a choice: send it here, edit it, or delete it. When its terminal closed, it shows in
+  that core's other chats. One that may have reached its session can only be deleted, so Pi never
+  gets it twice.
+- **Photos and files** come from the plus and the key bar's share and paste keys. They go to Pi's
+  machine when the message does, as files sent to a terminal do (`docs/send-files.md`), and the
+  message starts with their paths.
+- A draft stays with its session, its files too.
+
 ## What stays on the device
 
 The messages, and the small pictures that were on screen, are saved in the state folder's `chats/`
@@ -39,6 +56,8 @@ for every session read. A session read before opens at once from there, connecte
 only what's missing is fetched: the newest messages first, and older ones after them. What a group
 holds isn't saved. Before the first connection after a launch, the saved sessions are listed in the
 Agents sidebar, the last one read first.
+
+Drafts, messages that haven't gone and their files are in `chats/` too, and only there.
 
 ## How it's fetched
 
@@ -50,4 +69,5 @@ asked while Horde is in the background or shows the terminal.
 
 `crates/model/tests/chat/protocol-examples.json` holds the protocol's examples, which the extension's
 tests use too. Copy it from there, and never edit it by hand. `just snap mobile-chat --size 390x678`
-draws the chat; `mobile-chat-group` and `mobile-chat-live` draw an open group and a reply coming in.
+draws the chat; `mobile-chat-group` and `mobile-chat-live` draw an open group and a reply coming in,
+and `mobile-chat-draft` and `mobile-chat-waiting` a message being written and two that wait.

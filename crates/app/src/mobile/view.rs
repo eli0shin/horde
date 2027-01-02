@@ -117,7 +117,8 @@ fn bar_apart(s: &State, cx: &Cx<State>) -> Option<f32> {
 }
 
 pub(crate) fn bar_shown(s: &State) -> bool {
-    s.mobile().is_some_and(|mobile| !mobile.hardware_keyboard) && s.keyboard_surface().is_some()
+    let typed_into = || s.keyboard_surface().is_some() || s.chat_away().is_some();
+    s.mobile().is_some_and(|mobile| !mobile.hardware_keyboard) && typed_into()
 }
 
 pub fn toast_insets(s: &State, cx: &Cx<State>) -> [f32; 3] {
@@ -228,7 +229,7 @@ fn keys(
             rune::Color::WHITE,
         ))
     };
-    let up = mobile.keyboard || keyboard_shown;
+    let up = mobile.keyboard && s.chat_writing_to().is_none() || keyboard_shown;
     let toggle = if up {
         icon("keybar-keyboard", "hide keyboard", &icons::CHEVRON_DOWN)
     } else {
