@@ -135,6 +135,14 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
             )
         })
         .collect();
+    if let Some(known) = s.chat_away().filter(|_| shown.is_empty()) {
+        let rect = match cx.layout_size(WORK) {
+            Some(column) => s.tab_area(column, cx.env().scale),
+            None => s.model.geometry().area,
+        };
+        let chat = super::chat::view(s, None, None, &known.key, (rect.w, rect.h), cx);
+        return area.fill(c.canvas).child(chat);
+    }
     if shown.is_empty() {
         let message = match &s.status {
             Status::Offline => "Not connected".to_owned(),
@@ -150,6 +158,21 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
     let face = s.face(cx.env().scale);
     let background = s.theme.background.map_or(c.canvas, color);
     let panes = shown.into_iter().map(|(pane, rect, address)| {
+        if let Some(key) = s.chat_in(&pane) {
+            let size = (rect.w, rect.h);
+            return el()
+                .key(format!("slot-{}", pane.replace('/', ":")))
+                .absolute(rect.x, rect.y)
+                .size(rect.w, rect.h)
+                .child(super::chat::view(
+                    s,
+                    Some(&pane),
+                    address.as_deref(),
+                    &key,
+                    size,
+                    cx,
+                ));
+        }
         let viewer = address.as_deref().and_then(|a| s.viewers.get(a));
         let body = match viewer.and_then(|v| v.pane.as_ref()) {
             Some(terminal) => terminal.view_in(rect.h, s.composes(), &face, &s.look, background),

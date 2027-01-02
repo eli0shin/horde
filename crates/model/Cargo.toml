@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 copy-mode = { path = "../copy-mode" }
+flate2 = "1"
 herdr-proto = { path = "../herdr-proto" }
 herdr-shared = { path = "../herdr-shared" }
 serde = { version = "1.0.229", features = ["derive"] }

@@ -28,6 +28,7 @@ pub enum Act {
     PickFont(String),
     AddFontFiles,
     FinishedNotifications(bool),
+    ChatView(bool),
     CopyKey,
     CopySetup,
     Connect(String),
@@ -238,6 +239,19 @@ pub fn sections(page: &Page, s: &Settings, log: &Log) -> Vec<Section> {
                 }],
                 ..Section::default()
             },
+            Section {
+                header: Some("Experimental".into()),
+                footer: Some(
+                    "Shows a Pi session as a chat, kept on this device to read without a \
+                     connection. Its Pi needs Horde's chat extension."
+                        .into(),
+                ),
+                rows: vec![Row {
+                    accessory: Accessory::Switch { on: s.chat_view },
+                    select: Some(Act::ChatView(!s.chat_view)),
+                    ..Row::new("Chat View", Kind::Plain)
+                }],
+            },
         ],
         Page::Font => vec![
             Section {
@@ -420,6 +434,7 @@ pub fn carry_out(act: &Act, s: &mut State) -> Option<String> {
     match act {
         Act::PickFont(family) => s.mobile_font(Some(family.clone())),
         Act::FinishedNotifications(on) => s.mobile_finished_notifications(*on),
+        Act::ChatView(on) => s.mobile_chat_view(*on),
         Act::CopyKey => return Some(s.mobile()?.key.public.clone()),
         Act::CopySetup => return Some(s.mobile()?.key.authorize.clone()),
         Act::Connect(name) => {
@@ -531,6 +546,7 @@ mod tests {
             size: 12.5,
             fonts: vec!["Operator Mono".into(), "SF Mono".into()],
             finished_notifications: true,
+            chat_view: false,
             machines: vec![
                 MachineRow {
                     name: "MacBook".into(),
@@ -574,7 +590,8 @@ mod tests {
                 vec!["Font", "Font Size"],
                 vec!["Agent Finished"],
                 vec!["Machines"],
-                vec!["Logs"]
+                vec!["Logs"],
+                vec!["Chat View"]
             ]
         );
         assert_eq!(page[0].rows[0].kind, Kind::Value("SF Mono".into()));
@@ -611,6 +628,28 @@ mod tests {
             assert_eq!(start().config.settings.finished_notifications, !on);
         }
         assert_eq!(switch(&state).0, Accessory::Switch { on: true });
+    }
+
+    #[test]
+    fn the_chat_view_is_off_until_its_switch_turns_it_on() {
+        use herdr_frontend::mobile::Device;
+
+        let folder = Folder::new("chat-view");
+        let start = || {
+            let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
+            Session::start(boot).2
+        };
+        let mut state = start();
+        assert!(!state.model.chats());
+        for on in [true, false] {
+            let page = sections(&Page::Settings, &state.mobile_settings().unwrap(), &log());
+            let row = &page.last().unwrap().rows[0];
+            assert_eq!(row.accessory, Accessory::Switch { on: !on });
+            assert_eq!(row.select, Some(Act::ChatView(on)));
+            carry_out(&Act::ChatView(on), &mut state);
+            assert_eq!(state.model.chats(), on);
+            assert_eq!(start().model.chats(), on, "kept");
+        }
     }
 
     #[test]

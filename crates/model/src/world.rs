@@ -50,7 +50,7 @@ pub struct World {
 }
 
 /// A terminal by the core it runs on, the same whichever core shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Place {
     pub core: String,
     pub terminal: String,

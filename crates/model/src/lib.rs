@@ -2,6 +2,7 @@ pub mod action;
 mod actions;
 pub mod agents;
 mod carry;
+pub mod chat;
 pub mod checkouts;
 pub mod control;
 pub mod dead_spaces;

@@ -48,6 +48,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("shell-questions-none", shell_questions_none),
     ("shell-questions-copy", shell_questions_copy),
     ("shell-picture", shell_picture),
+    ("mobile-chat", mobile_chat),
+    ("mobile-chat-group", mobile_chat_group),
+    ("mobile-chat-live", mobile_chat_live),
     ("shell-update", shell_update),
     ("shell-palette", shell_palette),
     ("shell-palette-typed", shell_palette_typed),
@@ -349,6 +352,75 @@ fn shell_picture(s: &mut State) {
     s.settle();
     let chart = fixtures::chart(1600, 1000, [122, 162, 247]);
     fixtures::open_pictures(&fake, &address, "n1", 0, &[("/tmp/chart.png", chart)]);
+    s.settle();
+}
+
+fn mobile_chat_fake(s: &mut State) -> (Fake, model::chat::Key) {
+    use crate::mobile::{AppKey, Device, Machines, Mobile};
+    let mut config = s.config.clone();
+    config.settings.chat_view = true;
+    config.settings.zoom = 1.0;
+    s.configure(config);
+    let mut machines = Machines::default();
+    let _ = machines.add("MacBook", "eli@macbook");
+    machines.last = Some("MacBook".into());
+    s.set_mobile(Mobile::new(Device::Phone, machines, AppKey::default()));
+    s.sidebar.hidden = true;
+    let fake = fixtures::chat_core();
+    s.connect(Box::new(fake.clone()));
+    s.settle();
+    let first = serde_json::json!({
+        "a": null, "h": "21", "i": fixtures::chat_items(), "t": {"v": "1", "now": 0},
+    });
+    fake.feed_says("new?n=5", crate::link::packed(&first));
+    s.settle();
+    let key = s.model.chat_offered("t1").expect("a chat");
+    (fake, key)
+}
+
+fn mobile_chat(s: &mut State) {
+    mobile_chat_fake(s);
+}
+
+fn mobile_chat_group(s: &mut State) {
+    let (fake, key) = mobile_chat_fake(s);
+    let open = model::chat::Event::Group(key, "17.0".into());
+    s.step(0.0, model::Event::Chat(open));
+    s.settle();
+    let call = |id: &str, tool: &str, text: &str, output: &str| serde_json::json!({"d": id, "k": "t", "t": tool, "x": text, "o": output});
+    let mut edit = call(
+        "17.1",
+        "edit",
+        "src/tide/parse.ts",
+        "- const at = new Date(row.time)\n+ const at = fromStandardTime(row.time, station.zone)",
+    );
+    edit["df"] = 1.into();
+    let rows = serde_json::json!({"r": [
+        call("17.0", "read", "src/tide/parse.ts", ""),
+        edit,
+        call("17.2", "read", "src/chart/colors.ts", ""),
+        call("17.3", "edit", "src/chart/colors.ts", ""),
+        call("17.4", "bash", "npm test", "48 passed\n0 failed"),
+        call("17.5", "bash", "npm run shot -- --dark", ""),
+    ]});
+    fake.feed_says("open?", crate::link::packed(&rows));
+    s.settle();
+}
+
+fn mobile_chat_live(s: &mut State) {
+    let (fake, _) = mobile_chat_fake(s);
+    let text = "The widget had its own copy of the parser, so the fix never reached it. I’ve moved both to one file, and the widget now shows";
+    let live = serde_json::json!({
+        "h": "31",
+        "a": "21.0",
+        "i": [
+            {"d": "30", "k": "u", "x": "Good. Fix the widget too."},
+            {"d": "31.0", "k": "g", "r": 3, "e": 1},
+        ],
+        "l": {"m": "9", "p": [{"b": 0, "o": 0, "n": model::chat::conversation::units(text), "x": text}]},
+        "t": {"v": "2", "now": 108_000, "w": 0},
+    });
+    fake.feed_says("new?h=21", crate::link::packed(&live));
     s.settle();
 }
 

@@ -673,7 +673,7 @@ impl State {
             return false;
         }
         let mut changed = false;
-        for address in self.model.visible_terminals() {
+        for address in self.model.terminals_on_screen() {
             let around = self.around(&address);
             let Some(viewer) = self.viewers.get_mut(&address) else {
                 continue;

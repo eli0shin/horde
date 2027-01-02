@@ -68,6 +68,20 @@ impl Home {
         self.saver.save(self.state.join(name), text);
     }
 
+    /// As [`Home::save`], with what makes the file run off this thread too.
+    pub fn save_with(&self, name: &str, make: impl FnOnce() -> Vec<u8> + Send + 'static) {
+        self.saver.save_with(self.state.join(name), Box::new(make));
+    }
+
+    pub fn read_bytes(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.state.join(name)).ok()
+    }
+
+    /// Removes a file, or a folder with all that's in it, after what was saved before.
+    pub fn remove(&self, name: &str) {
+        self.saver.remove(self.state.join(name));
+    }
+
     pub fn save_now(&self, name: &str, text: String) {
         self.saver.save_now(self.state.join(name), text);
     }
@@ -157,23 +171,48 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::remove_file(from)
 }
 
+enum Job {
+    Write(PathBuf, u64, Make),
+    Remove(PathBuf),
+}
+
+type Make = Box<dyn FnOnce() -> Vec<u8> + Send>;
+
 #[derive(Clone)]
 struct Saver {
-    queue: Sender<(PathBuf, u64, String)>,
+    queue: Sender<Job>,
     next: Arc<AtomicU64>,
     written: Arc<Mutex<HashMap<PathBuf, u64>>>,
 }
 
 impl Saver {
     fn start() -> Saver {
-        let (queue, inbox) = mpsc::channel::<(PathBuf, u64, String)>();
+        let (queue, inbox) = mpsc::channel::<Job>();
         let written = Arc::new(Mutex::new(HashMap::new()));
         let shared = written.clone();
         std::thread::Builder::new()
             .name("horde-saver".into())
             .spawn(move || {
-                for (path, version, text) in inbox {
-                    write(&shared, &path, version, &text);
+                while let Ok(first) = inbox.recv() {
+                    let jobs: Vec<Job> = std::iter::once(first).chain(inbox.try_iter()).collect();
+                    let mut newest: HashMap<PathBuf, u64> = HashMap::new();
+                    for job in &jobs {
+                        if let Job::Write(path, version, _) = job {
+                            newest.insert(path.clone(), *version);
+                        }
+                    }
+                    for job in jobs {
+                        match job {
+                            Job::Write(path, version, make) if newest[&path] == version => {
+                                write(&shared, &path, version, &make());
+                            }
+                            Job::Write(..) => {}
+                            Job::Remove(path) => {
+                                let _ = std::fs::remove_file(&path)
+                                    .or_else(|_| std::fs::remove_dir_all(&path));
+                            }
+                        }
+                    }
                 }
             })
             .expect("spawning the saver thread");
@@ -189,29 +228,37 @@ impl Saver {
     }
 
     fn save(&self, path: PathBuf, text: String) {
+        self.save_with(path, Box::new(move || text.into_bytes()));
+    }
+
+    fn save_with(&self, path: PathBuf, make: Make) {
         let version = self.version();
-        let _ = self.queue.send((path, version, text));
+        let _ = self.queue.send(Job::Write(path, version, make));
+    }
+
+    fn remove(&self, path: PathBuf) {
+        let _ = self.queue.send(Job::Remove(path));
     }
 
     fn save_now(&self, path: PathBuf, text: String) {
         let version = self.version();
-        write(&self.written, &path, version, &text);
+        write(&self.written, &path, version, text.as_bytes());
     }
 }
 
-fn write(written: &Mutex<HashMap<PathBuf, u64>>, path: &Path, version: u64, text: &str) {
+fn write(written: &Mutex<HashMap<PathBuf, u64>>, path: &Path, version: u64, bytes: &[u8]) {
     let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
     if written.get(path).is_some_and(|&w| w >= version) {
         return;
     }
-    if let Err(error) = write_whole(path, text) {
+    if let Err(error) = write_whole(path, bytes) {
         eprintln!("horde: couldn't save {}: {error}", path.display());
         return;
     }
     written.insert(path.to_owned(), version);
 }
 
-fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let target = match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path)?,
         _ => path.to_owned(),
@@ -222,7 +269,7 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
-    std::fs::write(&tmp, text)?;
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
 }
 
@@ -249,7 +296,7 @@ mod tests {
 
         let stale = home.saver.version();
         home.save_now(VIEW, "two".into());
-        write(&home.saver.written, &dir.join(VIEW), stale, "stale");
+        write(&home.saver.written, &dir.join(VIEW), stale, b"stale");
         assert_eq!(home.read(VIEW).as_deref(), Some("two"));
 
         home.save(WINDOW, "{}".into());

@@ -3,6 +3,7 @@ mod support;
 
 mod agents;
 mod attention;
+mod chat;
 mod checkouts;
 mod control;
 mod dead_spaces;

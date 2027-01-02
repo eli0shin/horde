@@ -162,7 +162,8 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
             }
         })
         .collect();
-    let empty = list.empty.map(|why| {
+    let saved = super::chat::away(s);
+    let empty = list.empty.filter(|_| saved.is_empty()).map(|why| {
         text(why.message())
             .key("agents-empty")
             .font(s.ui_font(12.0, 400.0))
@@ -188,6 +189,7 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
                 .scroll(rune::ScrollSpec::default())
                 .children(waiting)
                 .children(empty)
+                .children(saved)
                 .children(rows),
             "ag-list",
             Axis::Y,

@@ -45,6 +45,7 @@ use crate::view::top_bar::TopBar;
 use crate::window::Keeper;
 use crate::{chord, keys};
 
+pub mod chat;
 mod guess;
 mod mobile;
 pub mod pictures;
@@ -268,6 +269,23 @@ impl Viewer {
         self.taken.clear();
         self.told_facts = None;
         self.focus_sent = false;
+    }
+
+    /// Leaves the terminal on its own account, to attach again when it's shown.
+    fn let_go(&mut self, link: &mut dyn Link) {
+        if matches!(self.attach, Attach::Attaching | Attach::Attached) {
+            if self.focus_sent && self.attach == Attach::Attached {
+                link.send(&self.address, Out::Focus(false));
+            }
+            link.detach(&self.address);
+            self.want();
+        }
+        self.retry_at = 0.0;
+        self.focus_sent = false;
+        self.told_grid = None;
+        self.told_facts = None;
+        self.taken.clear();
+        self.sized = false;
     }
 
     fn want(&mut self) {
@@ -549,6 +567,7 @@ pub struct State {
     pub toasts: Toasts,
     sends: send::Sends,
     pub viewer: pictures::Viewer,
+    pub(crate) chats: chat::Chats,
     pub updates: Updates,
     keys: Option<Watcher>,
     keys_read: Option<String>,
@@ -683,6 +702,7 @@ impl State {
             dragged_from: None,
             for_jump: false,
         };
+        let chats = chat::Chats::new(crate::chats::Store::new(home.clone()));
         let mut s = State {
             model,
             link,
@@ -748,6 +768,7 @@ impl State {
             toasts,
             sends: Default::default(),
             viewer: Default::default(),
+            chats,
             updates: Updates::default(),
             keys: None,
             keys_read,
@@ -927,6 +948,7 @@ impl State {
             self.theme = config.theme.terminal();
             self.look = config.theme.look(s.minimum_contrast);
             self.chrome = config.theme.chrome();
+            self.chats.looks += 1;
             for viewer in self.viewers.values() {
                 viewer.terminal.set_theme(self.theme.clone());
             }
@@ -937,6 +959,7 @@ impl State {
             p.shell || p.agent
         }));
         self.config = config;
+        self.offer_chats();
     }
 
     pub fn ui_font(&self, size: f32, weight: f32) -> TextStyle {
@@ -1731,6 +1754,7 @@ impl State {
                 query,
             } => self.picked(popup, how, cursor, query),
             Effect::Alert(raise) => self.alert(&raise),
+            Effect::Chat(told) => self.chat_told(told),
         }
     }
 
@@ -1980,6 +2004,8 @@ impl State {
             Some(Focus::None) | None => {}
         }
         self.apply_picture_zoom(tx);
+        self.load_chat_font(tx);
+        self.hold_chat(tx);
         if let Some(key) = self.ui.focus_key.take() {
             tx.focus_when_shown(key, false);
         }
@@ -2120,6 +2146,7 @@ impl State {
                 self.hear(now, item);
             }
         }
+        self.show_chats();
         changed |= self.rebar();
         changed |= self.keep_viewers();
         changed |= self.fit(now);
@@ -2520,7 +2547,7 @@ impl State {
             let cell = self.face(self.scale).metrics.cell_size();
             let in_front = self.window_active || self.returning;
             let on_screen = self.mobile.is_some().then(|| {
-                let shown = self.model.visible_terminals().into_iter();
+                let shown = self.model.terminals_on_screen().into_iter();
                 let grids = shown.map(|a| {
                     let rect = self.rect_of(&a).filter(|_| in_front);
                     let grid = rect.map(|rect| self.grid_for(rect));
@@ -2570,7 +2597,8 @@ impl State {
         if self.mobile.is_none() {
             return;
         }
-        let shown = self.model.visible_terminals();
+        self.leave_to_chats();
+        let shown = self.model.terminals_on_screen();
         let display = self.display();
         for (address, viewer) in &mut self.viewers {
             // Pi's answer is output too.
@@ -2748,7 +2776,7 @@ impl State {
 
         let mut shown: Vec<(String, GridSize)> = self
             .model
-            .visible_terminals()
+            .terminals_on_screen()
             .into_iter()
             .filter_map(|a| {
                 let grid = self.grid_for(self.rect_of(&a)?);
@@ -2877,7 +2905,7 @@ impl State {
     }
 
     fn drain_terminals(&mut self) -> bool {
-        let shown: Vec<String> = self.model.visible_terminals();
+        let shown: Vec<String> = self.model.terminals_on_screen();
         let mut changed = false;
         let mut links = Vec::new();
         let mut tapped = Vec::new();
@@ -3305,7 +3333,10 @@ impl State {
         if pane == PEEK {
             self.model.peeked().map(str::to_owned)
         } else {
-            self.model.world().address_of(pane).map(str::to_owned)
+            let address = self.model.world().address_of(pane)?;
+            // What's typed or pasted over a chat isn't for the terminal behind it.
+            let chat = self.model.chat_shown(address).is_some();
+            (!chat).then(|| address.to_owned())
         }
     }
 

@@ -60,7 +60,10 @@ pub fn swipes(s: &State, el: El) -> El {
     // A selection's handle is cut off at the terminal's edge, and a finger meant for it can land
     // just outside.
     let free = |mobile: &Mobile| {
-        mobile.selection.is_none() && s.sidebar.shown().is_none() && s.model.pictures().is_none()
+        mobile.selection.is_none()
+            && !s.chat_selecting()
+            && s.sidebar.shown().is_none()
+            && s.model.pictures().is_none()
     };
     if !s.mobile().is_some_and(free) {
         return el;

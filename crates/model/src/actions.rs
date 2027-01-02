@@ -1022,8 +1022,7 @@ impl Model {
         let done = closed && behind.on_file;
         let key = behind.key.clone();
         let asker = behind.address.clone();
-        if self.mode != Mode::Normal || !(done || self.keyboard_terminal() == Some(asker.as_str()))
-        {
+        if self.mode != Mode::Normal || !(done || self.front_terminal() == Some(asker.as_str())) {
             return;
         }
         self.question_behind = None;

@@ -15,6 +15,18 @@ const SF_MONO: &[&str] = &[
     "/System/Library/Fonts/Core/SFUIMonoItalic.ttf",
 ];
 
+/// The font the system's own apps use, where its file is known.
+pub fn system_sans() -> Option<Vec<u8>> {
+    let path = if cfg!(target_os = "ios") {
+        "/System/Library/Fonts/Core/SFUI.ttf"
+    } else if cfg!(target_os = "android") {
+        "/system/fonts/Roboto-Regular.ttf"
+    } else {
+        return None;
+    };
+    std::fs::read(path).ok()
+}
+
 pub const SF_MONO_NAME: &str = "SF Mono";
 
 pub const DEFAULT_NAME: &str = if cfg!(target_os = "android") {

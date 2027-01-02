@@ -762,3 +762,95 @@ pub fn review_core() -> crate::link::Fake {
     }
     fake
 }
+
+pub const CHAT_SESSION: &str = "019b7c1e-52aa-7c31-9d0e-3b1f6a2c8e47";
+
+/// A Pi session that can be read as a chat, and a shell beside it.
+pub fn chat_core() -> crate::link::Fake {
+    let one = |tab_id: &str, name: &str, pane_id: &str, address: &str| {
+        tab(
+            tab_id,
+            name,
+            split(tab_id, "row", vec![pane(pane_id, address)]),
+        )
+    };
+    let doc = serde_json::json!({"spaces": [
+        {"id": "sp-1", "name": "tides", "folder": "/tmp", "tabs": [
+            one("tb-pi", "", "pn-1", "t1"),
+            one("tb-sh", "server", "pn-2", "t2"),
+        ]},
+    ]});
+    let mut chat = pi(
+        "t1",
+        herdr_proto::StatusState::Idle,
+        "π - Tide chart - tides",
+        serde_json::json!({}),
+    );
+    chat.labels.insert(
+        model::chat::LABEL.into(),
+        format!("1 {CHAT_SESSION} /tmp/pi-chat/4f1c9a02.sock"),
+    );
+    let fake = crate::link::Fake::new(doc, vec![chat, terminal("t2", COLS, ROWS)]);
+    {
+        let mut core = fake.core();
+        core.id = Some("core-tides".into());
+        for t in ["t1", "t2"] {
+            core.screens.insert(t.into(), b"$ ".to_vec());
+        }
+        let small = |id: &str| format!("pic?d={id}&w=332&h=208");
+        for (id, hue) in [("20.0", [122, 162, 247]), ("20.1", [104, 183, 141])] {
+            use base64::Engine;
+            let picture = herdr_proto::methods::ExecResult {
+                code: Some(0),
+                stdout: base64::engine::general_purpose::STANDARD.encode(chart(332, 208, hue)),
+                ..Default::default()
+            };
+            core.feed.insert(small(id), Ok(picture));
+        }
+    }
+    fake
+}
+
+/// The conversation in `chat_core`'s session.
+pub fn chat_items() -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let said = |id: &str, kind: &str, text: &str| json!({"d": id, "k": kind, "x": text});
+    vec![
+        said(
+            "10",
+            "u",
+            "I want to open the tide chart on my phone. What’s the simplest way?",
+        ),
+        json!({"d": "11.0", "k": "g", "c": 6, "r": 3, "e": 2}),
+        said(
+            "12.0",
+            "a",
+            "It’s a web page you can add to the home screen now. It opens full screen and keeps the last chart for when you have no signal.\n\nOpen `tides.local:4000` on the phone, then Share, then Add to Home Screen.",
+        ),
+        said(
+            "13",
+            "u",
+            "The tide chart is an hour early since the clocks changed. Can you find out why?",
+        ),
+        json!({"d": "14.0", "k": "g", "c": 2, "r": 5}),
+        said(
+            "15.0",
+            "a",
+            "**Found it.** The station sends its times in standard time all year, and `parse.ts` reads them as local time. In summer that puts every tide an hour early.\n\nI can convert the times as they come in, or store the zone with each one. I’d convert them: it’s one line, and nothing else has to change.",
+        ),
+        said(
+            "16",
+            "u",
+            "Convert them. Also make the chart readable in the dark, and show me both.",
+        ),
+        json!({"d": "17.0", "k": "g", "c": 2, "r": 2, "e": 2, "p": [
+            {"d": "20.0", "w": 1600, "h": 1000},
+            {"d": "20.1", "w": 1600, "h": 1000},
+        ]}),
+        said(
+            "21.0",
+            "a",
+            "**Both are done.** All 48 tests pass.\n\n- The next high tide at Harbor Point is **7:42**, the same as the station’s own table.\n- The dark chart follows the phone’s setting.\n- The home screen widget still shows the old times. It has its own copy of the parser.",
+        ),
+    ]
+}

@@ -34,6 +34,7 @@ hand (`docs/cli.md` "migrate"):
 | `zoom.json` | The zoom the zoom keys set ([Zoom keys](#zoom-keys)) |
 | `window.json` | The window's position and size, saved when it closes (macOS; on Linux the compositor places the window) |
 | `view.json` | This screen's view: the space shown, each space's tab and pane, recents, seen attention |
+| `chats/` | The Pi sessions read as chats, on a phone or tablet (`docs/chat.md`). Safe to delete: they're fetched again |
 | `shared.json` | The sidebar's shared state (`docs/sidebar.md`) |
 | `keys.error` | Why `keys.json` can't be used, while it can't (`docs/keys.md`) |
 | `horde.sock` | The control socket (`docs/cli.md`) |
@@ -92,6 +93,7 @@ the other, except the four `font_style*` keys, which are Ghostty's, and `finishe
 | `pane_scrollbars` | `false` | A scroll thumb at a pane's right edge, as Herdr app draws it: none on the alternate screen or with no scrollback. Dragging the thumb, or pressing beside it, scrolls there. |
 | `copy_on_select` | `true` | Letting go of a mouse selection copies it. |
 | `finished_notifications` | `true` | The "<name> finished" toast when an agent finishes while the person isn't looking (`docs/attention.md`). `false` turns it off; toasts for agents that need the person, questions and errors still show, and the sidebar still marks finished agents. Horde's own key. |
+| `chat_view` | `false` | On iPhone, iPad and Android, Pi sessions whose Pi has the chat extension open as chats (`docs/chat.md`). An experiment. Horde's own key. |
 | `appearance` | `"dark"` | `"dark"`, `"light"` or `"system"`: picks Rune's token set for shadows. |
 | `theme` | `"arctic"` | `arctic`, or the name of a file in `themes/`. |
 | `colors` | `{}` | Theme colors by name over the theme's own (`{"accent": "#ff8800"}`), `#rrggbb` or `#rrggbbaa`. Terminal colors too (`background`, `terminal_foreground`, `cursor`, `selection`, `ansi0`…`ansi15`). |
