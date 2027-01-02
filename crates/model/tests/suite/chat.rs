@@ -1736,3 +1736,48 @@ fn a_session_open_in_two_panes_is_asked_about_once() {
     let (_, exec) = &rig.core.held[0];
     assert!(exec.argv.contains(&"/tmp/again.sock".to_owned()));
 }
+
+/// On `t2`, with the session open in `t1` too.
+fn open_twice() -> Rig {
+    let mut rig = reading();
+    let again = format!("1 {SESSION} /tmp/again.sock");
+    let event = rig.core.label_elsewhere("t2", chat::LABEL, &again);
+    rig.step(event);
+    rig.step(model::Action::ShowTab("tb2".into()));
+    rig
+}
+
+/// The sockets of the messages that are out.
+fn sent_to(rig: &Rig) -> Vec<String> {
+    let held = rig.core.held.iter().map(|(_, e)| &e.argv);
+    let sends = held.filter(|argv| argv.last().is_some_and(|u| u.ends_with("/send")));
+    sends
+        .map(|argv| argv.iter().find(|a| a.ends_with(".sock")).unwrap().clone())
+        .collect()
+}
+
+#[test]
+fn a_message_goes_to_the_terminal_it_was_written_in_and_to_no_other_pi() {
+    let mut rig = open_twice();
+    write(&mut rig, "Hi");
+    assert_eq!(sent_to(&rig), ["/tmp/again.sock"]);
+    rig.step(model::Action::ShowTab("tb1".into()));
+    rig.answer("/send", Err(error(ErrorKind::Unavailable, "")));
+    rig.at(1.0);
+    assert_eq!(sent_to(&rig), ["/tmp/again.sock"], "it may have it");
+}
+
+#[test]
+fn a_message_for_a_pi_thats_gone_goes_to_the_other_with_its_session() {
+    let mut rig = open_twice();
+    write(&mut rig, "Hi");
+    let id = sending(&rig)[0]["n"].clone();
+    rig.answer("/send", exited(7));
+    rig.at(1.0);
+    let first = Feed::parse(LABEL).unwrap().socket;
+    assert_eq!(sent_to(&rig), [first]);
+    assert_eq!(sending(&rig)[0]["n"], id);
+    rig.says("/send", json!({"st": "held"}));
+    rig.at(60.0);
+    assert!(sent_to(&rig).is_empty());
+}

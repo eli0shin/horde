@@ -104,7 +104,7 @@ pub struct Message {
     pub id: String,
     #[serde(flatten)]
     pub draft: Draft,
-    /// The terminal the session was in.
+    /// The terminal the session was in. The message goes to it while it has the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Place>,
     /// The feed may have it: it can't change any more, nor go in as another message.
@@ -455,17 +455,37 @@ impl Model {
         }
     }
 
-    /// The terminal whose Pi has a session open, with its feed.
-    fn terminal_with(&self, key: &Key) -> Option<(String, Feed)> {
+    /// The terminals whose Pi has a session open, with their feeds. The ones on screen come first.
+    fn terminals_with(&self, key: &Key) -> impl Iterator<Item = (String, Feed)> {
         let world = &self.world;
         let reachable = |address: &str| {
             let machine = world.machine(machine_of(address));
             machine.is_some_and(|m| m.reachable())
         };
-        world.live().find_map(|t| {
-            let (own, feed) = self.feed_of(&t.address)?;
-            (own == *key && reachable(&t.address)).then(|| (t.address.clone(), feed))
+        let shown = self.chats_on_screen().into_iter().map(|(a, ..)| a);
+        let all = shown.chain(world.live().map(|t| t.address.clone()));
+        all.filter_map(move |address| {
+            let (own, feed) = self.feed_of(&address)?;
+            (own == *key && reachable(&address)).then_some((address, feed))
         })
+    }
+
+    /// The terminal the next message goes to, with its feed.
+    fn terminal_with(&self, key: &Key) -> Option<(String, Feed)> {
+        let next = self.chats.outboxes.get(key).and_then(Outbox::next);
+        let from = next.and_then(|m| self.world.address_at(m.from.as_ref()?));
+        let own = self
+            .terminals_with(key)
+            .find(|(a, _)| Some(a) == from.as_ref());
+        own.or_else(|| self.terminals_with(key).next())
+    }
+
+    /// Where else the next message could go. Only for when nobody is there to take it: another Pi
+    /// can't tell that the first one has it.
+    fn another_with(&self, key: &Key) -> Option<Place> {
+        let (used, _) = self.terminal_with(key)?;
+        let mut others = self.terminals_with(key).filter(|(a, _)| *a != used);
+        self.world.place_of(&others.next()?.0)
     }
 
     /// Sends what waits, whichever sessions are on screen.
@@ -625,6 +645,8 @@ impl Model {
     ) {
         let now = self.now;
         let answered = self.token();
+        let nobody = matches!(ran, Ok(ran) if ran.code == Some(7));
+        let other = nobody.then(|| self.another_with(key)).flatten();
         let Some(outbox) = self.chats.outboxes.get_mut(key) else {
             return;
         };
@@ -657,6 +679,10 @@ impl Model {
             }
             Err(failure) => failure,
         };
+        if other.is_some() {
+            outbox.messages[at].from = other;
+            saved(fx);
+        }
         if first && feed::never_came(ran) {
             outbox.messages[at].tried = false;
             saved(fx);
