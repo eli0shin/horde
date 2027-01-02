@@ -79,16 +79,26 @@ impl Phone {
         self.frames(3);
     }
 
-    /// Waits until so many conversations are on the device, with where he was.
+    /// Waits until so many conversations are on the device, with where he is.
     fn kept(&self, conversations: usize) {
-        let chats = self.home.join("chats");
-        let there = || {
-            let folders = std::fs::read_dir(&chats).into_iter().flatten().flatten();
+        self.until(|home| {
+            let folders = std::fs::read_dir(home.join("chats")).into_iter();
+            let folders = folders.flatten().flatten();
             let whole = folders.filter(|f| f.path().join("conversation.json").exists());
-            whole.count() >= conversations && self.home.join("view.json").exists()
-        };
+            whole.count() >= conversations
+        });
+        self.view_kept();
+    }
+
+    /// Waits until the device has where he is now, and how each session shows.
+    fn view_kept(&self) {
+        let now = self.rt.state.model.saved_view().to_json();
+        self.until(|home| std::fs::read_to_string(home.join("view.json")).is_ok_and(|t| t == now));
+    }
+
+    fn until(&self, done: impl Fn(&Path) -> bool) {
         for _ in 0..1000 {
-            if there() {
+            if done(&self.home) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -267,13 +277,14 @@ fn the_switch_goes_to_the_terminal_and_back() {
     assert!(element(&phone.rt, "chat-talk").is_none());
     assert_eq!(phone.attaches(), 1);
     assert_eq!(phone.rt.state.viewers["t1"].attach, Attach::Attached);
+    phone.view_kept();
     phone.tap("chat-switch-chat");
     assert!(element(&phone.rt, "chat-talk").is_some());
     assert_eq!(phone.fake.core().detached, ["t1"]);
     assert_ne!(phone.rt.state.viewers["t1"].attach, Attach::Attached);
+    phone.view_kept();
     phone.tap("chat-switch-terminal");
-    phone.rt.state.settle();
-    std::thread::sleep(Duration::from_millis(50));
+    phone.view_kept();
     let fake = fixtures::chat_core();
     let again = launch(&phone.home, Some(fake.clone()), true);
     assert!(element(&again, "chat-talk").is_none(), "it's remembered");
@@ -451,6 +462,12 @@ fn what_was_read_shows_at_the_next_launch_before_anything_connects() {
     let mut phone = Phone::reading("offline");
     phone.frames(2);
     phone.kept(1);
+    phone.until(|home| {
+        let folders = std::fs::read_dir(home.join("chats")).unwrap().flatten();
+        let mut inside = folders.filter_map(|f| std::fs::read_dir(f.path()).ok());
+        let whole = |f: &std::fs::DirEntry| f.path().extension().is_none_or(|e| e != "tmp");
+        inside.any(|files| files.flatten().filter(whole).count() == 3)
+    });
     let rt = launch(&phone.home, None, true);
     let shown = texts(&rt);
     assert!(
