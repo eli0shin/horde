@@ -1565,6 +1565,12 @@ fn a_lost_answer_is_asked_for_again_and_a_pi_thats_gone_isnt() {
     assert!(rig.told().is_empty());
     rig.at(1.0);
     recall(&mut rig);
+    rig.answer("new?h=5", refused("broken"));
+    rig.told();
+    rig.at(2.9);
+    assert!(rig.told().is_empty(), "not yet");
+    rig.at(3.0);
+    recall(&mut rig);
     rig.step(Event::Lost);
     back(&mut rig);
     recall(&mut rig);
@@ -1652,4 +1658,52 @@ fn nothing_is_caught_up_before_its_known_whats_on_screen() {
     assert!(m.chat_offered("t2").is_some() && m.shown_tab().is_none());
     let recalls = |e: &Effect| matches!(e, Effect::Chat(Told::Recall(_)));
     assert!(!effects.list.iter().any(recalls));
+}
+
+#[test]
+fn beside_the_focused_chat_another_is_read_without_a_request_that_waits() {
+    let mut rig = Rig::opened();
+    rig.says("new", json!({"a": null, "h": "1", "i": []}));
+    rig.told();
+    let both = tab("tb1", vec![pane("p1", "t1"), pane("p2", "t2")]);
+    let both = doc(vec![space("sp1", vec![both])]);
+    let event = rig.core.write_elsewhere(None, both);
+    rig.step(event);
+    let event = rig
+        .core
+        .label_elsewhere("t2", chat::LABEL, "1 two /tmp/two.sock");
+    rig.step(event);
+    rig.hear(chat::Event::Saved(session("two"), read_before("5")));
+    assert_eq!(rig.asked(), [WAITING, "new?h=5"]);
+    rig.says("new?h=5", json!({}));
+    rig.at(100.0);
+    assert_eq!(rig.asked(), [WAITING], "its Pi rests");
+
+    let event = rig.core.report("t2", StatusState::Working, 1);
+    rig.step(event);
+    assert_eq!(rig.asked(), [WAITING, "new?h=5"]);
+    rig.says("new?h=5", json!({}));
+    assert_eq!(rig.asked(), [WAITING]);
+    assert!(rig.rest.contains(&Effect::WakeAt(102.0)));
+    rig.at(101.9);
+    assert_eq!(rig.asked(), [WAITING]);
+    rig.at(102.0);
+    assert_eq!(rig.asked(), [WAITING, "new?h=5"], "while it works");
+    rig.says("new?h=5", json!({}));
+    let event = rig.core.report("t2", StatusState::Idle, 1);
+    rig.step(event);
+    assert_eq!(rig.asked(), [WAITING, "new?h=5"], "it finished");
+    rig.answer("new?h=5", refused("broken"));
+    assert_eq!(rig.asked(), [WAITING]);
+    rig.at(103.0);
+    assert_eq!(rig.asked(), [WAITING, "new?h=5"], "asked again");
+    rig.says("new?h=5", json!({}));
+    rig.at(200.0);
+    assert_eq!(rig.asked(), [WAITING]);
+
+    rig.step(model::Action::FocusPane("p2".into()));
+    assert_eq!(rig.asked(), [WAITING, "new?h=5&wait=25"]);
+    rig.at(225.0);
+    rig.says("new?h=1", json!({}));
+    assert_eq!(rig.asked(), ["new?h=5&wait=25"], "one waits");
 }

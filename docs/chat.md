@@ -69,9 +69,12 @@ Drafts, messages that haven't gone and their files are in `chats/` too, and only
 ## How it's fetched
 
 Horde asks the extension through herdr-core's `machine.exec`, which runs `curl` against the
-extension's socket on Pi's machine. One request waits for news of the session on screen. Nothing is
-asked while the phone's Horde is in the background. A desktop's goes on behind other windows, where it
-may still be seen.
+extension's socket on Pi's machine. One request waits for news of the session on screen. With several
+side by side it's the focused one's, as herdr-core runs at most 16 commands at once. The others are
+asked about when they change, and every 2 seconds while their Pi works.
+
+Nothing is asked while the phone's Horde is in the background. A desktop's goes on behind other
+windows, where it may still be seen.
 
 When another session finishes a turn, what it said is fetched and saved, so it's there when the
 session is opened. That's only for sessions read on this device before, and not for one left on its

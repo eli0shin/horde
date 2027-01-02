@@ -153,14 +153,15 @@ impl Model {
         let now = self.now;
         let quiet = &mut self.chats.quiet;
         match feed::answer::<feed::New>(ran) {
-            Err(Failure::Lost) => {
+            // A Pi that's gone says so until its label changes.
+            Ok(_) | Err(Failure::NoFeed) => quiet.done(),
+            Err(Failure::Refused(no)) if matches!(no.name.as_str(), "bad" | "call") => quiet.done(),
+            Err(Failure::NoChat) => quiet.doing = None,
+            Err(Failure::Lost | Failure::Refused(_)) => {
                 if let Some(doing) = quiet.doing.take() {
                     quiet.again.failed(doing.address, now);
                 }
             }
-            Err(Failure::NoChat) => quiet.doing = None,
-            // A Pi that's gone says so until its label changes.
-            Ok(_) | Err(Failure::NoFeed | Failure::Refused(_)) => quiet.done(),
         }
         if let Some(chat) = self.chats.reads.get_mut(key) {
             // Opened, it asks at once.

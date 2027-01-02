@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use herdr_proto::methods::ExecResult;
-use herdr_proto::{RpcError, StatusState};
+use herdr_proto::{RpcError, StatusState, Terminal};
 use herdr_shared::machine_of;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,16 @@ const KEPT: usize = 8;
 const PICTURES_AT_ONCE: usize = 2;
 /// An empty answer to a request that waits comes no sooner, unless something is wrong.
 const SOON: f64 = 1.0;
+/// Between looks at a chat beside the focused one while its Pi works.
+const LOOK: f64 = 2.0;
+
+/// How a terminal's Pi stood: its state, since when, and its turn.
+type Stood = (Option<StatusState>, Option<u64>, u64);
+
+fn stood(terminal: &Terminal) -> Stood {
+    let state = terminal.status.as_ref().map(|s| s.state.clone());
+    (state, terminal.status_ms, terminal.turn)
+}
 
 /// A session by the core it runs on, the same whichever core shows it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -185,6 +195,8 @@ pub struct Chat {
     status_ms: u64,
     flying: BTreeMap<Ask, (Token, f64)>,
     again: Again<Ask>,
+    /// When its news was asked for last, and how its Pi stood then.
+    looked: Option<(Stood, f64)>,
     /// What the feed said makes no sense.
     stopped: BTreeSet<Ask>,
     /// Older messages were asked for by one that's no longer there.
@@ -254,6 +266,7 @@ impl Chat {
             }
         }
         self.again.now();
+        self.looked = None;
         self.astray = false;
     }
 
@@ -270,7 +283,20 @@ impl Chat {
         !self.flying.contains_key(ask) && !self.stopped.contains(ask) && self.again.due(ask, now)
     }
 
-    fn wants(&self, now: f64) -> Vec<(Ask, Call)> {
+    /// When to look for news without a request that waits for it.
+    fn look_at(&self, stood: &Stood) -> Option<f64> {
+        let Some((then, at)) = &self.looked else {
+            return Some(0.0);
+        };
+        if then != stood {
+            return Some(0.0);
+        }
+        let works = stood.0 == Some(StatusState::Working)
+            || self.status().is_some_and(|s| s.working.is_some());
+        works.then_some(at + LOOK)
+    }
+
+    fn wants(&self, now: f64, waits: bool, stood: &Stood) -> Vec<(Ask, Call)> {
         let mut wants = Vec::new();
         if !self.loaded {
             return wants;
@@ -282,9 +308,11 @@ impl Chat {
             live,
             status,
             most: (!started).then_some(FIRST),
-            wait: if started { feed::WAIT } else { 0 },
+            wait: if started && waits { feed::WAIT } else { 0 },
         };
-        wants.push((Ask::New, new));
+        if !started || waits || self.look_at(stood).is_some_and(|at| at <= now) {
+            wants.push((Ask::New, new));
+        }
         if started
             && !self.astray
             && let Some((before, after)) = self.conversation.hole()
@@ -624,18 +652,25 @@ impl Model {
             self.wake_chats(wake, fx);
             return;
         }
+        let waiting = self.waiting_chat(&shown, &away);
         for (address, key, feed) in &shown {
             if away.contains(&machine_of(address).map(str::to_owned)) {
                 continue;
             }
             let now = self.now;
+            let stood = self.world.terminal(address).map(stood).unwrap_or_default();
             let Some(chat) = self.chats.reads.get_mut(key) else {
                 continue;
             };
             chat.follow(feed);
-            let wants = chat.wants(now);
+            let waits = waiting.as_ref() == Some(key);
+            let wants = chat.wants(now, waits, &stood);
+            if wants.iter().any(|(ask, _)| *ask == Ask::New) {
+                chat.looked = Some((stood.clone(), now));
+            }
+            let look = chat.look_at(&stood).filter(|at| !waits && *at > now);
             let next = chat.again.next(now);
-            wake = wake.into_iter().chain(next).reduce(f64::min);
+            wake = wake.into_iter().chain(next).chain(look).reduce(f64::min);
             for (ask, call) in wants {
                 self.ask_chat(key, address, feed, ask, &call, fx);
             }
@@ -643,6 +678,18 @@ impl Model {
         let quiet = self.settle_quiet(&shown, fx);
         wake = wake.into_iter().chain(quiet).reduce(f64::min);
         self.wake_chats(wake, fx);
+    }
+
+    /// The one chat whose request may wait, as herdr-core runs few commands at once for everyone.
+    fn waiting_chat(&self, shown: &[(String, Key, Feed)], away: &[MachineKey]) -> Option<Key> {
+        let focused = self.focused_terminal();
+        let near = |a: &str| !away.contains(&machine_of(a).map(str::to_owned));
+        let mut chats = shown.iter().filter(|(a, ..)| near(a));
+        let chat = chats
+            .clone()
+            .find(|(a, ..)| Some(a.as_str()) == focused)
+            .or_else(|| chats.next());
+        chat.map(|(_, key, _)| key.clone())
     }
 
     fn wake_chats(&mut self, wake: Option<f64>, fx: &mut Effects) {
@@ -921,6 +968,9 @@ impl Model {
             && let Some(group) = chat.groups.get_mut(id)
         {
             group.want.get_or_insert(from);
+        }
+        if ask == Ask::New {
+            chat.looked = None;
         }
         chat.again.failed(ask, now);
     }
