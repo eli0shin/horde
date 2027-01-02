@@ -90,11 +90,23 @@ impl Store {
         serde_json::from_str(&text).ok()
     }
 
-    pub fn save(&self, known: Known, saved: &Conversation) {
+    /// Reads a conversation off this thread.
+    pub fn recall(&self, key: Key, read: impl FnOnce(Key, Option<Conversation>) + Send + 'static) {
+        let store = self.clone();
+        let recall = move || {
+            let saved = store.read(&key);
+            read(key, saved);
+        };
+        let thread = std::thread::Builder::new().name("horde-chats".into());
+        if let Err(error) = thread.spawn(recall) {
+            eprintln!("horde: couldn't read a chat: {error}");
+        }
+    }
+
+    pub fn save(&self, known: Known, saved: Conversation) {
         let Some(home) = &self.home else {
             return;
         };
-        let saved = saved.clone();
         home.save_with(&conversation(&known.key), move || {
             serde_json::to_vec(&saved).expect("a conversation always serializes")
         });
@@ -241,7 +253,7 @@ mod tests {
             serde_json::from_str(r#"{"items":[{"hole":1},{"d":"1.0","k":"a","x":"Hé"}],"h":"1"}"#)
                 .unwrap();
         let one = known("s 1", "t1");
-        store.save(one.clone(), &saved);
+        store.save(one.clone(), saved.clone());
         let copy = Copy {
             id: "1.0".into(),
             size: (498, 312),
@@ -292,10 +304,10 @@ mod tests {
         let (store, dir) = store("order");
         let saved = Conversation::default();
         for i in 0..120 {
-            store.save(known(&format!("s{i}"), "t1"), &saved);
+            store.save(known(&format!("s{i}"), "t1"), saved.clone());
         }
         store.read_last(&known("s3", "t1").key);
-        store.save(known("s5", "t2"), &saved);
+        store.save(known("s5", "t2"), saved);
         store.read_last(&known("other", "t1").key);
         let all = store.known();
         assert_eq!(all.len(), 120);

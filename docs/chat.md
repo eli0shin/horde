@@ -1,9 +1,9 @@
 # A Pi session as a chat
 
-An experiment on iPhone, iPad and Android (map 218, tickets 223 and 224): a Pi session shown as
-messages instead of its terminal. It's off until Chat View is turned on in Settings, or `chat_view` is
-`true` in `settings.json` (`docs/settings.md`). The design is Eli's mockups (map 218, D3 and D5).
-The desktop's is ticket 226.
+An experiment (map 218, tickets 223, 224 and 226): a Pi session shown as messages instead of its
+terminal. It's off until Chat View is turned on in the phone's Settings, or `chat_view` is `true` in
+`settings.json` (`docs/settings.md`), which is the way on a desktop. The design is Eli's mockups
+(map 218, D3 and D5).
 
 ## When a session can be a chat
 
@@ -32,6 +32,10 @@ typed or pasted goes in the message box, never to the terminal.
 Holding a word selects it, with handles to drag and a menu to copy. Links open as they do in the
 questions popup.
 
+On a desktop the messages are a column in the middle of the pane. The mouse selects text across
+messages, and it's copied as in a terminal: on selecting it (`copy_on_select`), or with the copy key.
+A right click opens the pane's menu.
+
 ## Sending
 
 - **Return** on the on-screen keyboard starts a new line, and the arrow sends. A hardware keyboard's
@@ -47,6 +51,9 @@ questions popup.
 - **Photos and files** come from the plus and the key bar's share and paste keys. They go to Pi's
   machine when the message does, as files sent to a terminal do (`docs/send-files.md`), and the
   message starts with their paths.
+- **On a desktop** the message box has the keyboard whenever the chat is in use, and a click in the
+  messages leaves it there. The plus opens the system's file dialog, and files can be dropped on the
+  chat or pasted. A file already on Pi's machine isn't copied: the message has its own path.
 - A draft stays with its session, its files too.
 
 ## What stays on the device
@@ -63,11 +70,18 @@ Drafts, messages that haven't gone and their files are in `chats/` too, and only
 
 Horde asks the extension through herdr-core's `machine.exec`, which runs `curl` against the
 extension's socket on Pi's machine. One request waits for news of the session on screen. Nothing is
-asked while Horde is in the background or shows the terminal.
+asked while the phone's Horde is in the background. A desktop's goes on behind other windows, where it
+may still be seen.
+
+When another session finishes a turn, what it said is fetched and saved, so it's there when the
+session is opened. That's only for sessions read on this device before, and not for one left on its
+terminal. They go one at a time, after what the session on screen waits for. Turns that ended without
+a connection are caught up once it's back.
 
 ## Testing
 
 `crates/model/tests/chat/protocol-examples.json` holds the protocol's examples, which the extension's
 tests use too. Copy it from there, and never edit it by hand. `just snap mobile-chat --size 390x678`
 draws the chat; `mobile-chat-group` and `mobile-chat-live` draw an open group and a reply coming in,
-and `mobile-chat-draft` and `mobile-chat-waiting` a message being written and two that wait.
+and `mobile-chat-draft` and `mobile-chat-waiting` a message being written and two that wait. The same
+on a desktop are `shell-chat`, `shell-chat-group` and so on.

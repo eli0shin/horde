@@ -464,17 +464,28 @@ impl State {
     }
 
     pub fn reader_selected(&mut self, change: &rune::SelectionChange, tx: &mut rune::Tx) {
+        if !self.copy_selected(change, tx) {
+            tx.live_only();
+        }
+    }
+
+    /// Copies what was just selected, when that's how he has it.
+    pub(super) fn copy_selected(
+        &mut self,
+        change: &rune::SelectionChange,
+        tx: &mut rune::Tx,
+    ) -> bool {
         let text = change
             .selection()
             .map(|s| s.text().to_owned())
             .filter(|t| !t.is_empty());
-        match text {
-            Some(text) if !change.dragging() && self.config.settings.copy_on_select => {
-                self.ui.copy = Some(text);
-                self.apply_ui(tx);
-            }
-            _ => tx.live_only(),
-        }
+        let copies = !change.dragging() && self.config.settings.copy_on_select;
+        let Some(text) = text.filter(|_| copies) else {
+            return false;
+        };
+        self.ui.copy = Some(text);
+        self.apply_ui(tx);
+        true
     }
 
     pub(super) fn copy_reader_selection(&mut self, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
@@ -482,21 +493,14 @@ impl State {
             self.model.mode().popup().is_some_and(|p| {
                 p.popup() == Some(model::Popup::Questions) && p.copying().is_none()
             });
-        if !reading {
-            return false;
-        }
-        if self.answer.anchor != self.answer.focus {
-            return false;
-        }
-        let Some(press) = crate::chord::press(ev, tx.key_base()) else {
-            return false;
+        let field = match reading {
+            true => Some(&self.answer),
+            false => self.chat_writing_to().and_then(|key| self.chat_box(&key)),
         };
-        let copies = matches!(
-            self.model
-                .keymap()
-                .lookup_in(model::Context::normal(true), &[press]),
-            model::Lookup::Action(model::Action::Terminal(model::TerminalAction::Copy))
-        );
+        if field.is_none_or(|field| field.anchor != field.focus) {
+            return false;
+        }
+        let copies = self.terminal_key(ev, tx) == Some(model::TerminalAction::Copy);
         let Some(text) = tx
             .text_selection()
             .map(|t| t.text().to_owned())
@@ -507,6 +511,20 @@ impl State {
         self.ui.copy = Some(text);
         self.apply_ui(tx);
         true
+    }
+
+    /// What a key does in a terminal.
+    pub(super) fn terminal_key(
+        &self,
+        ev: &rune::KeyEvent,
+        tx: &rune::Tx,
+    ) -> Option<model::TerminalAction> {
+        let press = crate::chord::press(ev, tx.key_base())?;
+        let keymap = self.model.keymap();
+        match keymap.lookup_in(model::Context::normal(true), &[press]) {
+            model::Lookup::Action(model::Action::Terminal(action)) => Some(action.clone()),
+            _ => None,
+        }
     }
 
     pub fn reader_touch(&self) -> Option<&Touch> {

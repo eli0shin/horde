@@ -1014,7 +1014,7 @@ impl State {
 
     pub fn mobile_share(&mut self) {
         if let Some(key) = self.chat_writing_to() {
-            self.chat_share(&key);
+            self.mobile_request(Request::Share(crate::chats::target(&key)));
             return;
         }
         let Some(address) = self

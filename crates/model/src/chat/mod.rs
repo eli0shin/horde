@@ -1,6 +1,7 @@
 pub mod conversation;
 pub mod feed;
 pub mod outbox;
+mod quiet;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -56,9 +57,16 @@ pub(crate) enum Ask {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// Whether sessions can show as chats at all.
-    On(bool),
+    On {
+        on: bool,
+        /// Whether they go on while the window isn't in front, as on a desktop, where it can still
+        /// be seen.
+        unfocused: bool,
+    },
     /// What was saved of the session, after [`Told::Open`].
     Saved(Key, Option<Conversation>),
+    /// The same after [`Told::Recall`].
+    Recalled(Key, Option<Conversation>),
     Group(Key, String),
     /// A group's rows after the ones it has.
     More(Key, String),
@@ -101,7 +109,9 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Told {
     Open(Key),
-    Save(Key),
+    /// As [`Told::Open`], for a session that isn't on screen.
+    Recall(Key),
+    Save(Key, Conversation),
     Picture(Key, Copy, Arc<[u8]>),
     Log(String),
     /// What he wrote changed. Before anything else goes out if it's `now`.
@@ -225,6 +235,15 @@ impl Chat {
         Some((before + now_ms.saturating_sub(self.status_ms)) / 1000)
     }
 
+    /// Whether something he waits for is on its way.
+    fn awaited(&self) -> bool {
+        self.flying.keys().any(|ask| match ask {
+            Ask::New => !self.conversation.started(),
+            Ask::Old | Ask::Stop => false,
+            Ask::Open(_) | Ask::Full(_) | Ask::Picture(_) | Ask::File(_) => true,
+        })
+    }
+
     fn lost(&mut self) {
         for ask in std::mem::take(&mut self.flying).into_keys() {
             if let Ask::Open(id) = ask
@@ -311,6 +330,8 @@ impl Chat {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Chats {
     pub(crate) on: bool,
+    unfocused: bool,
+    quiet: quiet::Quiet,
     reads: BTreeMap<Key, Chat>,
     /// The last one shown comes last.
     recent: Vec<Key>,
@@ -325,6 +346,13 @@ impl Chats {
     fn read_last(&mut self, key: &Key) {
         self.recent.retain(|k| k != key);
         self.recent.push(key.clone());
+    }
+
+    /// Lets go of the sessions that were only caught up.
+    fn drop_unread(&mut self) {
+        let (recent, quiet) = (&self.recent, &self.quiet);
+        self.reads
+            .retain(|key, _| recent.contains(key) || quiet.has(key));
     }
 }
 
@@ -413,6 +441,9 @@ impl Model {
             outbox.lost();
         }
         self.chats.outboxes = taken.outboxes;
+        self.chats.quiet = taken.quiet;
+        self.chats.quiet.stop();
+        self.chats.drop_unread();
         self.chats.wake = None;
     }
 
@@ -432,15 +463,23 @@ impl Model {
         for outbox in self.chats.outboxes.values_mut() {
             outbox.lost();
         }
+        self.chats.quiet.stop();
+        self.chats.drop_unread();
     }
 
     pub(crate) fn chat_event(&mut self, event: Event, fx: &mut Effects) {
         match event {
-            Event::On(on) => self.chats.on = on,
+            Event::On { on, unfocused } => (self.chats.on, self.chats.unfocused) = (on, unfocused),
             Event::Saved(key, saved) => {
                 self.chats.read_last(&key);
                 let chat = self.chats.reads.entry(key).or_default();
                 if !chat.loaded {
+                    chat.conversation = saved.unwrap_or_default();
+                    chat.loaded = true;
+                }
+            }
+            Event::Recalled(key, saved) => {
+                if let Some(chat) = self.chats.reads.get_mut(&key).filter(|c| !c.loaded) {
                     chat.conversation = saved.unwrap_or_default();
                     chat.loaded = true;
                 }
@@ -575,31 +614,34 @@ impl Model {
             }
         }
         while self.chats.recent.len() > KEPT.max(shown.len()) {
-            let oldest = self.chats.recent.remove(0);
-            self.chats.reads.remove(&oldest);
+            self.chats.recent.remove(0);
         }
+        self.chats.drop_unread();
         let mut wake = self.settle_outboxes(fx);
         self.show_outgoing(&shown);
-        if !(self.connected && self.listed && self.window_active) {
+        let looking = self.window_active || self.chats.unfocused;
+        if !(self.connected && self.listed && looking) {
             self.wake_chats(wake, fx);
             return;
         }
-        for (address, key, feed) in shown {
-            if away.contains(&machine_of(&address).map(str::to_owned)) {
+        for (address, key, feed) in &shown {
+            if away.contains(&machine_of(address).map(str::to_owned)) {
                 continue;
             }
             let now = self.now;
-            let Some(chat) = self.chats.reads.get_mut(&key) else {
+            let Some(chat) = self.chats.reads.get_mut(key) else {
                 continue;
             };
-            chat.follow(&feed);
+            chat.follow(feed);
             let wants = chat.wants(now);
             let next = chat.again.next(now);
             wake = wake.into_iter().chain(next).reduce(f64::min);
             for (ask, call) in wants {
-                self.ask_chat(&key, &address, &feed, ask, &call, fx);
+                self.ask_chat(key, address, feed, ask, &call, fx);
             }
         }
+        let quiet = self.settle_quiet(&shown, fx);
+        wake = wake.into_iter().chain(quiet).reduce(f64::min);
         self.wake_chats(wake, fx);
     }
 
@@ -646,12 +688,14 @@ impl Model {
             Call::Old { after, .. } => after.clone(),
             _ => None,
         };
+        let waits = matches!(call, Call::New { wait, .. } if *wait > 0);
         let pending = Pending::Chat(Box::new(Sent {
             key: key.clone(),
             machine: machine_of(address).map(str::to_owned),
             ask: ask.clone(),
             from,
             after,
+            waits,
         }));
         self.pending.insert(token, pending);
         if let Some(chat) = self.chats.reads.get_mut(key) {
@@ -675,6 +719,25 @@ impl Model {
         ran: &Result<ExecResult, RpcError>,
         fx: &mut Effects,
     ) {
+        let key = sent.key.clone();
+        let flying = self.chats.reads.get(&key).and_then(|c| {
+            let (flying, _) = c.flying.get(&sent.ask)?;
+            Some(*flying)
+        });
+        let caught_up = sent.ask == Ask::New && self.chats.quiet.has(&key);
+        self.chat_heard(token, sent, ran, fx);
+        if caught_up && flying == Some(token) {
+            self.quiet_heard(&key, ran);
+        }
+    }
+
+    fn chat_heard(
+        &mut self,
+        token: Token,
+        sent: Sent,
+        ran: &Result<ExecResult, RpcError>,
+        fx: &mut Effects,
+    ) {
         let now = self.now;
         let Sent {
             key,
@@ -682,6 +745,7 @@ impl Model {
             ask,
             from,
             after,
+            waits,
         } = sent;
         let Some(chat) = self.chats.reads.get_mut(&key) else {
             return;
@@ -713,9 +777,9 @@ impl Model {
                         Some((i.id.clone(), less))
                     })
                     .collect();
-                let started = chat.conversation.started();
                 if chat.conversation.apply(new) == Applied::Saved {
-                    fx.push(Effect::Chat(Told::Save(key.clone())));
+                    let saved = Told::Save(key.clone(), chat.conversation.clone());
+                    fx.push(Effect::Chat(saved));
                 }
                 for (id, less) in fresh {
                     match chat.groups.get_mut(&id) {
@@ -733,12 +797,13 @@ impl Model {
                     fx.push(Effect::Chat(Told::Written { now: true }));
                     fx.push(Effect::Chat(Told::Forget(files)));
                 }
-                !(empty && started && now - asked < SOON)
+                !(empty && waits && now - asked < SOON)
             }),
             Ask::Old => feed::answer::<feed::Old>(ran).map(|old| {
                 let before = from.as_deref().unwrap_or_default();
                 if chat.conversation.fill(before, after.as_deref(), old) {
-                    fx.push(Effect::Chat(Told::Save(key.clone())));
+                    let saved = Told::Save(key.clone(), chat.conversation.clone());
+                    fx.push(Effect::Chat(saved));
                 }
                 true
             }),
@@ -869,6 +934,7 @@ pub(crate) struct Sent {
     ask: Ask,
     from: Option<String>,
     after: Option<String>,
+    waits: bool,
 }
 
 impl Model {
@@ -883,5 +949,6 @@ impl Model {
         self.view
             .as_terminal
             .retain(|place| closed(place) != Some(true));
+        self.chats.quiet.prune(|address| world.is_live(address));
     }
 }

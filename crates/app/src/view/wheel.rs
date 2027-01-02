@@ -15,7 +15,7 @@ pub enum Axis {
 
 #[derive(Clone, Default)]
 pub struct Offsets {
-    at: Rc<RefCell<HashMap<&'static str, ScrollPos>>>,
+    at: Rc<RefCell<HashMap<String, ScrollPos>>>,
     moved: Rc<Cell<Option<Instant>>>,
 }
 
@@ -28,18 +28,18 @@ impl Offsets {
         self.moved.set(Some(Instant::now()));
     }
 
-    fn reported(&self, key: &'static str, at: ScrollPos) {
+    fn reported(&self, key: &str, at: ScrollPos) {
         if self
             .at
             .borrow_mut()
-            .insert(key, at)
+            .insert(key.to_owned(), at)
             .is_some_and(|was| was.offset != at.offset)
         {
             self.moves();
         }
     }
 
-    pub fn wheel(&self, key: &'static str, axis: Axis, e: &WheelEvent, tx: &mut Tx) -> bool {
+    pub fn wheel(&self, key: &str, axis: Axis, e: &WheelEvent, tx: &mut Tx) -> bool {
         let delta = match axis {
             Axis::X => e.dx,
             Axis::Y => e.dy,
@@ -54,17 +54,17 @@ impl Offsets {
             .is_some_and(|at| self.scroll_to(key, axis, at - delta, tx))
     }
 
-    pub fn offset(&self, key: &'static str, axis: Axis) -> Option<f32> {
+    pub fn offset(&self, key: &str, axis: Axis) -> Option<f32> {
         let i = usize::from(axis == Axis::Y);
         self.at.borrow().get(key).map(|at| at.offset[i])
     }
 
-    pub fn viewport(&self, key: &'static str, axis: Axis) -> Option<f32> {
+    pub fn viewport(&self, key: &str, axis: Axis) -> Option<f32> {
         let i = usize::from(axis == Axis::Y);
         self.at.borrow().get(key).map(|at| at.viewport[i])
     }
 
-    pub fn scroll_to(&self, key: &'static str, axis: Axis, offset: f32, tx: &mut Tx) -> bool {
+    pub fn scroll_to(&self, key: &str, axis: Axis, offset: f32, tx: &mut Tx) -> bool {
         let mut offsets = self.at.borrow_mut();
         let Some(at) = offsets.get_mut(key) else {
             return false;
@@ -78,11 +78,15 @@ impl Offsets {
     }
 }
 
-pub fn notches_at_once(viewport: El, key: &'static str, axis: Axis, s: &State) -> El {
+pub fn notches_at_once(viewport: El, key: impl Into<String>, axis: Axis, s: &State) -> El {
     let seen = s.wheel.clone();
+    let (key, reported) = {
+        let key = key.into();
+        (key.clone(), key)
+    };
     viewport
-        .on_scroll_offset(move |at: ScrollPos| seen.reported(key, at))
-        .on_wheel(move |s: &mut State, e: WheelEvent, tx| s.wheel.wheel(key, axis, &e, tx))
+        .on_scroll_offset(move |at: ScrollPos| seen.reported(&reported, at))
+        .on_wheel(move |s: &mut State, e: WheelEvent, tx| s.wheel.wheel(&key, axis, &e, tx))
 }
 
 #[cfg(test)]
@@ -99,7 +103,7 @@ mod tests {
         let mut pos = ScrollPos::default();
         (pos.offset, pos.max) = ([0.0, y], [0.0, max]);
         let offsets = Offsets::default();
-        offsets.at.borrow_mut().insert("list", pos);
+        offsets.at.borrow_mut().insert("list".into(), pos);
         offsets
     }
 

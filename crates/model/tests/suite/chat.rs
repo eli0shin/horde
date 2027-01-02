@@ -2,7 +2,7 @@ use crate::support;
 
 use herdr_proto::methods::{ExecResult, MachineExec};
 use herdr_proto::types::CoreInfo;
-use herdr_proto::{ErrorKind, RpcError};
+use herdr_proto::{ErrorKind, RpcError, StatusState};
 use model::chat::{
     self, Applied, Attached, Call, Conversation, Copy, Entry, Failure, Feed, Key, Known, Told, feed,
 };
@@ -370,7 +370,11 @@ impl Rig {
         core.exec_held = true;
         core.label_elsewhere("t1", chat::LABEL, LABEL);
         let mut m = connected(&mut core);
-        m.step(0.0, Event::Chat(chat::Event::On(on)));
+        let on = chat::Event::On {
+            on,
+            unfocused: false,
+        };
+        m.step(0.0, Event::Chat(on));
         let mut rig = Rig {
             m,
             core,
@@ -465,7 +469,8 @@ fn off_it_is_only_the_terminal_and_on_a_session_opens_with_its_newest() {
         "Opening with nothing saved: the newest three",
     );
     rig.answer("new", ran(&first));
-    assert_eq!(rig.told(), [Told::Save(key())]);
+    let conversation = rig.chat().conversation().clone();
+    assert_eq!(rig.told(), [Told::Save(key(), conversation)]);
     assert_eq!(
         rig.asked(),
         ["new?h=1000000f&t=44136f&wait=25", "old?before=1000000b.0"],
@@ -1420,4 +1425,231 @@ fn a_stop_with_no_connection_says_it_couldnt() {
         "Its machine isn't connected".into(),
     );
     assert_eq!(toasts(&mut rig), [away]);
+}
+
+fn session(name: &str) -> Key {
+    Key {
+        session: name.into(),
+        ..key()
+    }
+}
+
+/// On `t1`'s chat, with Pis in the terminals after it, each with a session by its name.
+fn beside(others: &[&str]) -> Rig {
+    let mut rig = Rig::opened();
+    rig.says("new", json!({"a": null, "h": "1", "i": []}));
+    for (i, name) in others.iter().enumerate() {
+        let address = format!("t{}", i + 2);
+        if !rig.core.terminals.contains_key(&address) {
+            rig.core
+                .terminals
+                .insert(address.clone(), shell(&address, "/home/me/more"));
+        }
+        let label = format!("1 {name} /tmp/{name}.sock");
+        let event = rig.core.label_elsewhere(&address, chat::LABEL, &label);
+        rig.step(event);
+    }
+    assert!(rig.told().iter().all(|t| matches!(t, Told::Save(..))));
+    rig
+}
+
+fn finishes(rig: &mut Rig, address: &str, turn: u64) {
+    let event = rig.core.report(address, StatusState::Working, turn);
+    rig.step(event);
+    let t = rig.core.terminals.get_mut(address).unwrap();
+    t.status_ms = Some(turn * 1000);
+    let event = rig.core.report(address, StatusState::Idle, turn);
+    rig.step(event);
+}
+
+fn read_before(have: &str) -> Option<Conversation> {
+    let saved = json!({"items": [{"d": format!("{have}.0"), "k": "a", "x": "Old"}], "h": have});
+    Some(serde_json::from_value(saved).unwrap())
+}
+
+const WAITING: &str = "new?h=1&wait=25";
+
+#[test]
+fn a_session_that_finished_a_turn_off_screen_is_caught_up() {
+    let mut rig = beside(&["two"]);
+    finishes(&mut rig, "t2", 1);
+    assert_eq!(rig.told(), [Told::Recall(session("two"))]);
+    assert_eq!(rig.asked(), [WAITING]);
+    rig.hear(chat::Event::Recalled(session("two"), read_before("5")));
+    assert_eq!(rig.asked(), [WAITING, "new?h=5"], "without waiting");
+    rig.says(
+        "new?h=5",
+        json!({"a": "5.0", "h": "7", "i": [{"d": "7.0", "k": "a", "x": "New"}]}),
+    );
+    let told = rig.told();
+    let [Told::Save(saved, conversation)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(*saved, session("two"));
+    assert_eq!(conversation.have(), Some("7"));
+    assert_eq!(conversation.entries().len(), 2);
+    assert!(rig.m.chat(&session("two")).is_none(), "only on the disk");
+
+    rig.at(600.0);
+    assert!(rig.told().is_empty() && rig.asked() == [WAITING], "once");
+    let event = rig.core.report("t2", StatusState::Working, 2);
+    rig.step(event);
+    assert!(rig.told().is_empty(), "nothing while it works");
+    finishes(&mut rig, "t2", 2);
+    assert_eq!(rig.told(), [Told::Recall(session("two"))]);
+}
+
+#[test]
+fn a_session_never_read_here_isnt_fetched_and_holds_nothing_up() {
+    let mut rig = beside(&["two", "three"]);
+    finishes(&mut rig, "t2", 1);
+    finishes(&mut rig, "t3", 2);
+    rig.hear(chat::Event::Recalled(session("two"), None));
+    let told = [Told::Recall(session("two")), Told::Recall(session("three"))];
+    assert_eq!(rig.told(), told);
+    rig.hear(chat::Event::Recalled(session("three"), read_before("5")));
+    assert_eq!(rig.asked(), [WAITING, "new?h=5"]);
+}
+
+#[test]
+fn sessions_are_caught_up_one_at_a_time_the_last_to_finish_first() {
+    let mut rig = beside(&["two", "three", "four"]);
+    rig.step(Event::Lost);
+    for (address, turn) in [("t2", 3), ("t3", 9), ("t4", 6)] {
+        let t = rig.core.terminals.get_mut(address).unwrap();
+        (t.turn, t.status_ms) = (turn, Some(turn * 1000));
+        t.status = Some(herdr_proto::Status {
+            state: StatusState::Done,
+            ..Default::default()
+        });
+    }
+    back(&mut rig);
+    for name in ["three", "four", "two"] {
+        assert_eq!(rig.told(), [Told::Recall(session(name))], "{name}");
+        rig.hear(chat::Event::Recalled(session(name), read_before("5")));
+        let asked = rig.asked();
+        let quiet = asked.iter().filter(|a| *a == "new?h=5").count();
+        assert_eq!(quiet, 1, "{name}: {asked:?}");
+        rig.says("new?h=5", json!({}));
+    }
+    assert!(rig.told().is_empty());
+}
+
+#[test]
+fn what_he_waits_for_comes_before_the_other_sessions() {
+    let mut rig = Rig::new(true);
+    rig.told();
+    let event = rig
+        .core
+        .label_elsewhere("t2", chat::LABEL, "1 two /tmp/two.sock");
+    rig.step(event);
+    rig.hear(chat::Event::Saved(key(), None));
+    finishes(&mut rig, "t2", 1);
+    assert!(rig.told().is_empty(), "the chat on screen is loading");
+    let group = json!({"a": null, "h": "1", "i": [{"d": "1.0", "k": "g", "c": 2}]});
+    rig.says("new", group);
+    let told = rig.told();
+    assert_eq!(told.last(), Some(&Told::Recall(session("two"))));
+}
+
+#[test]
+fn a_lost_answer_is_asked_for_again_and_a_pi_thats_gone_isnt() {
+    let mut rig = beside(&["two"]);
+    finishes(&mut rig, "t2", 1);
+    let recall = |rig: &mut Rig| {
+        assert_eq!(rig.told(), [Told::Recall(session("two"))]);
+        rig.hear(chat::Event::Recalled(session("two"), read_before("5")));
+    };
+    recall(&mut rig);
+    rig.answer("new?h=5", Err(error(ErrorKind::Unavailable, "")));
+    assert!(rig.told().is_empty());
+    rig.at(1.0);
+    recall(&mut rig);
+    rig.step(Event::Lost);
+    back(&mut rig);
+    recall(&mut rig);
+    rig.answer("new?h=5", exited(7));
+    rig.at(60.0);
+    assert!(rig.told().is_empty());
+    let event = rig
+        .core
+        .label_elsewhere("t2", chat::LABEL, "1 two /tmp/again.sock");
+    rig.step(event);
+    recall(&mut rig);
+}
+
+#[test]
+fn a_session_opened_while_its_caught_up_goes_on_by_itself() {
+    let mut rig = beside(&["two"]);
+    finishes(&mut rig, "t2", 1);
+    rig.told();
+    rig.step(model::Action::ShowTab("tb2".into()));
+    assert!(rig.told().is_empty(), "it's being read already");
+    rig.hear(chat::Event::Recalled(session("two"), read_before("5")));
+    assert!(rig.asked().contains(&"new?h=5&wait=25".to_owned()));
+    let chat = rig.m.chat(&session("two")).unwrap();
+    assert!(chat.loaded());
+
+    let mut rig = beside(&["two"]);
+    finishes(&mut rig, "t2", 1);
+    rig.hear(chat::Event::Recalled(session("two"), read_before("5")));
+    rig.step(model::Action::ShowTab("tb2".into()));
+    rig.says("new?h=5", json!({}));
+    assert!(
+        rig.asked().contains(&"new?h=5&wait=25".to_owned()),
+        "at once: {:?}",
+        rig.asked()
+    );
+}
+
+#[test]
+fn a_session_he_reads_as_its_terminal_isnt_caught_up() {
+    let mut rig = beside(&["two"]);
+    rig.hear(chat::Event::Show {
+        terminal: "t2".into(),
+        chat: false,
+    });
+    finishes(&mut rig, "t2", 1);
+    assert!(rig.told().is_empty());
+}
+
+#[test]
+fn a_window_that_isnt_in_front_goes_on_asking_only_on_a_desktop() {
+    for unfocused in [false, true] {
+        let mut rig = Rig::opened();
+        rig.hear(chat::Event::On {
+            on: true,
+            unfocused,
+        });
+        rig.says("new", json!({"a": null, "h": "1", "i": []}));
+        rig.step(Event::WindowActive(false));
+        rig.core.now = 25.0;
+        rig.says("new", json!({}));
+        assert_eq!(rig.asked().len(), usize::from(unfocused));
+    }
+}
+
+#[test]
+fn nothing_is_caught_up_before_its_known_whats_on_screen() {
+    let mut rig = beside(&["two"]);
+    finishes(&mut rig, "t2", 1);
+    rig.told();
+    let mut m = Model::new("window");
+    let on = chat::Event::On {
+        on: true,
+        unfocused: false,
+    };
+    m.step(0.0, Event::Chat(on));
+    m.step(0.0, Event::Connected);
+    m.step(
+        0.0,
+        Event::Core(CoreInfo {
+            id: "core-1".into(),
+            ..Default::default()
+        }),
+    );
+    let effects = m.step(0.0, rig.core.snapshot());
+    assert!(m.chat_offered("t2").is_some() && m.shown_tab().is_none());
+    let recalls = |e: &Effect| matches!(e, Effect::Chat(Told::Recall(_)));
+    assert!(!effects.list.iter().any(recalls));
 }
