@@ -504,6 +504,15 @@ impl State {
         image.error().is_none().then_some(image)
     }
 
+    /// Whether chats are all that's on screen.
+    pub(crate) fn only_chats(&self) -> bool {
+        let panes = self.shown_panes();
+        match panes.is_empty() {
+            true => self.chat_away().is_some(),
+            false => panes.iter().all(|(pane, ..)| self.chat_in(pane).is_some()),
+        }
+    }
+
     fn chats_on_screen(&self) -> Vec<Key> {
         let shown = self.shown_panes().into_iter();
         let mut keys: Vec<Key> = shown.filter_map(|(pane, ..)| self.chat_in(&pane)).collect();

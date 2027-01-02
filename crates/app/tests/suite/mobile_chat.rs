@@ -519,7 +519,11 @@ fn the_message_box_is_as_low_as_the_clock_leaves_it_connected_or_not() {
     assert!(connected[0] + connected[2] <= end, "{connected:?}");
     let under = CLOSED.1 - (connected[1] + connected[3]);
     assert!((8.0..=16.0).contains(&under), "{connected:?}");
-    phone.tap("keybar-keyboard");
+    phone.rt.update(|s, tx| s.mobile_sidebar(true, tx));
+    phone.frames(3);
+    let [_, y, _, h] = element(&phone.rt, "mobile-drawer").unwrap().rect;
+    assert!(y + h >= CLOSED.1 - 0.5, "the drawer covers the message box");
+    phone.rt.update(|s, tx| s.mobile_sidebar(false, tx));
     phone.kept(1);
 
     let mut rt = launch(&phone.home, None, true);

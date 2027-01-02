@@ -122,7 +122,7 @@ const MAIN: &str = "main";
 fn main(s: &State, cx: &mut Cx<State>) -> El {
     let c = &s.chrome;
     let area = el().key(MAIN).grow(1.0).min_h(0.0).w_full();
-    let under = crate::mobile::view::under(s, cx);
+    let under = super::chat::reach(s, cx);
     let laid = laid(s, cx);
     let world = s.model.world();
     let shown: Vec<_> = laid
@@ -148,11 +148,9 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
             .fill(c.canvas)
             .child(slot.size(size.0, size.1).child(chat));
     }
-    // Only a terminal's last line has to stay clear of the screen's corners.
-    let chats = shown.iter().all(|(pane, ..)| s.chat_in(pane).is_some());
     let low = |rect: &model::Rect| rect.y + rect.h;
     let lowest = shown.iter().map(|(_, r, _)| low(r)).fold(0.0, f32::max);
-    let area = match chats && !shown.is_empty() {
+    let area = match under > 0.0 {
         true => area,
         false => area.clip_soft(0.0),
     };
@@ -172,7 +170,7 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
     let background = s.theme.background.map_or(c.canvas, color);
     let panes = shown.into_iter().map(|(pane, rect, address)| {
         if let Some(key) = s.chat_in(&pane) {
-            let more = if chats && low(&rect) + 1.0 > lowest {
+            let more = if low(&rect) + 1.0 > lowest {
                 under
             } else {
                 0.0

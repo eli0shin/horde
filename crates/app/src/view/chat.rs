@@ -102,6 +102,15 @@ pub fn view(
         .children(selection(s, key, w, cx))
 }
 
+/// How far chats go on below the shell: only a terminal's last line has to stay clear of the screen's
+/// corners.
+pub fn reach(s: &State, cx: &Cx<State>) -> f32 {
+    match s.only_chats() {
+        true => crate::mobile::view::under(s, cx),
+        false => 0.0,
+    }
+}
+
 fn empty(chat: &Chat) -> bool {
     chat.conversation().entries().is_empty() && chat.status().is_none()
 }
@@ -163,6 +172,7 @@ fn talk(chat: &Chat, around: Around, h: f32, cx: &Cx<State>) -> El {
                 .min_h(room)
                 .justify_end()
                 .pt(6.0)
+                .pb(10.0)
                 .child(rows),
         )
 }

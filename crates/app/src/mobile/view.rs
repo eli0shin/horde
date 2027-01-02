@@ -534,11 +534,10 @@ pub fn drawer(s: &State, w: f32, cx: &mut Cx<State>) -> El {
     use rune::row;
     let w = drawer_width(s, w);
     let close = |s: &mut State, tx: &mut rune::Tx| s.mobile_sidebar(false, tx);
+    let under = -crate::view::chat::reach(s, cx);
     row()
         .key("mobile-drawer")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(under))
         .child(
             // Rune hands a touch the sidebar doesn't take to whatever is behind it.
             el().key("mobile-drawer-behind")
