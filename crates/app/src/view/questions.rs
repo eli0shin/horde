@@ -77,15 +77,26 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
         "Questions",
         Some(overlay::note(s, format!("{} open · Esc", listed.len())).key("questions-count")),
     );
-    col()
+    fills(s, col())
         .w_full()
         .min_h(0.0)
-        .shrink()
         .child(el().w_full().px(18.0).pt(16.0).pb(6.0).child(title))
         .child(list(s, &listed, face.style(), cx))
         .child(hairline(s.chrome.border).mt(6.0))
         .child(reader(s, &face, cx))
 }
+
+fn fills(s: &State, part: El) -> El {
+    if s.mobile().is_some() {
+        part.grow(1.0)
+    } else {
+        part.shrink()
+    }
+}
+
+const ANSWER_PY: f32 = 8.0;
+const ANSWER_PT: f32 = 8.0;
+const ANSWER_PB: f32 = 14.0;
 
 fn linked(s: &State, asking: &Asking) -> El {
     let links = s.question_links(&asking.question, &asking.address);
@@ -202,15 +213,12 @@ fn list(s: &State, listed: &[&Asking], terminal: TextStyle, cx: &Cx<State>) -> E
                 ),
         );
     }
-    let rows = col()
-        .key(ROWS)
-        .w_full()
-        .max_h(match s.mobile() {
-            Some(_) => touch_h,
-            None => LIST_H,
-        })
-        .scroll(ScrollSpec::default())
-        .children(places);
+    let rows = col().key(ROWS).w_full();
+    let rows = match s.mobile() {
+        Some(_) => rows.max_h(touch_h).shrink().min_h(0.0),
+        None => rows.max_h(LIST_H),
+    };
+    let rows = rows.scroll(ScrollSpec::default()).children(places);
     wheel::notches_at_once(rows, ROWS, Axis::Y, s)
 }
 
@@ -495,7 +503,7 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .px(10.0)
-        .py(8.0)
+        .py(ANSWER_PY)
         .radius(8.0)
         .border(
             1.0,
@@ -507,7 +515,18 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
         )
         .opacity(if withdrawn.is_some() { 0.7 } else { 1.0 })
         .child(auto_grow(field, 1, 8));
-    let field = row().w_full().px(14.0).pt(8.0).pb(14.0).child(field);
+    let one_line = terminal.line_height + 2.0 * ANSWER_PY + ANSWER_PT + ANSWER_PB;
+    let field = row()
+        .w_full()
+        .px(14.0)
+        .pt(ANSWER_PT)
+        .pb(ANSWER_PB)
+        .child(field);
+    let field = if mobile {
+        field.shrink().min_h(one_line)
+    } else {
+        field
+    };
     let touch = if mobile {
         touch_layer(s, &spots, cx)
     } else {
@@ -535,13 +554,17 @@ fn reader(s: &State, face: &Face, cx: &Cx<State>) -> El {
     } else {
         reader
     };
-    reader
+    let words = fills(s, col())
         .w_full()
         .min_h(0.0)
-        .shrink()
+        .clip_soft(0.0)
         .child(context)
         .children(question)
-        .children(reason)
+        .children(reason);
+    fills(s, reader)
+        .w_full()
+        .min_h(one_line)
+        .child(words)
         .child(field)
         .children(touch)
 }

@@ -1171,3 +1171,176 @@ fn on_a_duo_the_key_column_answers_beside_the_popup() {
         assert!(!showing(&rt), "{name}: esc closes it");
     }
 }
+
+const DUO_CLOSED: (f32, f32) = (466.0, 678.0);
+const DUO_TURNED: (f32, f32) = (678.0, 466.0);
+const DUO_OPEN: (f32, f32) = (951.0, 669.0);
+const DUO_TALL: (f32, f32) = (669.0, 951.0);
+
+fn duo_side(top: f32, clear: f32) -> Option<Strip> {
+    Some(Strip::Side {
+        side: Side::Right,
+        edge: 27.667,
+        top,
+        clear,
+        bottom: 20.0,
+        round: Round::default(),
+    })
+}
+
+fn open_questions(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.act(model::Action::Open(Popup::Questions), tx));
+    frames(rt, 10);
+}
+
+fn at_the_bottom(rt: &Runtime<State>, what: &str) -> f32 {
+    let rect = |key: &str| {
+        element(rt, key)
+            .unwrap_or_else(|| panic!("{what}: no {key}"))
+            .rect
+    };
+    let (popup, answer, list) = (
+        rect("questions-popup"),
+        rect("answer"),
+        rect("question-rows"),
+    );
+    let bottom = answer[1] + answer[3];
+    let under = popup[1] + popup[3] - bottom;
+    assert!(
+        (under - (answer[0] - popup[0])).abs() < 2.0,
+        "{what}: nothing under the answer but its margin: {answer:?} in {popup:?}"
+    );
+    assert!(
+        answer[1] >= list[1] + list[3] && answer[3] > 30.0,
+        "{what}: clear of the questions: {answer:?} under {list:?}"
+    );
+    let context = rect("question-context");
+    assert!(
+        context[1] - (list[1] + list[3]) < 8.0,
+        "{what}: the text stays under the questions: {context:?} under {list:?}"
+    );
+    bottom
+}
+
+#[test]
+fn on_every_phone_and_tablet_the_answer_stays_at_the_bottom_of_the_popup() {
+    let duo = [0.0, 84.0, 34.0, 0.0];
+    let side = duo_side(148.333, 15.0);
+    let turned = duo_side(82.0, 0.0);
+    let open = duo_side(95.667, 15.0);
+    let top = Some(Strip::Top {
+        clock: 48.0,
+        right: 84.0,
+        round: Round::default(),
+    });
+    let tall = [82.0, 0.0, 34.0, 0.0];
+    for (name, size, safe, strip, keyboard, bar_at) in [
+        ("phone", PHONE, PHONE_SAFE, None, 336.0, None),
+        (
+            "android",
+            (412.0, 915.0),
+            [24.0, 0.0, 24.0, 0.0],
+            None,
+            300.0,
+            None,
+        ),
+        ("pad", PAD, PAD_SAFE, None, 320.0, None),
+        ("pad-portrait", PAD_PORTRAIT, PAD_SAFE, None, 320.0, None),
+        ("closed", DUO_CLOSED, duo, side, 300.0, None),
+        ("closed-turned", DUO_TURNED, duo, turned, 230.0, None),
+        ("open", DUO_OPEN, duo, open, 330.0, None),
+        ("open-tall", DUO_TALL, tall, top, 396.0, None),
+        ("half-folded", DUO_TALL, tall, top, 495.5, Some(396.0)),
+    ] {
+        let (mut rt, fake) = runtime(&format!("bottom-{name}"), size, safe);
+        rt.update(|s, _| s.mobile_strip(strip));
+        ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+        open_questions(&mut rt);
+        for inset in [0.0, keyboard] {
+            let what = format!("{name}, keyboard {inset}");
+            let bar = bar_at.filter(|_| inset > 0.0);
+            rt.update(|s, _| s.mobile_bar_at(bar));
+            rt.set_keyboard_inset(inset);
+            ask(&mut rt, &fake, &[("q1", "Merge #21?")]);
+            frames(&mut rt, 10);
+            assert_eq!(shown(&rt).as_deref(), Some("q1"), "{what}");
+            let bottom = at_the_bottom(&rt, &what);
+            let same = |rt: &Runtime<State>, when: &str| {
+                let now = at_the_bottom(rt, &format!("{what}, {when}"));
+                assert!(
+                    (now - bottom).abs() < 0.5,
+                    "{what}, {when}: {now}, not {bottom}"
+                );
+            };
+            ask(&mut rt, &fake, &FIVE);
+            frames(&mut rt, 10);
+            same(&rt, "five questions");
+            for (action, id) in [
+                (model::PopupAction::Down, "q2"),
+                (model::PopupAction::Down, "q3"),
+                (model::PopupAction::Up, "q2"),
+                (model::PopupAction::Up, "q1"),
+            ] {
+                rt.update(|s, tx| s.act(model::Action::Popup(action), tx));
+                frames(&mut rt, 10);
+                assert_eq!(shown(&rt).as_deref(), Some(id), "{what}");
+                same(&rt, id);
+            }
+            let one = element(&rt, "answer").unwrap().rect[3];
+            rt.paste(["line"; 12].join("\n"));
+            frames(&mut rt, 60);
+            let grown = element(&rt, "answer").unwrap().rect[3];
+            assert!(grown > one, "{what}: the box grew, {one} to {grown}");
+            same(&rt, "a long answer");
+            rt.update(|s, tx| s.act(model::Action::Popup(model::PopupAction::Clear), tx));
+            frames(&mut rt, 60);
+            same(&rt, "the answer cleared");
+        }
+    }
+}
+
+#[test]
+fn a_withdrawn_question_and_a_zoomed_in_phone_keep_the_answer_at_the_bottom_too() {
+    for (name, size, safe, strip, keyboard) in [
+        ("phone", PHONE, PHONE_SAFE, None, 336.0),
+        (
+            "closed-turned",
+            DUO_TURNED,
+            [0.0, 84.0, 34.0, 0.0],
+            duo_side(82.0, 0.0),
+            230.0,
+        ),
+    ] {
+        let (mut rt, fake) = runtime(&format!("bottom-withdrawn-{name}"), size, safe);
+        fixtures::exec_answers(
+            &fake,
+            &["pi-questions", "get", "o1", "q1"],
+            0,
+            r#"{"id":"q1","state":"withdrawn","reason":"Settled."}"#,
+        );
+        rt.update(|s, _| s.mobile_strip(strip));
+        open_questions(&mut rt);
+        for inset in [0.0, keyboard] {
+            rt.set_keyboard_inset(inset);
+            frames(&mut rt, 10);
+            at_the_bottom(&rt, &format!("{name}, keyboard {inset}"));
+        }
+        rt.update(|s, _| s.zoom_by(4));
+        frames(&mut rt, 10);
+        at_the_bottom(&rt, &format!("{name}, zoomed in"));
+        rt.update(|s, _| s.zoom_by(-4));
+        ask(&mut rt, &fake, &[("q2", "Drop the job?")]);
+        frames(&mut rt, 10);
+        assert!(element(&rt, "withdrawn").is_some(), "{name}: withdrawn");
+        at_the_bottom(&rt, &format!("{name}, withdrawn with the keyboard up"));
+        rt.set_keyboard_inset(0.0);
+        frames(&mut rt, 10);
+        at_the_bottom(&rt, &format!("{name}, withdrawn"));
+        let rect = |key: &str| element(&rt, key).unwrap().rect;
+        let (why, answer) = (rect("withdrawn"), rect("answer"));
+        assert!(
+            why[1] + why[3] <= answer[1],
+            "{name}: the reason is over the box: {why:?}, {answer:?}"
+        );
+    }
+}
