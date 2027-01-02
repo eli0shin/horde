@@ -4,6 +4,7 @@ use herdr_frontend::State;
 use herdr_frontend::link::Upload;
 use herdr_frontend::mobile::{Machine, Press};
 use herdr_frontend::state::Status;
+use herdr_frontend::toast;
 use rune::{AppSpec, Runtime, TouchPhase, Waker};
 
 use crate::boot::{Boot, Connection};
@@ -165,7 +166,9 @@ impl Session {
         }
     }
 
-    pub fn land(&mut self, id: u64, x: f32, y: f32) {
+    pub fn land(&mut self, rt: &mut Runtime<State>, id: u64, x: f32, y: f32) {
+        let on_toast = toast::under(rt, in_view(rt, (x, y)));
+        rt.state.mobile_on_toast(on_toast);
         self.landed = Some((id, x, y));
     }
 
@@ -187,7 +190,7 @@ impl Session {
         match phase {
             TouchPhase::Started => {
                 rt.state.mobile_finger(true);
-                self.land(id, x, y);
+                self.land(rt, id, x, y);
             }
             TouchPhase::Moved => {}
             TouchPhase::Ended => {
@@ -411,6 +414,39 @@ mod tests {
         assert!(session.unwait(&mut rt));
         assert!(!session.unwait(&mut rt));
         assert_eq!(fake.core().puts.len(), 1);
+    }
+
+    #[test]
+    fn the_hosts_swipe_to_the_left_closes_the_drawer_unless_it_started_on_a_toast() {
+        for steps in [-3, 0, 3] {
+            let (mut session, mut rt, _) = session(&format!("swipe-left{steps}"), MACHINES);
+            rt.update(|s, tx| {
+                s.zoom_by(steps);
+                s.mobile_sidebar(true, tx);
+            });
+            session.wait(Waiting::Toast {
+                era: session.era,
+                title: "Couldn't send a.heic".into(),
+                body: "It can't be read".into(),
+            });
+            session.unwait(&mut rt);
+            frames(&mut rt);
+            let zoom = rt.zoom();
+            let card = format!("toast-{}", rt.state.toasts.shown[0].id);
+            let [x, y, _, h] = rt.presented(&card).unwrap().0;
+            let (x, y) = ((x + 60.0) * zoom, (y + h / 2.0) * zoom);
+            let mut swipe = |rt: &mut Runtime<State>, y: f32| {
+                session.touch(rt, 1, TouchPhase::Started, (x, y), 0.0);
+                session.touch(rt, 1, TouchPhase::Moved, (x - 50.0, y), 0.02);
+                rt.update(|s, tx| s.mobile_swiped_left(x, tx));
+                session.touch(rt, 1, TouchPhase::Ended, (x - 50.0, y), 0.04);
+                frames(rt);
+                rt.state.sidebar.shown().is_some()
+            };
+            assert!(swipe(&mut rt, y), "{steps}: on the toast");
+            assert!(toasts(&rt).is_empty(), "{steps}");
+            assert!(!swipe(&mut rt, y), "{steps}: where it was");
+        }
     }
 
     #[test]

@@ -31,6 +31,7 @@ mod mobile_input;
 mod mobile_pictures;
 mod mobile_questions;
 mod mobile_selection;
+mod mobile_toasts;
 mod multi_viewer;
 mod no_animations;
 mod nothing_connected;

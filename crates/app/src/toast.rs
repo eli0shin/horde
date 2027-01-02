@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use model::{Action, Level, Toast};
-use rune::{Cursor, El, col, el, row, text};
+use rune::{Cursor, El, Pick, Runtime, col, el, row, text};
 
 use crate::config::theme::Chrome;
 
@@ -32,6 +32,8 @@ pub struct Shown {
     pub toast: Toast,
     pub due: f64,
     pub copied: bool,
+    /// How far a finger has it from its place.
+    pub swiped: [f32; 2],
 }
 
 #[derive(Debug, Default)]
@@ -49,6 +51,7 @@ impl Toasts {
             toast,
             due,
             copied: false,
+            swiped: [0.0; 2],
         });
         if self.shown.len() > MOST {
             let older = &self.shown[..self.shown.len() - 1];
@@ -97,6 +100,12 @@ impl Toasts {
         shown.toast.copy.clone()
     }
 
+    pub fn swipe(&mut self, id: u64, by: [f32; 2]) {
+        if let Some(shown) = self.shown.iter_mut().find(|t| t.id == id) {
+            shown.swiped = by;
+        }
+    }
+
     pub fn dismiss(&mut self, id: u64) -> Option<Toast> {
         let at = self.shown.iter().position(|t| t.id == id)?;
         Some(self.shown.remove(at).toast)
@@ -116,6 +125,23 @@ fn dot(level: Level, chrome: &Chrome) -> rune::Color {
         Level::Success => chrome.done,
         Level::Info => chrome.accent,
     }
+}
+
+struct Card;
+
+/// Whether a press at this point of the view lands on a toast.
+pub fn under(rt: &Runtime<crate::State>, (x, y): (f32, f32)) -> bool {
+    rt.element_at_with(x, y, Pick::new().interactive(true))
+        .is_some_and(|e| e.data::<Card>().is_some())
+}
+
+/// Rune gives a finger to the innermost element that takes it, so a card's buttons need this too.
+fn swipes(s: &crate::State, id: u64, el: El) -> El {
+    if s.mobile().is_none() {
+        return el;
+    }
+    el.touch_drags_at_once()
+        .on_drag(move |s: &mut crate::State, d, _| s.swipe_toast(id, d))
 }
 
 fn fit(room: f32) -> usize {
@@ -141,7 +167,8 @@ pub fn view(s: &crate::State, [top, right, bottom]: [f32; 3]) -> Option<El> {
                 .truncate()
         });
         let copy = t.toast.copy.as_ref().map(|_| {
-            el().key(format!("toast-{id}-copy"))
+            swipes(s, id, el())
+                .key(format!("toast-{id}-copy"))
                 .px(6.0)
                 .py(3.0)
                 .radius(4.0)
@@ -156,7 +183,7 @@ pub fn view(s: &crate::State, [top, right, bottom]: [f32; 3]) -> Option<El> {
                 )
         });
         let stop = s.send_shown_by(id).map(|_| {
-            row()
+            swipes(s, id, row())
                 .key(format!("toast-{id}-stop"))
                 .h(44.0)
                 .px(14.0)
@@ -173,8 +200,10 @@ pub fn view(s: &crate::State, [top, right, bottom]: [f32; 3]) -> Option<El> {
                 )
         });
         let body = body.map(|body| row().gap(8.0).items_center().child(body).children(copy));
-        row()
+        swipes(s, id, row())
             .key(format!("toast-{id}"))
+            .data(Card)
+            .offset(t.swiped[0], t.swiped[1])
             .w(WIDTH)
             .h(HEIGHT)
             .px(18.0)
