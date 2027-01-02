@@ -1193,7 +1193,6 @@ fn open_questions(rt: &mut Runtime<State>) {
     frames(rt, 10);
 }
 
-/// The answer box's bottom, at the bottom of the popup, and its top under the questions.
 fn at_the_bottom(rt: &Runtime<State>, what: &str) -> f32 {
     let rect = |key: &str| {
         element(rt, key)
