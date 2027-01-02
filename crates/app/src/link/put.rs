@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::ErrorKind;
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
 use herdr_client::{Connection, Error};
+use herdr_proto::ErrorKind;
 use herdr_proto::methods::{MachineExec, TerminalPut};
 
 use super::{News, Opened, PutFailed, Upload};
@@ -43,7 +43,7 @@ pub fn send(
         if stop.load(Ordering::Relaxed) {
             continue;
         }
-        let landed = Body::of(upload).and_then(|body| {
+        let landed = Body::of(upload).map_err(Failed::from).and_then(|body| {
             land(connection, address, &name, &body, size, stop, |n| {
                 report(News::Sending {
                     id,
@@ -57,7 +57,7 @@ pub fn send(
             Ok(Some(path)) => paths.push(path),
             Ok(None) => {}
             Err(_) if stop.load(Ordering::Relaxed) => {}
-            Err(why) => failed.push(PutFailed { name, why }),
+            Err(Failed { why, lost }) => failed.push(PutFailed { name, why, lost }),
         }
     }
     report(News::Put {
@@ -77,6 +77,7 @@ fn check(upload: &Upload) -> Result<(String, u64), PutFailed> {
         return Err(PutFailed {
             name: shown,
             why: "it has no file name".into(),
+            lost: false,
         });
     };
     let size = match upload {
@@ -86,7 +87,11 @@ fn check(upload: &Upload) -> Result<(String, u64), PutFailed> {
     };
     match size {
         Ok(size) => Ok((name, size)),
-        Err(why) => Err(PutFailed { name, why }),
+        Err(why) => Err(PutFailed {
+            name,
+            why,
+            lost: false,
+        }),
     }
 }
 
@@ -127,7 +132,7 @@ impl Body<'_> {
         let mut data = vec![0; len];
         match file.read_exact_at(&mut data, offset) {
             Ok(()) => Ok(data.into()),
-            Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 Err("it got shorter while it was being sent".into())
             }
             Err(e) => Err(unreadable(e)),
@@ -145,7 +150,7 @@ fn land(
     size: u64,
     stop: &AtomicBool,
     mut progress: impl FnMut(u64),
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Failed> {
     let first = body.piece(0, size)?;
     let put = TerminalPut {
         terminal: address.to_owned(),
@@ -156,7 +161,7 @@ fn land(
     let path = connection
         .call_timeout(put, Some(PIECE_TIMEOUT))
         .wait()
-        .map_err(|e| why(&e))?
+        .map_err(|e| Failed::by(&e))?
         .path;
     let run = |argv: &[&str]| MachineExec {
         argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -170,13 +175,15 @@ fn land(
         let ran = connection
             .call_timeout(append, Some(PIECE_TIMEOUT))
             .wait()
-            .map_err(|e| why(&e))?;
+            .map_err(|e| Failed::by(&e))?;
         let said = ran.stderr_text();
         match (ran.succeeded(), said.trim()) {
             (true, _) if ran.stdout_text().trim().parse() == Ok(so_far) => Ok(()),
-            (true, _) => Err("something else changed it while it was being sent".to_owned()),
-            (false, "") => Err("its machine couldn't write it".to_owned()),
-            (false, said) => Err(said.to_owned()),
+            (true, _) => Err("something else changed it while it was being sent"
+                .to_owned()
+                .into()),
+            (false, "") => Err("its machine couldn't write it".to_owned().into()),
+            (false, said) => Err(said.to_owned().into()),
         }
     };
     let mut offset = first.len() as u64;
@@ -185,10 +192,13 @@ fn land(
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let added = body.piece(offset, size).and_then(|piece| {
-            let so_far = offset + piece.len() as u64;
-            add(&piece, so_far).map(|()| so_far)
-        });
+        let added = body
+            .piece(offset, size)
+            .map_err(Failed::from)
+            .and_then(|piece| {
+                let so_far = offset + piece.len() as u64;
+                add(&piece, so_far).map(|()| so_far)
+            });
         match added {
             Ok(so_far) => offset = so_far,
             Err(_) if stop.load(Ordering::Relaxed) => return Ok(None),
@@ -200,6 +210,34 @@ fn land(
         progress(offset);
     }
     Ok(Some(path))
+}
+
+struct Failed {
+    why: String,
+    lost: bool,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed { why, lost: false }
+    }
+}
+
+impl Failed {
+    fn by(error: &Error) -> Failed {
+        let lost = match error {
+            Error::Rpc(e) => matches!(
+                e.kind,
+                ErrorKind::Unavailable | ErrorKind::Unreachable | ErrorKind::Busy
+            ),
+            Error::Lost | Error::Closed | Error::Timeout { .. } => true,
+            _ => false,
+        };
+        Failed {
+            why: why(error),
+            lost,
+        }
+    }
 }
 
 fn why(error: &Error) -> String {

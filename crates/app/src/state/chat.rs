@@ -4,15 +4,19 @@ use std::sync::Arc;
 
 use model::Event;
 use model::chat::{
-    self, Chat, Copy, Entry, Item, Key, Known as Kind, Picture, Queued, Told, conversation::Piece,
+    self, Attached, Chat, Copy, Entry, Item, Key, Known as Kind, Outgoing, Picture, Told, Unlanded,
+    conversation::Piece,
 };
-use rune::{Image, Tx};
+use model::{Mode, Token};
+use rune::{Image, KeyEvent, TextEdit, Tx};
 use rune_kit::markdown::Rendered;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::State;
 use crate::chats::{Known, Store};
-use crate::mobile::{Edit, Handle};
+use crate::link::{PutFailed, Upload};
+use crate::mobile::{Edit, Handle, Request};
+use crate::view::chat::field_key;
 
 /// The room a picture's small copy gets, in points.
 const TILE: (f32, f32) = (166.0, 140.0);
@@ -42,10 +46,36 @@ pub struct Chats {
     opening: Option<(Key, String, String)>,
     /// The row that stays where it is through the next change.
     hold: Option<String>,
+    /// What's in each session's message box.
+    pub(super) drafts: BTreeMap<Key, TextEdit>,
+    /// Whether what was written before this launch has been read.
+    recalled: bool,
+    /// The session whose message box had the keyboard last, until he left it.
+    writing: Option<Key>,
+    /// The files he added since the launch, by their IDs.
+    added: BTreeMap<String, Upload>,
+    thumbs: BTreeMap<String, Option<Image>>,
+    /// The files on their way, by their sends.
+    going: BTreeMap<u64, Going>,
+    slow_at: Option<f64>,
     /// Changes with the theme and the fonts.
     pub(crate) looks: u64,
     sans: Option<Option<&'static str>>,
 }
+
+/// A file on its way to a terminal's machine.
+struct Going {
+    key: Key,
+    token: Token,
+    file: String,
+    sent: u64,
+    total: u64,
+}
+
+/// A message this long on its way is waiting.
+const SLOW: f64 = 1.0;
+/// How big a picture shows in the message box, in points.
+pub const THUMB: (f32, f32) = (38.0, 24.0);
 
 impl Chats {
     pub(super) fn new(store: Store) -> Chats {
@@ -65,14 +95,13 @@ pub enum Row<'a> {
     Live(&'a Piece),
     /// What Pi does now.
     Now,
-    Queued(&'a Queued),
+    Outgoing(&'a Outgoing),
 }
 
 pub fn rows(chat: &Chat) -> usize {
     let conversation = chat.conversation();
     let live = conversation.live().map_or(0, |l| l.texts.len());
-    let queued = chat.status().map_or(0, |s| s.waiting.len());
-    conversation.entries().len() + live + 1 + queued
+    conversation.entries().len() + live + 1 + chat.outgoing().len()
 }
 
 pub fn row(chat: &Chat, i: usize) -> Option<Row<'_>> {
@@ -95,8 +124,7 @@ pub fn row(chat: &Chat, i: usize) -> Option<Row<'_>> {
     if i == 0 {
         return Some(Row::Now);
     }
-    let queued = chat.status().map_or(&[][..], |s| &s.waiting);
-    queued.get(i - 1).map(Row::Queued)
+    chat.outgoing().get(i - 1).map(Row::Outgoing)
 }
 
 pub fn row_key(row: &Row<'_>) -> String {
@@ -105,7 +133,7 @@ pub fn row_key(row: &Row<'_>) -> String {
         Row::Item(item) => format!("chat-{}", item.id),
         Row::Live(piece) => format!("chat-live-{}", piece.part),
         Row::Now => "chat-now".into(),
-        Row::Queued(queued) => format!("chat-queued-{}", queued.id),
+        Row::Outgoing(message) => format!("chat-sent-{}", message.id),
     }
 }
 
@@ -168,7 +196,7 @@ fn plain(key: String, text: String) -> Option<Block> {
 pub fn blocks(chat: &Chat, row: &Row<'_>) -> Vec<Block> {
     let item = match row {
         Row::Live(piece) => return markdown(&piece.text),
-        Row::Queued(queued) => return markdown(&queued.text),
+        Row::Outgoing(message) => return markdown(&message.text),
         Row::Item(item) => item,
         Row::Hole(_) | Row::Now => return Vec::new(),
     };
@@ -450,6 +478,21 @@ impl State {
                 self.hold_image(key, copy, bytes);
             }
             Told::Log(line) => eprintln!("horde: {line}"),
+            Told::Written { now } => self.chats.store.save_written(self.model.written(), now),
+            Told::Box(key) => self.fill_box(&key),
+            Told::Upload {
+                token,
+                key,
+                file,
+                address,
+            } => self.send_chat_file(token, key, &file, &address),
+            Told::Forget(files) => {
+                self.chats.store.forget(&files);
+                for id in files {
+                    self.chats.added.remove(&id);
+                    self.chats.thumbs.remove(&id);
+                }
+            }
         }
         self.redraw = true;
     }
@@ -525,6 +568,7 @@ impl State {
         if !self.model.chats() {
             return;
         }
+        self.recall_written();
         if self.chats.known.is_none() && !self.model.listed() {
             let mut known = self.chats.store.known();
             known.reverse();
@@ -573,8 +617,10 @@ impl State {
             self.chats.worked = worked;
             self.redraw = true;
         }
+        self.wake_slow();
         for key in shown {
             self.show_chat_pictures(&key);
+            self.show_box(&key);
         }
     }
 
@@ -636,6 +682,7 @@ impl State {
         self.chats = std::mem::take(&mut shown.chats);
         self.chats.looks = looks;
         self.chats.wanted.clear();
+        self.chats.going.clear();
     }
 
     pub fn chat_seen(&mut self, key: &Key, rows: Range<usize>) -> bool {
@@ -663,16 +710,23 @@ impl State {
         (!listed.iter().any(|q| q.address == address)).then_some(asked)
     }
 
+    fn pane_with(&self, key: &Key) -> Option<String> {
+        let world = self.model.world();
+        let shows = world
+            .live()
+            .filter(|t| self.model.chat_shown(&t.address).as_ref() == Some(key));
+        shows.filter_map(|t| world.pane_of(&t.address)).next()
+    }
+
     pub fn chat_pressed(&mut self, key: &Key, tx: &mut Tx) {
+        self.chats.writing = None;
         if self.chat_tap() {
             return;
         }
-        let world = self.model.world();
-        let pane = world
-            .live()
-            .filter(|t| self.model.chat_shown(&t.address).as_ref() == Some(key))
-            .find_map(|t| world.pane_of(&t.address));
-        if let Some(pane) = pane.filter(|p| self.model.focused_pane().as_ref() != Some(p)) {
+        if let Some(pane) = self
+            .pane_with(key)
+            .filter(|p| self.model.focused_pane().as_ref() != Some(p))
+        {
             self.act(model::Action::FocusPane(pane), tx);
         }
     }
@@ -709,6 +763,7 @@ impl State {
     /// Shows a terminal as its chat or as itself.
     pub fn show_chat(&mut self, terminal: &str, chat: bool, tx: &mut Tx) {
         self.chats.touch = None;
+        self.chats.writing = None;
         let terminal = terminal.to_owned();
         self.chat_does(chat::Event::Show { terminal, chat }, tx);
         let pane = self.model.focused_pane().map(model::Focus::Pane);
@@ -977,6 +1032,336 @@ impl State {
         }
         self.redraw = true;
         self.apply_ui(tx);
+    }
+
+    fn recall_written(&mut self) {
+        // Until it's the one on screen, another State has what he writes.
+        if self.chats.recalled || self.behind {
+            return;
+        }
+        self.chats.recalled = true;
+        let written = self.chats.store.written();
+        if !written.is_empty() {
+            self.step(self.now, Event::Chat(chat::Event::Written(written)));
+            self.redraw = true;
+        }
+        self.chats.store.sweep(&self.model.written_files());
+    }
+
+    /// Saves what he wrote before this one goes.
+    pub(super) fn keep_written(&mut self) {
+        if self.chats.recalled && !self.behind {
+            self.chats.store.save_written(self.model.written(), true);
+        }
+    }
+
+    /// The session whose message box gets what's typed.
+    pub fn chat_writing_to(&self) -> Option<Key> {
+        let covered =
+            matches!(self.model.mode(), Mode::Popup(_)) || self.model.pictures().is_some();
+        if covered || self.model.peeked().is_some() {
+            return None;
+        }
+        match self.model.focused_pane() {
+            Some(pane) => self.chat_in(&pane),
+            None => self.chat_away().map(|k| k.key.clone()),
+        }
+    }
+
+    /// Puts the keyboard in the message box. Whether there's one.
+    pub(super) fn write_in_chat(&mut self) -> bool {
+        let key = self.chat_writing_to();
+        self.ui.focus_key = key.as_ref().map(field_key).or(self.ui.focus_key.take());
+        key.is_some()
+    }
+
+    /// Takes the keyboard out of the message box, for a later tap elsewhere not to bring it back.
+    pub(super) fn leave_the_box(&mut self) {
+        self.chats.writing = None;
+        match self.model.focused_pane() {
+            Some(pane) => self.ui.focus = Some(model::Focus::Pane(pane)),
+            None => self.ui.focus_key = Some("chat-away".into()),
+        }
+    }
+
+    /// What was open over the chat closed: the keyboard goes back to the box it came from.
+    pub(super) fn back_to_the_box(&mut self) {
+        let Some(model::Focus::Pane(pane)) = &self.ui.focus else {
+            return;
+        };
+        let shown = self.chat_in(pane);
+        match self
+            .chats
+            .writing
+            .take_if(|key| shown.as_ref() != Some(key))
+        {
+            None if self.chats.writing.is_some() => {
+                self.ui.focus = None;
+                self.ui.focus_key = self.chats.writing.as_ref().map(field_key);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn chat_box_focus(&mut self, key: &Key, gained: bool, tx: &mut Tx) {
+        if !gained {
+            return;
+        }
+        if let Some(pane) = self
+            .pane_with(key)
+            .filter(|p| self.model.focused_pane().as_ref() != Some(p))
+        {
+            self.act(model::Action::FocusPane(pane), tx);
+        }
+        self.chats.writing = Some(key.clone());
+    }
+
+    pub fn chat_edit_box(&mut self, key: &Key) -> &mut TextEdit {
+        self.chats.drafts.entry(key.clone()).or_default()
+    }
+
+    pub(crate) fn chat_box(&self, key: &Key) -> Option<&TextEdit> {
+        self.chats.drafts.get(key)
+    }
+
+    fn show_box(&mut self, key: &Key) {
+        let draft = self.model.draft(key);
+        if !self.chats.drafts.contains_key(key) {
+            let edit = TextEdit::new(draft.text.clone());
+            self.chats.drafts.insert(key.clone(), edit);
+            self.redraw = true;
+        }
+        for file in &draft.files {
+            if !self.chats.thumbs.contains_key(&file.id) {
+                let thumb = self.thumb(file);
+                self.chats.thumbs.insert(file.id.clone(), thumb);
+                self.redraw = true;
+            }
+        }
+    }
+
+    fn thumb(&self, file: &Attached) -> Option<Image> {
+        const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+        let extension = file.name.rsplit_once('.')?.1.to_ascii_lowercase();
+        let cache = self.images.as_ref();
+        let cache = cache.filter(|_| PICTURES.contains(&extension.as_str()))?;
+        let bytes: Arc<[u8]> = match self.chats.added.get(&file.id) {
+            Some(Upload::Bytes { data, .. }) => data.clone(),
+            _ => std::fs::read(self.chats.store.kept(file)?).ok()?.into(),
+        };
+        let image = cache.load_scaled(bytes, 2.0 * THUMB.0, self.zoom() * self.scale);
+        if self.synchronous {
+            let _ = image.wait();
+        }
+        Some(image)
+    }
+
+    pub(crate) fn chat_thumb(&self, file: &str) -> Option<&Image> {
+        let image = self.chats.thumbs.get(file)?.as_ref()?;
+        image.error().is_none().then_some(image)
+    }
+
+    fn fill_box(&mut self, key: &Key) {
+        let text = self.model.draft(key).text;
+        self.chat_edit_box(key).replace_text(text);
+    }
+
+    pub fn chat_wrote(&mut self, key: &Key) {
+        let text = self.chat_edit_box(key).text.clone();
+        self.step(self.now, Event::Chat(chat::Event::Draft(key.clone(), text)));
+        self.redraw = true;
+    }
+
+    pub(super) fn chat_pasted(&mut self, key: &Key, text: &str) {
+        self.chat_edit_box(key).paste(text);
+        self.chat_wrote(key);
+    }
+
+    /// Opens the phone's pickers for a file to go with the message.
+    pub fn chat_share(&mut self, key: &Key) {
+        self.mobile_request(Request::Share(crate::chats::target(key)));
+    }
+
+    pub(crate) fn chat_attach(&mut self, key: &Key, uploads: Vec<Upload>) {
+        let mut files = Vec::new();
+        for upload in uploads {
+            let file = Attached::new(upload.name().unwrap_or_else(|| "a file".into()));
+            self.chats.store.keep(&file, upload.clone());
+            self.chats.added.insert(file.id.clone(), upload);
+            files.push(file);
+        }
+        let attach = chat::Event::Attach(key.clone(), files);
+        self.step(self.now, Event::Chat(attach));
+        self.redraw = true;
+    }
+
+    pub fn chat_send(&mut self, key: &Key, tx: &mut Tx) {
+        if self.chat_edit_box(key).finish_composition() {
+            self.chat_wrote(key);
+        }
+        if self.model.draft(key).is_empty() {
+            return;
+        }
+        self.chat_does(chat::Event::Send(key.clone()), tx);
+        self.chat_to_newest(key, tx);
+    }
+
+    pub fn chat_stop(&mut self, key: &Key, tx: &mut Tx) {
+        self.chat_does(chat::Event::Stop(key.clone()), tx);
+    }
+
+    /// Puts a message that hasn't gone back in the box.
+    pub fn chat_take_back(&mut self, key: &Key, id: &str, to: &Key, tx: &mut Tx) {
+        if self.chat_tap() {
+            return;
+        }
+        let going = self.chats.going.iter();
+        let stopped: Vec<u64> = going
+            .filter(|(_, going)| going.key == *key)
+            .map(|(send, _)| *send)
+            .collect();
+        for send in stopped {
+            self.link.stop_put(send);
+            self.chats.going.remove(&send);
+        }
+        let back = chat::Event::TakeBack {
+            key: key.clone(),
+            id: id.to_owned(),
+            to: to.clone(),
+        };
+        self.chat_does(back, tx);
+    }
+
+    /// Whether Return sends the message, as a hardware keyboard's does, or starts a new line in it.
+    fn return_sends(&self, ev: &KeyEvent) -> bool {
+        let hardware = self.mobile.as_ref().is_none_or(|m| m.hardware_keyboard);
+        hardware && !ev.mods.shift && !ev.mods.alt
+    }
+
+    /// A key no shortcut took, with the keyboard in a chat or its message box.
+    pub(super) fn chat_key(&mut self, ev: &KeyEvent, focused: Option<&str>, tx: &mut Tx) -> bool {
+        use rune::Key as Typed;
+        let Some(key) = self.chat_writing_to() else {
+            return false;
+        };
+        let field = field_key(&key);
+        let in_box = focused == Some(&*field);
+        if !in_box && focused.is_some_and(|f| !f.starts_with("pane-") && f != "chat-away") {
+            return false;
+        }
+        if self.chat_box(&key).is_some_and(TextEdit::is_composing) {
+            return false;
+        }
+        match &ev.key {
+            Typed::Escape => {
+                if !self.chat_tap() && self.chat_works(&key).is_some() {
+                    self.chat_stop(&key, tx);
+                }
+                true
+            }
+            Typed::Tab => true,
+            Typed::Command('v') => {
+                self.mobile_paste(Some(&field));
+                true
+            }
+            _ if !in_box => {
+                tx.focus(field, false);
+                tx.send_key(ev.clone());
+                true
+            }
+            Typed::Enter => {
+                if self.return_sends(ev) {
+                    self.chat_send(&key, tx);
+                } else {
+                    self.chat_edit_box(&key).insert("\n");
+                    self.chat_wrote(&key);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A message on its way for longer than that says it waits.
+    fn wake_slow(&mut self) {
+        let chats = self.chats_on_screen();
+        let sent = chats.iter().filter_map(|key| self.model.chat(key));
+        let since = sent.flat_map(Chat::outgoing).filter_map(|m| match m.how {
+            chat::How::Sending(since) => Some(since + SLOW),
+            _ => None,
+        });
+        if let Some(due) = since.filter(|due| *due > self.now).reduce(f64::min) {
+            self.wake_at(due);
+            self.chats.slow_at = Some(due);
+        } else if self.chats.slow_at.take().is_some_and(|due| due <= self.now) {
+            self.redraw = true;
+        }
+    }
+
+    pub(crate) fn chat_slow(&self, since: f64) -> bool {
+        self.now >= since + SLOW
+    }
+
+    fn send_chat_file(&mut self, token: Token, key: Key, file: &Attached, address: &str) {
+        let added = self.chats.added.get(&file.id).cloned();
+        let Some(upload) = added.or_else(|| self.chats.store.kept(file).map(Upload::File)) else {
+            let gone = Unlanded::Refused("It's no longer on this device".into());
+            let landed = chat::Event::Uploaded(key, token, Err(gone));
+            self.step(self.now, Event::Chat(landed));
+            return;
+        };
+        let send = self.next_send();
+        let going = Going {
+            key,
+            token,
+            file: file.id.clone(),
+            sent: 0,
+            total: 0,
+        };
+        self.chats.going.insert(send, going);
+        self.link.put(send, address, vec![upload]);
+    }
+
+    pub(super) fn chat_file_sending(&mut self, send: u64, sent: u64, total: u64) -> bool {
+        let Some(going) = self.chats.going.get_mut(&send) else {
+            return false;
+        };
+        (going.sent, going.total) = (sent, total);
+        self.redraw = true;
+        true
+    }
+
+    pub(super) fn chat_file_sent(
+        &mut self,
+        send: u64,
+        paths: &[String],
+        failed: &[PutFailed],
+    ) -> bool {
+        let Some(going) = self.chats.going.remove(&send) else {
+            return false;
+        };
+        let landed = match (paths.first(), failed.first()) {
+            (Some(path), _) => Ok(path.clone()),
+            (None, Some(failed)) if !failed.lost => {
+                Err(Unlanded::Refused(super::send::capitalized(&failed.why)))
+            }
+            (None, _) => Err(Unlanded::Lost),
+        };
+        let landed = chat::Event::Uploaded(going.key, going.token, landed);
+        self.step(self.now, Event::Chat(landed));
+        self.redraw = true;
+        true
+    }
+
+    pub(super) fn end_chat_files(&mut self) {
+        self.chats.going.clear();
+    }
+
+    /// How far a file on its way is.
+    pub(crate) fn chat_progress(&self, file: &str) -> Option<String> {
+        let mut going = self.chats.going.values();
+        let going = going.find(|g| g.file == file && g.total > 0)?;
+        Some(super::send::progress(going.sent, going.total))
     }
 
     /// The font the phone's own apps are read in.

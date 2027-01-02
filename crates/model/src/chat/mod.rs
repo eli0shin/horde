@@ -1,5 +1,6 @@
 pub mod conversation;
 pub mod feed;
+pub mod outbox;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -14,6 +15,7 @@ pub use conversation::{
     Applied, Conversation, Entry, Group, Item, Kind, Known, Live, Picture, Queued, Status,
 };
 pub use feed::{Call, Failure, Feed, Full, LABEL, Row};
+pub use outbox::{Attached, Draft, How, Outbox, Outgoing, Unlanded, Written};
 
 use crate::effect::{Effect, Effects, Level, Request, Toast, Token};
 use crate::model::{Model, Pending};
@@ -48,6 +50,7 @@ pub(crate) enum Ask {
     Full(String),
     Picture(Copy),
     File(String),
+    Stop,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +73,29 @@ pub enum Event {
         terminal: String,
         chat: bool,
     },
+    /// What was saved of what he wrote, once after the launch.
+    Written(Vec<Written>),
+    Draft(Key, String),
+    Attach(Key, Vec<Attached>),
+    Detach(Key, String),
+    /// Sends what's in the box.
+    Send(Key),
+    /// Puts a message of a session back in the box, of the same one or another.
+    TakeBack {
+        key: Key,
+        id: String,
+        to: Key,
+    },
+    /// Sends a message of one session to another.
+    SendHere {
+        key: Key,
+        id: String,
+        to: Key,
+    },
+    Forget(Key, String),
+    /// Where a file landed, after [`Told::Upload`].
+    Uploaded(Key, Token, Result<String, Unlanded>),
+    Stop(Key),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +104,20 @@ pub enum Told {
     Save(Key),
     Picture(Key, Copy, Arc<[u8]>),
     Log(String),
+    /// What he wrote changed. Before anything else goes out if it's `now`.
+    Written {
+        now: bool,
+    },
+    /// The box of a session has something else in it than he typed.
+    Box(Key),
+    Upload {
+        token: Token,
+        key: Key,
+        file: Attached,
+        address: String,
+    },
+    /// Files that no message has any more.
+    Forget(Vec<String>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -143,6 +183,7 @@ pub struct Chat {
     wholes: BTreeMap<String, Whole>,
     pictures: Vec<Copy>,
     missing: BTreeSet<String>,
+    outgoing: Vec<Outgoing>,
 }
 
 impl Chat {
@@ -165,6 +206,16 @@ impl Chat {
 
     pub fn status(&self) -> Option<&Status> {
         self.conversation.status()
+    }
+
+    /// The messages after the last one, as far as they've got.
+    pub fn outgoing(&self) -> &[Outgoing] {
+        &self.outgoing
+    }
+
+    /// Whether Pi was told to stop and hasn't said it will.
+    pub fn stopping(&self) -> bool {
+        self.flying.contains_key(&Ask::Stop)
     }
 
     /// For how many seconds Pi has worked, by its machine's clock.
@@ -263,6 +314,7 @@ pub(crate) struct Chats {
     reads: BTreeMap<Key, Chat>,
     /// The last one shown comes last.
     recent: Vec<Key>,
+    pub(crate) outboxes: BTreeMap<Key, Outbox>,
     no_curl: BTreeSet<MachineKey>,
     /// The picture to open when it comes, while its session stays on screen.
     picture: Option<(Key, Token)>,
@@ -274,6 +326,10 @@ impl Chats {
         self.recent.retain(|k| k != key);
         self.recent.push(key.clone());
     }
+}
+
+fn not_stopped(why: &str) -> Effect {
+    Effect::Toast(Toast::new(Level::Error, "Couldn't stop Pi", why))
 }
 
 fn wall_ms() -> u64 {
@@ -353,18 +409,28 @@ impl Model {
         }
         self.chats.reads = taken.reads;
         self.chats.recent = taken.recent;
+        for outbox in taken.outboxes.values_mut() {
+            outbox.lost();
+        }
+        self.chats.outboxes = taken.outboxes;
         self.chats.wake = None;
     }
 
-    pub(crate) fn chats_connected(&mut self) {
+    pub(crate) fn chats_connected(&mut self, fx: &mut Effects) {
         self.chats.no_curl.clear();
-        self.chats_lost();
+        self.chats_lost(fx);
     }
 
-    pub(crate) fn chats_lost(&mut self) {
+    pub(crate) fn chats_lost(&mut self, fx: &mut Effects) {
         self.chats.wake = None;
         for chat in self.chats.reads.values_mut() {
+            if chat.stopping() {
+                fx.push(not_stopped("The connection dropped"));
+            }
             chat.lost();
+        }
+        for outbox in self.chats.outboxes.values_mut() {
+            outbox.lost();
         }
     }
 
@@ -424,6 +490,33 @@ impl Model {
                     self.view.as_terminal.insert(place);
                 }
             }
+            Event::Written(written) => self.chats_written(written),
+            Event::Draft(key, text) => self.wrote(key, text, fx),
+            Event::Attach(key, files) => self.attached(key, files, fx),
+            Event::Detach(key, id) => self.detached(&key, &id, fx),
+            Event::Send(key) => self.send_draft(key, fx),
+            Event::TakeBack { key, id, to } => self.take_back(&key, &id, &to, fx),
+            Event::SendHere { key, id, to } => self.send_here(&key, &id, to, fx),
+            Event::Forget(key, id) => self.forget_message(&key, &id, fx),
+            Event::Uploaded(key, token, landed) => self.uploaded(&key, token, landed, fx),
+            Event::Stop(key) => self.stop_pi(&key, fx),
+        }
+    }
+
+    fn stop_pi(&mut self, key: &Key, fx: &mut Effects) {
+        let Some(chat) = self.chats.reads.get(key).filter(|c| !c.stopping()) else {
+            return;
+        };
+        let Some(since) = chat.status().and_then(|s| s.working) else {
+            return;
+        };
+        let shown = self.chats_on_screen();
+        let found = shown.into_iter().find(|(_, k, _)| k == key);
+        match found.filter(|_| self.chat_reached(key)) {
+            Some((address, _, feed)) => {
+                self.ask_chat(key, &address, &feed, Ask::Stop, &Call::Stop(since), fx);
+            }
+            None => fx.push(not_stopped("Its machine isn't connected")),
         }
     }
 
@@ -485,10 +578,12 @@ impl Model {
             let oldest = self.chats.recent.remove(0);
             self.chats.reads.remove(&oldest);
         }
+        let mut wake = self.settle_outboxes(fx);
+        self.show_outgoing(&shown);
         if !(self.connected && self.listed && self.window_active) {
+            self.wake_chats(wake, fx);
             return;
         }
-        let mut wake: Option<f64> = None;
         for (address, key, feed) in shown {
             if away.contains(&machine_of(&address).map(str::to_owned)) {
                 continue;
@@ -505,10 +600,30 @@ impl Model {
                 self.ask_chat(&key, &address, &feed, ask, &call, fx);
             }
         }
+        self.wake_chats(wake, fx);
+    }
+
+    fn wake_chats(&mut self, wake: Option<f64>, fx: &mut Effects) {
         if wake.is_some() && wake != self.chats.wake {
             fx.push(Effect::WakeAt(wake.unwrap_or(self.now)));
         }
         self.chats.wake = wake;
+    }
+
+    fn show_outgoing(&mut self, shown: &[(String, Key, Feed)]) {
+        let keys: Vec<Key> = self.chats.reads.keys().cloned().collect();
+        for key in keys {
+            let left = shown.iter().find(|(_, k, _)| *k == key);
+            let left = left.map(|(address, ..)| self.left_behind(&key, address));
+            let outbox = self.chats.outboxes.get(&key);
+            let Some(chat) = self.chats.reads.get_mut(&key) else {
+                continue;
+            };
+            let none = Outbox::default();
+            let mut outgoing = outbox.unwrap_or(&none).outgoing(chat.conversation.status());
+            outgoing.extend(left.unwrap_or_default());
+            chat.outgoing = outgoing;
+        }
     }
 
     fn ask_chat(
@@ -610,6 +725,14 @@ impl Model {
                     }
                 }
                 chat.astray = false;
+                let outbox = self.chats.outboxes.get_mut(&key);
+                let went = outbox
+                    .zip(chat.conversation.status())
+                    .and_then(|(outbox, status)| outbox.confirm(status, token));
+                if let Some(files) = went {
+                    fx.push(Effect::Chat(Told::Written { now: true }));
+                    fx.push(Effect::Chat(Told::Forget(files)));
+                }
                 !(empty && started && now - asked < SOON)
             }),
             Ask::Old => feed::answer::<feed::Old>(ran).map(|old| {
@@ -643,6 +766,16 @@ impl Model {
                 fx.push(Effect::Chat(told));
                 true
             }),
+            Ask::Stop => {
+                let why = match feed::answer::<feed::Sent>(ran) {
+                    Ok(_) => return,
+                    Err(Failure::NoFeed) => "Pi isn't running",
+                    Err(Failure::Refused(_)) => "This Pi can't be stopped from here",
+                    Err(_) => "No answer from its machine",
+                };
+                fx.push(not_stopped(why));
+                return;
+            }
             Ask::File(_) => match feed::answer::<feed::File>(ran) {
                 _ if self.chats.picture.take_if(|(_, t)| *t == token).is_none() => return,
                 Ok(file) => {

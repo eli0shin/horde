@@ -5,7 +5,7 @@ use herdr_frontend::config::settings::Settings;
 use herdr_frontend::fixtures;
 use herdr_frontend::home::Home;
 use herdr_frontend::link::packed;
-use herdr_frontend::link::{Fake, Offline, Out};
+use herdr_frontend::link::{Fake, Offline, Out, Upload};
 use herdr_frontend::mobile::{AppKey, Device, Machines, Mobile, Request, Round, Side, Strip};
 use herdr_frontend::state::Attach;
 use herdr_frontend::window::Keeper;
@@ -148,6 +148,7 @@ impl Phone {
     fn tap(&mut self, key: &str) {
         let (x, y) = self.rt.find(key).unwrap_or_else(|| panic!("no {key}"));
         self.rt.touch(9, TouchPhase::Started, x, y, 0.0);
+        self.rt.state.mobile_tapped();
         self.rt.touch(9, TouchPhase::Ended, x, y, 0.05);
         self.frames(3);
     }
@@ -249,7 +250,6 @@ fn a_session_shows_as_its_chat_and_its_terminal_is_left_alone() {
         "Convert them. Also make the chart readable in the dark, and show me both.",
         "2 commands, 2 reads, 2 edits",
         "Both are done. All 48 tests pass.",
-        "Message Pi",
     ] {
         assert!(shown.contains(words), "{words:?} in {shown}");
     }
@@ -489,26 +489,447 @@ fn what_was_read_shows_at_the_next_launch_before_anything_connects() {
     assert_eq!(asked, ["new?h=21&wait=25"], "only what's missing");
 }
 
-#[test]
-fn nothing_typed_or_pasted_over_a_chat_goes_to_its_terminal() {
-    let mut phone = Phone::reading("typed");
-    for c in ["l", "s"] {
-        phone.rt.key(rune::KeyEvent {
-            key: rune::Key::Text(c.into()),
-            mods: Default::default(),
-        });
-        phone.frames(1);
+fn key(rt: &mut Runtime<State>, key: rune::Key, mods: rune::Mods) {
+    rt.key(rune::KeyEvent { key, mods });
+    frames(rt, 2);
+}
+
+fn types(rt: &mut Runtime<State>, text: &str) {
+    for c in text.chars() {
+        key(rt, rune::Key::Text(c.into()), Default::default());
     }
+}
+
+fn wants_keyboard(rt: &Runtime<State>) -> bool {
+    rt.state.wants_soft_keyboard(rt.presented_focus_key())
+}
+
+fn chat_key() -> model::chat::Key {
+    model::chat::Key {
+        core: "core-tides".into(),
+        session: fixtures::CHAT_SESSION.into(),
+    }
+}
+
+fn box_key() -> String {
+    format!("chat-message-{}", fixtures::CHAT_SESSION)
+}
+
+fn written(rt: &Runtime<State>) -> String {
+    rt.state.model.draft(&chat_key()).text
+}
+
+fn picked(name: &str, data: &[u8]) -> Vec<Upload> {
+    vec![Upload::Bytes {
+        name: name.into(),
+        data: data.to_vec().into(),
+    }]
+}
+
+impl Phone {
+    /// What was sent to Pi.
+    fn sent(&self) -> Vec<String> {
+        let core = self.fake.core();
+        let sent = core.feed_sent.iter().filter_map(|m| m["x"].as_str());
+        sent.map(str::to_owned).collect()
+    }
+
+    fn attaches_file(&mut self, name: &str, data: &[u8]) {
+        let target = herdr_frontend::chats::target(&chat_key());
+        let files = picked(name, data);
+        self.rt.update(|s, tx| s.mobile_send(&target, files, tx));
+        self.frames(3);
+    }
+}
+
+#[test]
+fn what_he_types_goes_in_the_message_box_and_never_to_the_terminal() {
+    let mut phone = Phone::reading("typed");
+    assert!(!wants_keyboard(&phone.rt), "the keyboard is down");
+    types(&mut phone.rt, "ls");
+    assert_eq!(phone.rt.presented_focus_key(), Some(&*box_key()));
+    assert!(wants_keyboard(&phone.rt));
+    assert_eq!(written(&phone.rt), "ls");
+    key(&mut phone.rt, rune::Key::Left, Default::default());
+    types(&mut phone.rt, "-");
+    assert_eq!(written(&phone.rt), "l-s", "the arrows move in it");
+
+    let target = herdr_frontend::chats::target(&chat_key());
+    let [x, y, w, h] = phone.rt.presented("keybar-keys").unwrap().0;
+    phone.drag((x + w - 20.0, y + h / 2.0), (x + 20.0, y + h / 2.0));
     phone.tap("keybar-paste");
-    phone.tap("keybar-keyboard");
-    assert!(phone.rt.state.take_mobile_requests().is_empty());
-    let focused = phone.rt.presented_focus_key().map(str::to_owned);
-    assert!(!phone.rt.state.wants_soft_keyboard(focused.as_deref()));
+    phone.tap("keybar-share");
+    let asked = phone.rt.state.take_mobile_requests();
+    let want = [
+        Request::Paste(target.clone()),
+        Request::Share(target.clone()),
+    ];
+    assert_eq!(asked, want);
+    phone
+        .rt
+        .update(|s, tx| s.mobile_pasted(&target, "x\ny", tx));
     phone.frames(2);
-    assert_eq!(phone.attaches(), 0);
+    assert_eq!(written(&phone.rt), "l-x\nys");
+
+    phone.view_kept();
     phone.tap("chat-switch-terminal");
     let typed = phone.fake.sent_to("t1").into_iter();
     assert_eq!(typed.filter(|o| matches!(o, Out::Input(_))).count(), 0);
+}
+
+#[test]
+fn the_strips_keyboard_button_brings_the_keyboard_for_the_box_and_puts_it_away() {
+    let mut phone = Phone::reading("button");
+    phone.tap("keybar-keyboard");
+    assert!(wants_keyboard(&phone.rt));
+    assert_eq!(phone.rt.presented_focus_key(), Some(&*box_key()));
+    phone.rt.set_keyboard_inset(265.0);
+    phone.frames(2);
+    let low = message_box(&phone.rt);
+    assert!(
+        low[1] + low[3] <= CLOSED.1 - 265.0,
+        "it stands on the keyboard"
+    );
+    phone.tap("keybar-keyboard");
+    assert!(!wants_keyboard(&phone.rt));
+    phone.rt.set_keyboard_inset(0.0);
+    phone.frames(2);
+    phone.tap("chat-message");
+    assert!(wants_keyboard(&phone.rt), "a tap on the box brings it too");
+    let focused = phone.rt.presented_focus_key().map(str::to_owned);
+    phone.rt.state.mobile_keyboard_dismissed(focused.as_deref());
+    phone.frames(2);
+    phone.tap("chat-attach");
+    assert!(!wants_keyboard(&phone.rt), "but one on a button doesn't");
+}
+
+#[test]
+fn return_on_the_screen_starts_a_line_and_a_hardware_keyboards_sends() {
+    let mut phone = Phone::reading("return");
+    let shift = rune::Mods {
+        shift: true,
+        ..Default::default()
+    };
+    types(&mut phone.rt, "a");
+    key(&mut phone.rt, rune::Key::Enter, Default::default());
+    types(&mut phone.rt, "b");
+    assert_eq!(written(&phone.rt), "a\nb");
+    assert!(phone.sent().is_empty());
+    phone.rt.update(|s, _| s.mobile_hardware_keyboard(true));
+    phone.frames(2);
+    key(&mut phone.rt, rune::Key::Enter, shift);
+    types(&mut phone.rt, "c");
+    assert_eq!(written(&phone.rt), "a\nb\nc");
+    key(&mut phone.rt, rune::Key::Enter, Default::default());
+    assert_eq!(phone.sent(), ["a\nb\nc"]);
+    assert_eq!(written(&phone.rt), "");
+    types(&mut phone.rt, "d");
+    assert_eq!(written(&phone.rt), "d", "the box keeps the keyboard");
+}
+
+#[test]
+fn the_box_grows_with_its_text_and_then_scrolls_with_the_cursor_in_view() {
+    let mut phone = Phone::reading("grows");
+    let heights: Vec<f32> = (0..9)
+        .map(|n| {
+            if n > 0 {
+                key(&mut phone.rt, rune::Key::Enter, Default::default());
+            }
+            types(&mut phone.rt, "x");
+            message_box(&phone.rt)[3]
+        })
+        .collect();
+    assert!((heights[0] - 46.0).abs() < 1.1, "{heights:?}");
+    assert!((heights[1] - heights[0] - 21.0).abs() < 0.5, "{heights:?}");
+    assert_eq!(heights[5], heights[8], "six lines at most: {heights:?}");
+    let [_, y, _, h] = message_box(&phone.rt);
+    let caret = element(&phone.rt, &box_key())
+        .unwrap()
+        .caret
+        .expect("a cursor");
+    assert!(
+        caret[1] >= y && caret[1] + caret[3] <= y + h,
+        "{caret:?}, {y}, {h}"
+    );
+    let shown = texts(&phone.rt);
+    assert!(
+        shown.contains("Both are done."),
+        "the chat stays at its end"
+    );
+}
+
+#[test]
+fn a_sent_message_shows_at_the_end_until_pi_has_it() {
+    let mut phone = Phone::reading("sent");
+    types(&mut phone.rt, "Fix it");
+    phone.tap("chat-send");
+    assert_eq!(phone.sent(), ["Fix it"]);
+    let shown = texts(&phone.rt);
+    assert!(
+        shown.contains("Fix it") && !shown.contains("waiting"),
+        "{shown}"
+    );
+    phone.says("send", json!({"st": "held"}));
+    let n = phone.fake.core().feed_sent[0]["n"].clone();
+    let bubbles = |phone: &Phone| texts(&phone.rt).matches("Fix it").count();
+    let once = bubbles(&phone);
+    phone.says(
+        "new?h=21",
+        json!({"a": "21", "h": "22", "i": [{"d": "22", "k": "u", "x": "Fix it", "n": n}]}),
+    );
+    assert_eq!(bubbles(&phone), once);
+    assert!(element(&phone.rt, "chat-22").is_some());
+    assert!(phone.rt.state.model.written().is_empty());
+}
+
+#[test]
+fn the_first_message_of_a_session_shows_as_soon_as_its_sent() {
+    let mut phone = Phone::new("first");
+    phone.says(
+        "new?n=5",
+        json!({"a": null, "h": "0", "i": [], "t": {"v": "1", "now": 0}}),
+    );
+    assert!(texts(&phone.rt).contains("Nothing said yet"));
+    types(&mut phone.rt, "Hello");
+    phone.tap("chat-send");
+    let shown = texts(&phone.rt);
+    assert!(
+        shown.contains("Hello") && !shown.contains("Nothing said yet"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn messages_written_offline_wait_there_and_go_at_the_next_launch_too() {
+    let phone = Phone::reading("waits");
+    phone.kept(1);
+    let home = phone.home.clone();
+    let mut rt = launch(&home, None, true);
+    for text in ["Make the labels bigger.", "Then put it on my phone."] {
+        types(&mut rt, text);
+        let (x, y) = rt.find("chat-send").unwrap();
+        rt.touch(9, TouchPhase::Started, x, y, 0.0);
+        rt.touch(9, TouchPhase::Ended, x, y, 0.05);
+        frames(&mut rt, 3);
+    }
+    let shown = texts(&rt);
+    assert_eq!(shown.matches("waiting to send").count(), 2, "{shown}");
+    types(&mut rt, "And a draft");
+    let saved = |home: &Path| std::fs::read_to_string(home.join("chats/written.json"));
+    phone.until(|home| saved(home).is_ok_and(|t| t.contains("And a draft")));
+    drop(rt);
+
+    let fake = fixtures::chat_core();
+    let again = launch(&home, Some(fake.clone()), true);
+    assert_eq!(written(&again), "And a draft");
+    let sent = fake.core().feed_sent.clone();
+    assert_eq!(sent.len(), 1, "one at a time");
+    assert_eq!(sent[0]["x"], "Make the labels bigger.");
+    assert_eq!(sent[0]["s"], fixtures::CHAT_SESSION);
+}
+
+#[test]
+fn a_connection_dropped_in_the_middle_of_a_send_sends_it_once() {
+    let mut phone = Phone::reading("dropped");
+    types(&mut phone.rt, "Fix it");
+    phone.tap("chat-send");
+    phone.fake.lose_connection();
+    phone.frames(3);
+    assert!(texts(&phone.rt).contains("waiting to send"));
+    phone.fake.come_back();
+    phone.frames(4);
+    let sent = phone.fake.core().feed_sent.clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1], "the same message, by its ID");
+    phone.says("send", json!({"st": "held"}));
+    let too_late = "an answer from before the drop";
+    assert!(texts(&phone.rt).contains("waiting to send"), "{too_late}");
+    phone.says("send", json!({"st": "in", "d": "22"}));
+    phone.frames(3);
+    assert_eq!(phone.fake.core().feed_sent.len(), 2);
+    assert!(!texts(&phone.rt).contains("waiting to send"));
+}
+
+#[test]
+fn a_chat_whose_terminal_was_shown_says_reconnecting_only_until_its_back() {
+    let mut phone = Phone::reading("back");
+    phone.tap("chat-switch-terminal");
+    phone.tap("chat-switch-chat");
+    phone.fake.lose_connection();
+    phone.frames(3);
+    assert!(texts(&phone.rt).contains("reconnecting"));
+    phone.fake.come_back();
+    phone.frames(4);
+    assert!(!texts(&phone.rt).contains("reconnecting"));
+}
+
+#[test]
+fn send_is_stop_while_pi_works_and_nothing_is_written() {
+    let mut phone = Phone::reading("stop");
+    assert!(element(&phone.rt, "chat-stop").is_none());
+    phone.says(
+        "new?h=21",
+        json!({"t": {"v": "2", "now": 5_000, "w": 1_000}}),
+    );
+    assert!(element(&phone.rt, "chat-send").is_none());
+    phone.tap("chat-stop");
+    assert_eq!(phone.fake.core().feed_sent, [json!({"w": 1_000})]);
+    phone.says("stop", json!({"st": "stopped"}));
+    types(&mut phone.rt, "Then this");
+    assert!(element(&phone.rt, "chat-stop").is_none());
+    phone.tap("chat-send");
+    assert_eq!(phone.sent(), ["Then this"]);
+    key(&mut phone.rt, rune::Key::Escape, Default::default());
+    let last = phone.fake.core().feed_sent.last().cloned();
+    assert_eq!(
+        last,
+        Some(json!({"w": 1_000})),
+        "esc stops Pi as in its terminal"
+    );
+    phone.says("new?h=21", json!({"t": {"v": "3", "now": 9_000}}));
+    let count = phone.fake.core().feed_sent.len();
+    key(&mut phone.rt, rune::Key::Escape, Default::default());
+    assert_eq!(
+        phone.fake.core().feed_sent.len(),
+        count,
+        "and only while it works"
+    );
+}
+
+#[test]
+fn files_show_in_the_box_go_beside_the_terminal_and_their_paths_in_the_message() {
+    let mut phone = Phone::reading("files");
+    phone.tap("chat-attach");
+    let target = herdr_frontend::chats::target(&chat_key());
+    assert_eq!(
+        phone.rt.state.take_mobile_requests(),
+        [Request::Share(target)]
+    );
+    let chart = fixtures::chart(160, 100, [122, 162, 247]);
+    for (name, data) in [("IMG 42.png", &*chart), ("a.csv", b"a"), ("b.csv", b"b")] {
+        phone.attaches_file(name, data);
+    }
+    assert!(
+        phone.fake.core().puts.is_empty(),
+        "nothing goes before he sends"
+    );
+    let out = |phone: &Phone| {
+        let all = phone.rt.elements().into_iter();
+        let all = all.filter(|e| e.key.as_deref() == Some("chat-file-out"));
+        all.map(|e| (e.path, e.label.unwrap())).collect::<Vec<_>>()
+    };
+    let chips = out(&phone);
+    assert_eq!(chips.len(), 3);
+    assert_eq!(chips[2].1, "Remove b.csv");
+    phone.tap(&chips[2].0);
+    assert_eq!(out(&phone).len(), 2);
+    types(&mut phone.rt, "See these");
+    phone.tap("chat-send");
+    assert!(out(&phone).is_empty());
+    let puts = phone.fake.core().puts.clone();
+    let went: Vec<_> = puts
+        .iter()
+        .map(|(a, u)| (&**a, u[0].name().unwrap()))
+        .collect();
+    assert_eq!(went, [("t1", "IMG 42.png".into()), ("t1", "a.csv".into())]);
+    assert_eq!(phone.sent(), ["'/there/IMG 42.png' /there/a.csv See these"]);
+    assert!(phone.rt.state.toasts.shown.is_empty());
+}
+
+#[test]
+fn a_file_on_its_way_says_how_far_and_stop_puts_the_message_back() {
+    let mut phone = Phone::reading("way");
+    phone.attaches_file("clip.mov", &vec![0; 3 << 20]);
+    types(&mut phone.rt, "Look");
+    phone.fake.core().hold_puts = true;
+    phone.tap("chat-send");
+    let shown = texts(&phone.rt);
+    assert!(shown.contains("sending clip.mov, 1.5 of 3.0 MB"), "{shown}");
+    let mut all = phone.rt.elements().into_iter();
+    let says = |e: &ElementInfo| e.text.as_ref().is_some_and(|t| t.contains("dark chart"));
+    let [x, y, _, h] = all.find(says).expect("Pi's words").rect;
+    phone.hold((x + 20.0, y + h / 2.0));
+    assert!(element(&phone.rt, "mobile-edit-menu").is_some());
+    phone.tap("chat-sent-stop");
+    assert!(phone.fake.core().stopped_puts.is_empty(), "lets go of it");
+    phone.tap("chat-sent-stop");
+    assert_eq!(phone.fake.core().stopped_puts.len(), 1);
+    assert_eq!(written(&phone.rt), "Look");
+    assert!(!texts(&phone.rt).contains("sending clip.mov"));
+    assert!(phone.sent().is_empty());
+}
+
+#[test]
+fn a_file_kept_from_before_the_launch_still_goes() {
+    let mut phone = Phone::reading("kept-file");
+    phone.attaches_file("notes.txt", b"tides");
+    phone.kept(1);
+    let file = |home: &Path| {
+        let folders = std::fs::read_dir(home.join("chats/files")).into_iter();
+        let mut folders = folders.flatten().flatten();
+        folders.find_map(|f| std::fs::read(f.path().join("notes.txt")).ok())
+    };
+    phone.until(|home| file(home).as_deref() == Some(b"tides"));
+    let fake = fixtures::chat_core();
+    let mut rt = launch(&phone.home, Some(fake.clone()), true);
+    let (x, y) = rt.find("chat-send").unwrap();
+    rt.touch(9, TouchPhase::Started, x, y, 0.0);
+    rt.touch(9, TouchPhase::Ended, x, y, 0.05);
+    frames(&mut rt, 3);
+    let core = fake.core();
+    assert!(matches!(&core.puts[0].1[..], [Upload::File(path)] if path.ends_with("notes.txt")));
+    assert_eq!(core.feed_sent[0]["x"], "/there/notes.txt");
+}
+
+#[test]
+fn a_message_for_the_session_before_asks_where_it_goes() {
+    let mut phone = Phone::reading("before");
+    phone.fake.lose_connection();
+    phone.frames(2);
+    for text in ["One", "Two", "Three"] {
+        types(&mut phone.rt, text);
+        phone.tap("chat-send");
+    }
+    phone.session("another");
+    phone.fake.come_back();
+    phone.frames(4);
+    phone.says("new?n=5", json!({"a": null, "h": "0", "i": []}));
+    let asks = |phone: &Phone| texts(&phone.rt).matches("another session was here").count();
+    assert_eq!(asks(&phone), 3);
+    assert!(phone.sent().is_empty());
+    let row = |phone: &Phone, button: &str| {
+        let all = phone.rt.elements().into_iter();
+        let mut all = all.filter(|e| e.key.as_deref() == Some(button));
+        all.next().expect("a button").path
+    };
+    phone.tap(&row(&phone, "chat-sent-here"));
+    assert_eq!(phone.sent(), ["One"]);
+    assert_eq!(phone.fake.core().feed_sent[0]["s"], "another");
+    phone.tap(&row(&phone, "chat-sent-edit"));
+    phone.tap(&row(&phone, "chat-sent-drop"));
+    assert_eq!(asks(&phone), 0);
+    let here = model::chat::Key {
+        session: "another".into(),
+        ..chat_key()
+    };
+    assert_eq!(phone.rt.state.model.draft(&here).text, "Two");
+}
+
+#[test]
+fn a_popup_over_the_chat_gives_the_keyboard_back_to_the_box() {
+    let mut phone = Phone::reading("popup");
+    types(&mut phone.rt, "Fix");
+    let act = |phone: &mut Phone, action: model::Action| {
+        phone.rt.update(|s, tx| s.act(action, tx));
+        phone.frames(3);
+    };
+    act(&mut phone, model::Action::Open(model::Popup::Palette));
+    types(&mut phone.rt, "zz");
+    assert_eq!(written(&phone.rt), "Fix");
+    act(&mut phone, model::Action::Popup(model::PopupAction::Close));
+    assert_eq!(phone.rt.presented_focus_key(), Some(&*box_key()));
+    types(&mut phone.rt, " it");
+    assert_eq!(written(&phone.rt), "Fix it");
 }
 
 #[test]

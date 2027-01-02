@@ -226,6 +226,14 @@ pub enum Request {
     OpenMachines,
 }
 
+/// The button a picker for `address` opens by.
+pub fn share_button(address: &str) -> &'static str {
+    match crate::chats::targeted(address) {
+        Some(_) => "chat-attach",
+        None => "keybar-share",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub url: String,

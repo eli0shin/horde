@@ -4,7 +4,7 @@ use herdr_proto::methods::{ExecResult, MachineExec};
 use herdr_proto::types::CoreInfo;
 use herdr_proto::{ErrorKind, RpcError};
 use model::chat::{
-    self, Applied, Call, Conversation, Copy, Entry, Failure, Feed, Key, Known, Told, feed,
+    self, Applied, Attached, Call, Conversation, Copy, Entry, Failure, Feed, Key, Known, Told, feed,
 };
 use model::{Effect, Event, Model, Token};
 use serde_json::{Value, json};
@@ -100,6 +100,12 @@ fn call_of(step: &Value) -> Option<Call> {
             size: size()?,
         },
         "file" => Call::File(q("d")?),
+        "send" => Call::Send {
+            session: step["body"]["s"].as_str()?.to_owned(),
+            id: step["body"]["n"].as_str()?.to_owned(),
+            text: step["body"]["x"].as_str()?.to_owned(),
+        },
+        "stop" => Call::Stop(step["body"]["w"].as_f64()?),
         _ => return None,
     })
 }
@@ -128,19 +134,26 @@ fn every_call_is_the_one_in_the_examples() {
     let all = examples();
     let feed = Feed::parse(LABEL).unwrap();
     let mut seen = 0;
-    for part in ["conversation", "away", "details", "other", "errors"] {
+    let input = |text: &str| {
+        use base64::Engine;
+        let json = base64::engine::general_purpose::STANDARD.decode(text);
+        serde_json::from_slice::<Value>(&json.unwrap()).unwrap()
+    };
+    for part in ["conversation", "away", "details", "other", "stop", "errors"] {
         for step in all[part].as_array().unwrap() {
             let Some(call) = call_of(step) else { continue };
             let exec = call.exec(&feed, Some("devbox"));
             assert_eq!(json!(exec.argv), step["argv"], "{}", step["name"]);
             assert_eq!(exec.on.as_deref(), Some("devbox"));
+            let sent = exec.input.as_deref().map(input);
+            assert_eq!(sent, step["input"].as_str().map(input), "{}", step["name"]);
             if let Some(timeout) = step["timeout"].as_f64() {
                 assert_eq!(exec.timeout, Some(timeout), "{}", step["name"]);
             }
             seen += 1;
         }
     }
-    assert!(seen >= 20, "{seen}");
+    assert!(seen >= 28, "{seen}");
 }
 
 #[test]
@@ -407,7 +420,7 @@ impl Rig {
             .held
             .iter()
             .filter(|(_, exec)| curl(exec))
-            .map(|(_, exec)| exec.argv[6]["http://pi/v1/".len()..].to_owned())
+            .map(|(_, exec)| exec.argv.last().unwrap()["http://pi/v1/".len()..].to_owned())
             .collect()
     }
 
@@ -851,4 +864,560 @@ fn a_dialog_only_the_terminal_shows_is_known_from_the_blocked_status() {
     let event = rig.core.report("t1", herdr_proto::StatusState::Blocked, 1);
     rig.step(event);
     assert_eq!(rig.m.chat_blocked("t1"), Some("Dangerous command"));
+}
+
+fn back(rig: &mut Rig) {
+    rig.step(Event::Connected);
+    let snapshot = rig.core.snapshot();
+    rig.step(snapshot);
+}
+
+fn write(rig: &mut Rig, text: &str) {
+    rig.hear(chat::Event::Draft(key(), text.into()));
+    rig.hear(chat::Event::Send(key()));
+}
+
+fn outgoing(rig: &Rig) -> Vec<(String, chat::How)> {
+    let all = rig.chat().outgoing().iter();
+    all.map(|m| (m.text.clone(), m.how.clone())).collect()
+}
+
+/// The messages that are out and have no answer, in full.
+fn sending(rig: &Rig) -> Vec<Value> {
+    use base64::Engine;
+    let held = rig.core.held.iter();
+    let sends = held.filter(|(_, e)| e.argv.last().is_some_and(|u| u.ends_with("/send")));
+    sends
+        .map(|(_, e)| {
+            let json = base64::engine::general_purpose::STANDARD.decode(e.input.as_ref().unwrap());
+            serde_json::from_slice(&json.unwrap()).unwrap()
+        })
+        .collect()
+}
+
+fn toasts(rig: &mut Rig) -> Vec<(String, String)> {
+    let toasts = std::mem::take(&mut rig.rest).into_iter();
+    let toasts = toasts.filter_map(|effect| match effect {
+        Effect::Toast(toast) => Some((toast.title, toast.body)),
+        _ => None,
+    });
+    toasts.collect()
+}
+
+/// A session that's open and read.
+fn reading() -> Rig {
+    let mut rig = Rig::opened();
+    rig.says(
+        "new",
+        json!({"a": null, "h": "1", "i": [{"d": "1.0", "k": "a", "x": "One"}], "t": {"v": "1", "now": 0}}),
+    );
+    rig.told();
+    rig
+}
+
+#[test]
+fn a_message_is_saved_before_it_goes_and_shows_until_its_in_the_conversation() {
+    let mut rig = reading();
+    rig.hear(chat::Event::Draft(key(), "Fix it".into()));
+    assert_eq!(rig.told(), [Told::Written { now: false }]);
+    assert_eq!(rig.m.draft(&key()).text, "Fix it");
+
+    let step = rig.m.step(0.0, Event::Chat(chat::Event::Send(key())));
+    let at = |what: &dyn Fn(&Effect) -> bool| step.iter().position(what).unwrap();
+    let saved = at(&|e| *e == Effect::Chat(Told::Written { now: true }));
+    let went = at(&|e| matches!(e, Effect::Call { .. }));
+    assert!(saved < went, "{step:?}");
+
+    let mut rig = reading();
+    write(&mut rig, "Fix it");
+    assert!(rig.told().contains(&Told::Box(key())));
+    assert_eq!(rig.m.draft(&key()).text, "");
+    let sent = sending(&rig);
+    assert_eq!(
+        (&sent[0]["s"], &sent[0]["x"]),
+        (&json!(SESSION), &json!("Fix it"))
+    );
+    let n = sent[0]["n"].as_str().unwrap().to_owned();
+    assert!((16..=40).contains(&n.len()), "{n}");
+    assert_eq!(outgoing(&rig), [("Fix it".into(), chat::How::Sending(0.0))]);
+
+    rig.says("send", json!({"st": "held"}));
+    assert_eq!(outgoing(&rig), [("Fix it".into(), chat::How::Held)]);
+    rig.says(
+        "new",
+        json!({"t": {"v": "2", "now": 0, "w": 5, "q": [{"n": n, "x": "Fix it"}]}}),
+    );
+    assert_eq!(
+        outgoing(&rig),
+        [("Fix it".into(), chat::How::Queued)],
+        "once"
+    );
+    rig.says(
+        "new",
+        json!({"a": "1.0", "h": "2", "i": [{"d": "2", "k": "u", "x": "Fix it", "n": n}],
+            "t": {"v": "3", "now": 0, "w": 5}}),
+    );
+    assert!(outgoing(&rig).is_empty());
+    assert!(rig.m.written().is_empty());
+}
+
+#[test]
+fn a_lost_answer_sends_the_same_message_again_with_the_same_id() {
+    let mut rig = reading();
+    write(&mut rig, "Fix it");
+    let first = sending(&rig);
+    rig.answer("send", Err(error(ErrorKind::Unavailable, "")));
+    assert!(sending(&rig).is_empty());
+    assert_eq!(outgoing(&rig), [("Fix it".into(), chat::How::Waiting)]);
+    rig.at(1.0);
+    assert_eq!(sending(&rig), first);
+
+    let old = rig.take("send");
+    rig.step(Event::Lost);
+    assert_eq!(outgoing(&rig), [("Fix it".into(), chat::How::Waiting)]);
+    rig.step(Event::Executed {
+        token: old,
+        result: packed(&json!({"st": "held"})),
+    });
+    assert_eq!(
+        outgoing(&rig),
+        [("Fix it".into(), chat::How::Waiting)],
+        "too late"
+    );
+    back(&mut rig);
+    assert_eq!(sending(&rig), first, "at once, as the connection is back");
+    rig.says("send", json!({"st": "in", "d": "7"}));
+    assert!(outgoing(&rig).is_empty());
+    rig.at(100.0);
+    assert!(sending(&rig).is_empty());
+}
+
+#[test]
+fn messages_written_offline_wait_in_order_and_go_one_at_a_time() {
+    let mut rig = reading();
+    rig.step(Event::Lost);
+    write(&mut rig, "One");
+    write(&mut rig, "Two");
+    let waiting = |text: &str| (text.to_owned(), chat::How::Waiting);
+    assert_eq!(outgoing(&rig), [waiting("One"), waiting("Two")]);
+    assert!(sending(&rig).is_empty());
+
+    let saved = serde_json::to_string(&rig.m.written()).unwrap();
+    let mut rig = Rig::new(true);
+    rig.hear(chat::Event::Written(serde_json::from_str(&saved).unwrap()));
+    let texts = |rig: &Rig| {
+        let all = sending(rig).into_iter();
+        all.map(|m| m["x"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&rig), ["One"], "the next launch sends it");
+    rig.says("send", json!({"st": "held"}));
+    assert_eq!(texts(&rig), ["Two"]);
+}
+
+#[test]
+fn a_message_goes_to_a_session_that_isnt_on_screen() {
+    let mut rig = reading();
+    rig.step(Event::Lost);
+    write(&mut rig, "One");
+    rig.step(model::Action::ShowTab("tb2".into()));
+    back(&mut rig);
+    assert_eq!(rig.m.terminals_on_screen(), ["t2"]);
+    assert_eq!(sending(&rig).len(), 1);
+}
+
+#[test]
+fn the_models_own_answers_come_from_the_examples() {
+    let mut rig = reading();
+    write(&mut rig, "Fix it");
+    let step = named("errors", "A message that is too long");
+    rig.answer("send", ran(&step));
+    assert_eq!(rig.m.draft(&key()).text, "Fix it", "back in the box");
+    assert!(outgoing(&rig).is_empty());
+    assert_eq!(toasts(&mut rig)[0].0, "Your message wasn't sent");
+
+    rig.hear(chat::Event::Send(key()));
+    let step = named("errors", "A message for another session");
+    rig.answer("send", ran(&step));
+    assert_eq!(
+        outgoing(&rig),
+        [("Fix it".into(), chat::How::Waiting)],
+        "kept"
+    );
+    assert!(toasts(&mut rig).is_empty());
+}
+
+#[test]
+fn a_text_thats_too_long_stays_in_the_box() {
+    let mut rig = reading();
+    let long = "a".repeat(chat::outbox::MOST + 1);
+    write(&mut rig, &long);
+    assert!(sending(&rig).is_empty());
+    assert_eq!(rig.m.draft(&key()).text.len(), long.len());
+    assert_eq!(toasts(&mut rig).len(), 1);
+    write(&mut rig, &long[1..]);
+    assert_eq!(sending(&rig).len(), 1);
+    write(&mut rig, " \n");
+    assert_eq!(rig.chat().outgoing().len(), 1, "nor is a blank one sent");
+}
+
+#[test]
+fn a_held_message_that_went_in_on_another_branch_goes_once_pi_says_so_after_it() {
+    let mut rig = reading();
+    write(&mut rig, "Fix it");
+    rig.says("send", json!({"st": "held"}));
+    let idle = json!({"t": {"v": "2", "now": 0}});
+    rig.says("new", idle);
+    assert_eq!(outgoing(&rig).len(), 1, "asked before it was held");
+    rig.says("new", json!({"t": {"v": "3", "now": 0, "w": 9}}));
+    assert_eq!(outgoing(&rig).len(), 1, "Pi works");
+    rig.at(30.0);
+    rig.says("new", json!({"t": {"v": "4", "now": 0}}));
+    assert!(outgoing(&rig).is_empty());
+}
+
+#[test]
+fn what_another_device_sent_shows_while_pi_has_it_waiting() {
+    let mut rig = reading();
+    rig.says(
+        "new",
+        json!({"t": {"v": "2", "now": 0, "w": 5, "q": [{"n": "01JGHX4T9QK3V7M2C8B5N6P0RS", "x": "Hi"}]}}),
+    );
+    assert_eq!(outgoing(&rig), [("Hi".into(), chat::How::Queued)]);
+    assert!(rig.m.written().is_empty());
+}
+
+fn upload(rig: &mut Rig) -> (Token, Attached, String) {
+    let told = rig.told().into_iter();
+    let mut uploads = told.filter_map(|told| match told {
+        Told::Upload {
+            token,
+            file,
+            address,
+            ..
+        } => Some((token, file, address)),
+        _ => None,
+    });
+    uploads.next().expect("an upload")
+}
+
+#[test]
+fn files_land_one_by_one_before_the_message_that_names_them() {
+    let mut rig = reading();
+    let files = ["shot 1.png", "stations.csv"].map(Attached::new);
+    rig.hear(chat::Event::Attach(key(), files.to_vec()));
+    write(&mut rig, "Like this");
+    let (token, file, address) = upload(&mut rig);
+    assert_eq!((&file, &*address), (&files[0], "t1"));
+    assert!(sending(&rig).is_empty());
+    rig.hear(chat::Event::Uploaded(
+        key(),
+        token,
+        Err(chat::Unlanded::Lost),
+    ));
+    rig.at(1.0);
+    let (again, file, _) = upload(&mut rig);
+    assert_eq!(file, files[0]);
+    rig.hear(chat::Event::Uploaded(key(), token, Ok("/late".into())));
+    rig.hear(chat::Event::Uploaded(
+        key(),
+        again,
+        Ok("/f/shot 1.png".into()),
+    ));
+    let (token, file, _) = upload(&mut rig);
+    assert_eq!(file, files[1]);
+
+    // The first one is there, so a launch in between doesn't send it again.
+    let saved = serde_json::to_string(&rig.m.written()).unwrap();
+    let mut next = Rig::new(true);
+    next.hear(chat::Event::Written(serde_json::from_str(&saved).unwrap()));
+    assert_eq!(upload(&mut next).1, files[1]);
+
+    rig.hear(chat::Event::Uploaded(
+        key(),
+        token,
+        Ok("/f/stations.csv".into()),
+    ));
+    assert_eq!(
+        sending(&rig)[0]["x"],
+        "'/f/shot 1.png' /f/stations.csv Like this"
+    );
+    rig.told();
+    rig.says("send", json!({"st": "in", "d": "7"}));
+    let ids = files.map(|f| f.id).to_vec();
+    assert!(
+        rig.told().contains(&Told::Forget(ids)),
+        "the phone's copies go"
+    );
+}
+
+#[test]
+fn a_file_that_cant_land_puts_the_message_back_in_the_box() {
+    let mut rig = reading();
+    let file = Attached::new("photos");
+    rig.hear(chat::Event::Attach(key(), vec![file.clone()]));
+    write(&mut rig, "Like this");
+    rig.hear(chat::Event::Draft(key(), "And".into()));
+    let (token, ..) = upload(&mut rig);
+    let why = chat::Unlanded::Refused("It's a folder".into());
+    rig.hear(chat::Event::Uploaded(key(), token, Err(why)));
+    let draft = rig.m.draft(&key());
+    assert_eq!(
+        (&*draft.text, draft.files),
+        ("Like this\n\nAnd", vec![file.clone()])
+    );
+    assert!(rig.told().contains(&Told::Box(key())));
+    let said = ("Couldn't send photos".into(), "It's a folder".into());
+    assert_eq!(toasts(&mut rig), [said]);
+    rig.hear(chat::Event::Detach(key(), file.id.clone()));
+    assert!(rig.told().contains(&Told::Forget(vec![file.id])));
+}
+
+#[test]
+fn a_message_for_a_session_thats_no_longer_there_asks_where_it_goes() {
+    let mut rig = reading();
+    rig.step(Event::Lost);
+    write(&mut rig, "For the old one");
+    let other = "019b7c1e-0000-7000-8000-000000000000";
+    let label = LABEL.replace(SESSION, other);
+    rig.core.label_elsewhere("t1", chat::LABEL, &label);
+    back(&mut rig);
+    let new = Key {
+        session: other.into(),
+        ..key()
+    };
+    assert_eq!(rig.m.chat_shown("t1"), Some(new.clone()));
+    assert!(sending(&rig).is_empty(), "it isn't sent there");
+    let left = rig.m.chat(&new).unwrap().outgoing().to_vec();
+    assert_eq!(left.len(), 1);
+    let how = chat::How::Elsewhere {
+        from: key(),
+        closed: false,
+        tried: false,
+    };
+    assert_eq!(left[0].how, how);
+
+    let mut kept = rig.m.clone();
+    let (id, to) = (left[0].id.clone(), new.clone());
+    kept.step(
+        0.0,
+        Event::Chat(chat::Event::TakeBack { key: key(), id, to }),
+    );
+    assert_eq!(kept.draft(&new).text, "For the old one");
+
+    let (id, to) = (left[0].id.clone(), new.clone());
+    rig.hear(chat::Event::SendHere { key: key(), id, to });
+    let sent = sending(&rig);
+    assert_eq!(
+        (&sent[0]["s"], &sent[0]["x"]),
+        (&json!(other), &json!("For the old one"))
+    );
+    assert_ne!(sent[0]["n"], json!(left[0].id), "as a new message");
+}
+
+#[test]
+fn a_message_whose_session_closed_says_so_once() {
+    let mut rig = reading();
+    rig.step(Event::Lost);
+    write(&mut rig, "Too late");
+    rig.core.terminals.remove("t1");
+    back(&mut rig);
+    rig.step(Event::Tick);
+    let said = (
+        "A message waits for a closed session".into(),
+        "Too late".into(),
+    );
+    assert_eq!(toasts(&mut rig), [said]);
+    let saved = serde_json::to_string(&rig.m.written()).unwrap();
+
+    let mut rig = Rig::new(true);
+    rig.step(Event::Lost);
+    rig.core.terminals.remove("t1");
+    let written = serde_json::from_str(&saved).unwrap();
+    rig.hear(chat::Event::Written(written));
+    back(&mut rig);
+    assert!(toasts(&mut rig).is_empty(), "nor at the next launch");
+    assert_eq!(rig.m.written().len(), 1, "it's kept");
+}
+
+/// Another session takes the terminal, as /new does.
+fn another(rig: &mut Rig) -> Key {
+    let other = "019b7c1e-0000-7000-8000-000000000000";
+    let label = LABEL.replace(SESSION, other);
+    rig.core.label_elsewhere("t1", chat::LABEL, &label);
+    back(rig);
+    Key {
+        session: other.into(),
+        ..key()
+    }
+}
+
+fn first_how(rig: &Rig, key: &Key) -> chat::How {
+    rig.m.chat(key).unwrap().outgoing()[0].how.clone()
+}
+
+#[test]
+fn a_message_the_old_session_may_have_is_never_sent_as_another() {
+    let mut rig = reading();
+    write(&mut rig, "Fix it");
+    rig.take("send");
+    rig.step(Event::Lost);
+    let new = another(&mut rig);
+    let how = chat::How::Elsewhere {
+        from: key(),
+        closed: false,
+        tried: true,
+    };
+    assert_eq!(first_how(&rig, &new), how);
+    let id = rig.m.chat(&new).unwrap().outgoing()[0].id.clone();
+    for event in [
+        chat::Event::SendHere {
+            key: key(),
+            id: id.clone(),
+            to: new.clone(),
+        },
+        chat::Event::TakeBack {
+            key: key(),
+            id: id.clone(),
+            to: new.clone(),
+        },
+    ] {
+        rig.hear(event);
+    }
+    assert!(sending(&rig).is_empty());
+    assert_eq!(rig.m.draft(&new).text, "");
+    rig.hear(chat::Event::Forget(key(), id));
+    assert!(rig.m.written().is_empty());
+}
+
+#[test]
+fn a_message_that_found_no_pi_can_still_go_elsewhere() {
+    let tried = |answers: Vec<Result<ExecResult, _>>| {
+        let mut rig = reading();
+        write(&mut rig, "Fix it");
+        for answer in answers {
+            rig.answer("send", answer);
+            rig.at(rig.core.now + 60.0);
+        }
+        rig.answer("send", exited(7));
+        let new = another(&mut rig);
+        match first_how(&rig, &new) {
+            chat::How::Elsewhere { tried, .. } => tried,
+            how => panic!("{how:?}"),
+        }
+    };
+    let refused = ran(&named("errors", "A message for another session"));
+    assert!(!tried(vec![]));
+    assert!(!tried(vec![exited(7), refused]));
+    let lost = Err(error(ErrorKind::Unavailable, ""));
+    assert!(tried(vec![lost]), "the first may have come");
+    assert!(tried(vec![exited(56)]), "Pi may have quit with it");
+}
+
+#[test]
+fn a_message_that_went_out_keeps_its_paths_in_another_terminal() {
+    let mut rig = reading();
+    rig.hear(chat::Event::Attach(key(), vec![Attached::new("a.csv")]));
+    write(&mut rig, "See");
+    let (token, ..) = upload(&mut rig);
+    rig.hear(chat::Event::Uploaded(key(), token, Ok("/f/a.csv".into())));
+    let first = sending(&rig);
+    assert_eq!(first[0]["x"], "/f/a.csv See");
+    rig.take("send");
+    rig.step(Event::Lost);
+    let mut moved = rig.core.terminals.remove("t1").unwrap();
+    moved.address = "t2".into();
+    rig.core.terminals.insert("t2".into(), moved);
+    rig.told();
+    back(&mut rig);
+    assert_eq!(sending(&rig), first);
+    let told = rig.told();
+    assert!(!told.iter().any(|t| matches!(t, Told::Upload { .. })));
+}
+
+#[test]
+fn only_the_first_try_says_its_on_its_way() {
+    for code in [7, 56] {
+        let mut rig = reading();
+        write(&mut rig, "Fix it");
+        rig.answer("send", exited(code));
+        rig.at(1.0);
+        assert_eq!(sending(&rig).len(), 1);
+        let waiting = ("Fix it".into(), chat::How::Waiting);
+        assert_eq!(outgoing(&rig), [waiting], "{code}");
+    }
+}
+
+#[test]
+fn a_message_of_a_closed_session_shows_in_the_others() {
+    let mut rig = reading();
+    rig.step(Event::Lost);
+    write(&mut rig, "Too late");
+    let mut other = rig.core.terminals.remove("t1").unwrap();
+    other.address = "t2".into();
+    let label = LABEL.replace(SESSION, "019b7c1e-0000-7000-8000-000000000000");
+    other.labels.insert(chat::LABEL.into(), label);
+    rig.core.terminals.insert("t2".into(), other);
+    rig.step(model::Action::ShowTab("tb2".into()));
+    back(&mut rig);
+    let new = rig.m.chat_shown("t2").expect("a chat");
+    let how = chat::How::Elsewhere {
+        from: key(),
+        closed: true,
+        tried: false,
+    };
+    assert_eq!(first_how(&rig, &new), how);
+}
+
+#[test]
+fn stop_names_the_work_he_saw_and_is_never_repeated() {
+    let mut rig = reading();
+    rig.hear(chat::Event::Stop(key()));
+    assert!(!rig.asked().contains(&"stop".into()), "Pi is idle");
+    rig.says(
+        "new",
+        json!({"t": {"v": "2", "now": 0, "w": 1_798_867_201_000_u64}}),
+    );
+    rig.hear(chat::Event::Stop(key()));
+    rig.hear(chat::Event::Stop(key()));
+    assert!(rig.chat().stopping());
+    let asked = rig.asked();
+    assert_eq!(
+        asked.iter().filter(|a| *a == "stop").count(),
+        1,
+        "{asked:?}"
+    );
+    rig.answer("stop", ran(&named("stop", "Stop")));
+    assert!(!rig.chat().stopping());
+    assert!(toasts(&mut rig).is_empty());
+
+    for (result, why) in [
+        (
+            Err(error(ErrorKind::Unavailable, "")),
+            "No answer from its machine",
+        ),
+        (exited(7), "Pi isn't running"),
+    ] {
+        rig.hear(chat::Event::Stop(key()));
+        rig.answer("stop", result);
+        assert_eq!(toasts(&mut rig), [("Couldn't stop Pi".into(), why.into())]);
+        rig.at(rig.core.now + 60.0);
+        assert!(!rig.asked().contains(&"stop".into()));
+    }
+}
+
+#[test]
+fn a_stop_with_no_connection_says_it_couldnt() {
+    let mut rig = reading();
+    rig.says("new", json!({"t": {"v": "2", "now": 0, "w": 5}}));
+    rig.hear(chat::Event::Stop(key()));
+    rig.step(Event::Lost);
+    let dropped = ("Couldn't stop Pi".into(), "The connection dropped".into());
+    assert_eq!(toasts(&mut rig), [dropped]);
+    rig.hear(chat::Event::Stop(key()));
+    let away = (
+        "Couldn't stop Pi".into(),
+        "Its machine isn't connected".into(),
+    );
+    assert_eq!(toasts(&mut rig), [away]);
 }

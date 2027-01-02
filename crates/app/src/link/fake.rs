@@ -40,6 +40,8 @@ pub struct FakeCore {
     /// What a Pi's chat feed answers, by the rest of the address after `/v1/`. What isn't here waits.
     pub feed: BTreeMap<String, Result<ExecResult, RpcError>>,
     pub feed_asked: Vec<String>,
+    /// What went with the calls that send something, in order.
+    pub feed_sent: Vec<Value>,
     feed_waits: Vec<(Token, String)>,
     pub files: BTreeMap<(Option<String>, String), Vec<u8>>,
     pub hold_files: bool,
@@ -695,6 +697,12 @@ impl Link for Fake {
             && let Some(asked) = url.strip_prefix("http://pi/v1/")
         {
             core.feed_asked.push(asked.to_owned());
+            if let Some(input) = &exec.input {
+                use base64::Engine;
+                let body = base64::engine::general_purpose::STANDARD.decode(input);
+                let body = serde_json::from_slice(&body.expect("base64")).expect("JSON");
+                core.feed_sent.push(body);
+            }
             match core.feed.get(asked).cloned() {
                 Some(result) => core
                     .news
@@ -894,6 +902,7 @@ impl Link for Fake {
                 Some(why) => failed.push(PutFailed {
                     name,
                     why: why.clone(),
+                    lost: why.contains("dropped"),
                 }),
                 None => paths.push(format!("/there/{name}")),
             }

@@ -313,8 +313,12 @@ fn on_a_slow_connection_the_cursor_is_drawn_where_the_drag_takes_it() {
 const CELL: (f32, f32) = (8.0, 16.0);
 
 /// Apple's keyboard, whose finger goes from one point to the next.
-pub fn slides<H: Horde>(phone: &mut Rig<H>, width: u16, points: &[(f32, f32)]) -> Vec<String> {
-    phone.field.borrow_mut().grab((0.0, 0.0), CELL, width);
+pub fn slides<H: Horde>(
+    phone: &mut Rig<H>,
+    rows: impl Into<Rows>,
+    points: &[(f32, f32)],
+) -> Vec<String> {
+    phone.field.borrow_mut().grab((0.0, 0.0), CELL, rows);
     let mut befores = Vec::new();
     for &(cols, rows) in points {
         slides_to(phone, (cols * CELL.0, rows * CELL.1));

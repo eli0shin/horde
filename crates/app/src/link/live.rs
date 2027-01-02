@@ -528,6 +528,7 @@ impl Link for Live {
                 .map(|upload| PutFailed {
                     name: upload.name().unwrap_or_default(),
                     why: "herdr-core isn't connected".into(),
+                    lost: true,
                 })
                 .collect();
             self.ready.push(News::Put {

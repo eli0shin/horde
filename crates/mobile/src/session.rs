@@ -1,6 +1,7 @@
 use std::time::SystemTime;
 
 use herdr_frontend::State;
+use herdr_frontend::chats::targeted;
 use herdr_frontend::link::Upload;
 use herdr_frontend::mobile::{Machine, Press};
 use herdr_frontend::state::Status;
@@ -142,6 +143,11 @@ impl Session {
         let can_send = matches!(rt.state.status, Status::Connected | Status::Down(_));
         for waiting in std::mem::take(&mut self.waiting) {
             match waiting {
+                Waiting::Files {
+                    address, uploads, ..
+                } if targeted(&address).is_some() => {
+                    rt.update(|s, tx| s.mobile_send(&address, uploads, tx));
+                }
                 Waiting::Files { era, .. } | Waiting::Toast { era, .. } if era != self.era => {}
                 Waiting::Files {
                     address, uploads, ..

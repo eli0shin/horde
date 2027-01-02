@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use model::chat::outbox::quote_paths;
 use model::{Level, Toast};
 
-use super::{State, quote_paths};
+use super::State;
 use crate::link::{PutFailed, Upload};
 
 pub const SHOW_AFTER: f64 = 0.5;
@@ -65,8 +66,7 @@ impl State {
             [one] => one.name().unwrap_or_else(|| "a file".into()),
             many => format!("{} files", many.len()),
         };
-        self.sends.next += 1;
-        let id = self.sends.next;
+        let id = self.next_send();
         self.sends.batches.insert(
             id,
             Batch {
@@ -84,7 +84,15 @@ impl State {
         self.wake_at(self.now + SHOW_AFTER);
     }
 
+    pub(super) fn next_send(&mut self) -> u64 {
+        self.sends.next += 1;
+        self.sends.next
+    }
+
     pub(super) fn sending(&mut self, id: u64, sent: u64, total: u64) {
+        if self.chat_file_sending(id, sent, total) {
+            return;
+        }
         let Some(batch) = self.sends.batches.get_mut(&id) else {
             return;
         };
@@ -98,6 +106,9 @@ impl State {
     }
 
     pub(super) fn sent(&mut self, id: u64, address: &str, paths: &[String], failed: &[PutFailed]) {
+        if self.chat_file_sent(id, paths, failed) {
+            return;
+        }
         let Some(batch) = self.sends.batches.remove(&id) else {
             return;
         };
@@ -130,6 +141,7 @@ impl State {
     }
 
     pub(super) fn end_sends(&mut self, why: &str) {
+        self.end_chat_files();
         for (_, batch) in std::mem::take(&mut self.sends.batches) {
             if let Some(toast) = batch.toast {
                 self.toasts.release(toast);
@@ -144,6 +156,7 @@ impl State {
                 .map(|name| PutFailed {
                     name,
                     why: why.to_owned(),
+                    lost: true,
                 })
                 .collect();
             self.sends.ended.push((batch.address, failed));
@@ -220,7 +233,7 @@ fn failed_toast(failed: &PutFailed, machine: &str) -> Toast {
     )
 }
 
-fn capitalized(text: &str) -> String {
+pub(super) fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -246,6 +259,7 @@ mod tests {
             &PutFailed {
                 name: "photos".into(),
                 why: "it's a folder".into(),
+                lost: false,
             },
             "devbox",
         );

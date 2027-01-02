@@ -5,6 +5,7 @@ use herdr_proto::methods::{ExecResult, MachineExec};
 use herdr_proto::{ErrorKind, RpcError, Terminal};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::json;
 
 use super::conversation::{Item, Live, Status};
 
@@ -50,7 +51,7 @@ impl Feed {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Call {
     New {
         have: Option<String>,
@@ -73,12 +74,20 @@ pub enum Call {
         size: (u32, u32),
     },
     File(String),
+    Send {
+        session: String,
+        id: String,
+        text: String,
+    },
+    /// The work to stop, by when it began.
+    Stop(f64),
 }
 
 impl Call {
     pub fn exec(&self, feed: &Feed, machine: Option<&str>) -> MachineExec {
         let mut query: Vec<(&str, String)> = Vec::new();
         let mut timeout = TIMEOUT;
+        let mut body = None;
         let name = match self {
             Call::New {
                 have,
@@ -119,6 +128,14 @@ impl Call {
                 query.push(("d", id.clone()));
                 "file"
             }
+            Call::Send { session, id, text } => {
+                body = Some(json!({"s": session, "n": id, "x": text}));
+                "send"
+            }
+            Call::Stop(since) => {
+                body = Some(json!({"w": *since as u64}));
+                "stop"
+            }
         };
         let query: Vec<String> = query
             .into_iter()
@@ -129,21 +146,28 @@ impl Call {
             url.push('?');
             url.push_str(&query.join("&"));
         }
-        let argv = [
+        let mut argv = vec![
             "curl",
             "-q",
             "-s",
             "--fail-with-body",
             "--unix-socket",
             &feed.socket,
-            &url,
         ];
-        MachineExec {
-            argv: argv.map(str::to_owned).to_vec(),
+        if body.is_some() {
+            argv.extend(["--data-binary", "@-"]);
+        }
+        argv.push(&url);
+        let mut exec = MachineExec {
+            argv: argv.into_iter().map(str::to_owned).collect(),
             on: machine.map(str::to_owned),
             timeout: Some(timeout),
             ..Default::default()
+        };
+        if let Some(body) = body {
+            exec.set_input(body.to_string().as_bytes());
         }
+        exec
     }
 }
 
@@ -196,6 +220,18 @@ pub fn sent(ran: &Ran) -> Result<Vec<u8>, Failure> {
         Some(22) => Err(unpacked(&ran.stdout_bytes()).map_or(Failure::Lost, Failure::Refused)),
         Some(7 | 52 | 56) => Err(Failure::NoFeed),
         _ => Err(Failure::Lost),
+    }
+}
+
+/// Whether the feed can't have taken what was sent: nobody was there, or it said no.
+pub fn never_came(ran: &Ran) -> bool {
+    match ran {
+        Ok(ran) if ran.code == Some(7) => true,
+        Err(e) => e.kind == ErrorKind::SpawnFailed,
+        _ => match sent(ran) {
+            Err(Failure::Refused(no)) => matches!(&*no.name, "session" | "bad" | "call" | "big"),
+            _ => false,
+        },
     }
 }
 
@@ -297,6 +333,13 @@ pub struct Full {
     pub text: String,
     #[serde(rename = "o")]
     pub output: Option<String>,
+}
+
+/// What became of a message, or of a Stop.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Sent {
+    #[serde(rename = "st")]
+    pub state: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
