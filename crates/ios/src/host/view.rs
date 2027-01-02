@@ -413,7 +413,7 @@ impl Host {
         match phase {
             TouchPhase::Started => {
                 rt.state.mobile_finger(false);
-                self.session.land(0, x, y);
+                self.session.land(rt, 0, x, y);
                 rt.pointer_move(view_x, view_y);
                 rt.pointer_down(view_x, view_y);
             }

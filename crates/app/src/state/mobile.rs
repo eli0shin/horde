@@ -326,6 +326,12 @@ impl State {
         }
     }
 
+    pub fn mobile_on_toast(&mut self, on_toast: bool) {
+        if let Some(mobile) = self.mobile.as_mut() {
+            mobile.on_toast = on_toast;
+        }
+    }
+
     pub fn mobile_flung(&mut self, velocity: f32) {
         if let Some(mobile) = self.mobile.as_mut() {
             mobile.flung = Some(velocity);
@@ -864,6 +870,7 @@ impl State {
             .sidebar
             .shown()
             .filter(|_| self.model.pictures().is_none())
+            .filter(|_| !self.mobile.as_ref().is_some_and(|mobile| mobile.on_toast))
         else {
             return;
         };

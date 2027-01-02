@@ -65,6 +65,9 @@ first listing, nor for an agent just come into the list or on a hidden machine.
   color, takes the hover color under the pointer, and has an 8 pt radius and a border.
 - A toast goes after 5 s, or 8 s for errors and warnings.
 - Clicking one dismisses it and runs its action.
+- On iPhone, iPad and Android a swipe dismisses it, as its time running out does: a question stays
+  open. It moves with the finger, any way, and nothing under it does. Lifted 40 points or more from
+  where the finger landed it's gone; short of that it's back in its place, its action not run.
 - A toast whose click goes to a terminal on a machine in `dotfiles.agents.hidden-machines` closes
   at once, as `eli-toast` filters it, so an agent the Agents list hides stays out of view.
 

@@ -3534,7 +3534,7 @@ const SCREENS: [(&str, (f32, f32), [f32; 4]); 4] = [
     ("pad-portrait", PAD_PORTRAIT, [24.0, 0.0, 20.0, 0.0]),
 ];
 
-fn every_screen(
+pub(crate) fn every_screen(
     name: &str,
     core: fn() -> herdr_frontend::link::Fake,
     check: impl Fn(&mut Runtime<State>, &str),
@@ -3556,12 +3556,12 @@ fn hide_sidebar(rt: &mut Runtime<State>) {
     frames(rt, 3);
 }
 
-fn sidebar_shown(rt: &Runtime<State>) -> bool {
+pub(crate) fn sidebar_shown(rt: &Runtime<State>) -> bool {
     rt.state.sidebar.shown().is_some()
 }
 
 /// `from` is in the view's points and `by` in the screen's, as a finger measures it.
-fn finger(rt: &mut Runtime<State>, from: (f32, f32), by: &[(f32, f32)]) {
+pub(crate) fn finger(rt: &mut Runtime<State>, from: (f32, f32), by: &[(f32, f32)]) {
     let zoom = rt.zoom();
     touch_now(rt, 1, TouchPhase::Started, from.0, from.1);
     frames(rt, 1);

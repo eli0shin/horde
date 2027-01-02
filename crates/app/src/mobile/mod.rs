@@ -260,6 +260,8 @@ pub struct Mobile {
     pub bar_at: Option<f32>,
     pub dismissed: Option<String>,
     pub finger: bool,
+    /// Whether the last touch landed on a toast.
+    pub on_toast: bool,
     pub dragged: f32,
     pub moved: bool,
     pub velocity: f32,
@@ -397,6 +399,7 @@ impl Mobile {
             bar_at: None,
             dismissed: None,
             finger: true,
+            on_toast: false,
             dragged: 0.0,
             moved: false,
             velocity: 0.0,

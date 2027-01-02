@@ -1574,6 +1574,18 @@ impl State {
         }
     }
 
+    pub(crate) fn swipe_toast(&mut self, id: u64, d: &Drag) {
+        let far = d.dx.hypot(d.dy) * self.zoom() >= crate::mobile::view::SWIPE;
+        if d.phase != Phase::Up {
+            self.toasts.swipe(id, [d.dx, d.dy]);
+        } else if far && !d.cancelled() {
+            self.toasts.dismiss(id);
+        } else {
+            self.toasts.swipe(id, [0.0; 2]);
+        }
+        self.redraw = true;
+    }
+
     pub fn copy_from_toast(&mut self, id: u64, tx: &mut Tx) {
         if let Some(text) = self.toasts.copied(id) {
             self.ui.copy = Some(text);
