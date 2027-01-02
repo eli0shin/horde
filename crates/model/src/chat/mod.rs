@@ -63,8 +63,8 @@ pub enum Event {
     /// The pictures on screen with no copy saved.
     Pictures(Key, Vec<Copy>),
     File(Key, String),
-    /// The terminal to be on once the one it's read from has connected.
-    Place(Place),
+    /// Opened with nothing connected, with the terminal to be on once its machine has.
+    Away(Key, Place),
     /// How a terminal shows: as its chat or as itself.
     Show {
         terminal: String,
@@ -269,6 +269,13 @@ pub(crate) struct Chats {
     wake: Option<f64>,
 }
 
+impl Chats {
+    fn read_last(&mut self, key: &Key) {
+        self.recent.retain(|k| k != key);
+        self.recent.push(key.clone());
+    }
+}
+
 fn wall_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -365,9 +372,7 @@ impl Model {
         match event {
             Event::On(on) => self.chats.on = on,
             Event::Saved(key, saved) => {
-                if !self.chats.recent.contains(&key) {
-                    self.chats.recent.insert(0, key.clone());
-                }
+                self.chats.read_last(&key);
                 let chat = self.chats.reads.entry(key).or_default();
                 if !chat.loaded {
                     chat.conversation = saved.unwrap_or_default();
@@ -405,7 +410,10 @@ impl Model {
                 }
             }
             Event::File(key, id) => self.open_chat_picture(&key, id, fx),
-            Event::Place(place) => self.view.place = Some(place),
+            Event::Away(key, place) => {
+                self.chats.read_last(&key);
+                self.view.place = Some(place);
+            }
             Event::Show { terminal, chat } => {
                 let Some(place) = self.world.place_of(&terminal) else {
                     return;
@@ -466,8 +474,7 @@ impl Model {
         self.chats.picture.take_if(left);
         for (_, key, _) in &shown {
             if self.chats.recent.last() != Some(key) {
-                self.chats.recent.retain(|k| k != key);
-                self.chats.recent.push(key.clone());
+                self.chats.read_last(key);
             }
             if !self.chats.reads.contains_key(key) {
                 self.chats.reads.insert(key.clone(), Chat::default());

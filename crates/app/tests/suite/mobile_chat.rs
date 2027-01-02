@@ -638,6 +638,45 @@ fn every_session_read_is_listed_offline_the_last_one_read_first() {
 }
 
 #[test]
+fn however_many_saved_sessions_he_opens_offline_the_last_ones_show() {
+    let mut phone = Phone::reading("nine");
+    for i in 0..10 {
+        phone.session(&format!("s{i}"));
+        let said = json!([{"d": "1.0", "k": "a", "x": format!("Said in {i}")}]);
+        phone.says("new?n=5", json!({"a": null, "h": "1", "i": said}));
+    }
+    phone.kept(11);
+
+    let mut rt = launch(&phone.home, None, true);
+    assert!(texts(&rt).contains("Said in 9"));
+    let mut open = |i: usize| {
+        rt.state.sidebar.hidden = false;
+        frames(&mut rt, 2);
+        let row = rt.elements().into_iter().filter_map(|e| e.key);
+        let row = row.filter(|k| k.starts_with("chat-saved-")).nth(9 - i);
+        let (x, y) = rt.find(&row.unwrap()).unwrap();
+        rt.touch(9, TouchPhase::Started, x, y, 0.0);
+        rt.touch(9, TouchPhase::Ended, x, y, 0.05);
+        frames(&mut rt, 3);
+        assert!(texts(&rt).contains(&format!("Said in {i}")), "{i}");
+        let held = |i: &usize| {
+            let key = model::chat::Key {
+                core: "core-tides".into(),
+                session: format!("s{i}"),
+            };
+            rt.state.model.chat(&key).is_some()
+        };
+        (0..10).filter(held).collect::<Vec<_>>()
+    };
+    for i in (2..9).rev() {
+        open(i);
+    }
+    assert_eq!(open(1), [1, 2, 3, 4, 5, 6, 7, 8], "the ninth");
+    assert_eq!(open(8), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(open(0), [0, 1, 2, 3, 4, 5, 6, 8], "8 was read since 7");
+}
+
+#[test]
 fn a_toast_over_the_chat_is_swiped_away_and_the_chat_stays_put() {
     let mut phone = Phone::reading("toast");
     for (dx, dy) in [(-120.0, 0.0), (120.0, 0.0), (0.0, 90.0)] {

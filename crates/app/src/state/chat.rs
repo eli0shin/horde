@@ -413,7 +413,8 @@ impl State {
 
     pub fn read_chat_away(&mut self, known: &Known, tx: &mut Tx) {
         self.chats.chosen = Some(known.key.clone());
-        self.step(tx.clock(), Event::Chat(chat::Event::Place(known.place())));
+        let away = chat::Event::Away(known.key.clone(), known.place());
+        self.step(tx.clock(), Event::Chat(away));
         self.open_chat_away();
         self.mobile_opened();
         self.redraw = true;
