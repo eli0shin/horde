@@ -177,6 +177,10 @@ impl Questions {
             .collect()
     }
 
+    pub fn longest_waiting(&self) -> Option<&Asking> {
+        self.listed().into_iter().min_by_key(|a| a.asked_ms)
+    }
+
     pub fn shown(&self) -> Option<&Asking> {
         if let Some(held) = &self.held {
             return Some(&held.asking);
@@ -569,6 +573,20 @@ mod tests {
             false,
         );
         assert_eq!(ids(&q), ["t2/q1", "t2/q2", "t1/q1", "t1/q2"]);
+    }
+
+    #[test]
+    fn the_longest_waiting_is_the_oldest_without_an_answer_on_its_way() {
+        let mut q = Questions::default();
+        assert_eq!(q.longest_waiting(), None);
+        let all = vec![ask("t1", "q1", 10), ask("t2", "q1", 5), ask("t2", "q2", 20)];
+        q.update(all.clone(), true);
+        assert_eq!(q.longest_waiting(), Some(&all[1]));
+        q.edit("yes".into());
+        q.send();
+        assert_eq!(q.longest_waiting(), Some(&all[0]));
+        q.answered(&all[1].key, &exec(1, ""));
+        assert_eq!(q.longest_waiting(), Some(&all[1]), "it wasn't sent");
     }
 
     fn exec(code: i32, stdout: &str) -> Result<ExecResult, RpcError> {

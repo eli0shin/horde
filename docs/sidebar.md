@@ -12,12 +12,18 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
   hidden" in the working blue while machines are hidden), and the sort button (a clock for
   priority, layers for grouped). The machine filter button opens the machine filter
   (`docs/machines.md`).
+- **The Questions row**, above every agent, the Chief of Staff included, only while a question
+  waits for an answer: a yellow speech bubble, "Questions", the yellow edge, and under them the
+  question that has waited longest, the yellow "? N" of every open question, and how long that one
+  has waited. It counts what the questions popup lists (`docs/popups.md`), so a question leaves it
+  as its answer is sent and is back if the send fails. A press opens the popup on the oldest. It
+  has no number, so the agents keep theirs. It's in the drawer on iPhone and iPad portrait too.
 - **Sections.** Pinned agents first, under "Pinned". In the priority view, Needs you, Done,
   Working and Idle follow, each with a count. An agent sorts at its most urgent sub-agent's or
   worker's rank, then by its last state change, then by the change sequence. In the grouped view
   each space gets a header, in model order. **Section headers never fold and aren't clickable**
   (`docs/plan.md`): Eli folds them by accident in Herdr app. The first header sits right under the
-  top row.
+  top row, when no row is above it.
 - **Rows.** Line 1 has the program icon (a one-color glyph in the program's color, Pi purple, as
   the tab bar has it), the title, a fold control (for an agent with
   sub-agents), the status and the jump label. Line 2 has the space in its color (without a space
@@ -65,7 +71,7 @@ The sidebar is Eli's `eli-chrome` top row over his `eli-agents` list
   <version>…" after a click
   (`docs/release.md` "Installing and updating").
 
-A click on a row focuses its agent's pane. `cmd-b` and `ctrl-g b` show and hide the sidebar. Its
+A click on an agent's row focuses its pane. `cmd-b` and `ctrl-g b` show and hide the sidebar. Its
 right edge drags its width between 200 and 600 pt.
 
 ## Spinners

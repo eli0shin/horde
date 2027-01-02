@@ -446,6 +446,124 @@ fn an_orchestrator_asking_ranks_under_needs_you_with_a_yellow_chip_and_toasts_ea
 }
 
 #[test]
+fn a_questions_row_tops_the_list_only_while_a_question_waits_and_opens_the_longest_waiting() {
+    let (mut rt, fake) = runtime();
+    let find = |rt: &Runtime<State>, path: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.ends_with(&format!("/{path}")) && !e.exiting)
+            .unwrap_or_else(|| panic!("no {path}"))
+    };
+    let labels = |rt: &Runtime<State>| -> Vec<String> {
+        rt.state
+            .list
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Agent(a) => Some(a.label.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(!has(&rt, "waiting-questions"));
+    assert_eq!(labels(&rt), ["1", "2", "3", "4"]);
+
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(&t12, &[("q2", "Merge #21 now?")]));
+    let asked_ms = herdr_frontend::state::wall_ms() - 40 * 60_000;
+    let longest = "Show fares next to the times?\nOr under them, where there's room for both?";
+    fake.update(fixtures::pi(
+        "t14",
+        StatusState::Idle,
+        "π - font weights - dotfiles",
+        serde_json::json!({"questions": [
+            {"id": "q1", "question": longest, "asked_ms": asked_ms, "store": "session-s14"},
+        ]}),
+    ));
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert_eq!(
+        text_of(&rt, "waiting-questions/body/line1/title"),
+        "Questions"
+    );
+    assert_eq!(
+        text_of(&rt, "waiting-questions/body/line2/longest-waiting"),
+        longest.replace('\n', " ")
+    );
+    assert_eq!(
+        texts_under(&rt, "waiting-questions/body/line2/questions/"),
+        ["? 2"]
+    );
+    assert_eq!(text_of(&rt, "waiting-questions/body/line2/ago"), "40m");
+    assert_eq!(
+        labels(&rt),
+        ["1", "2", "3", "4", "5"],
+        "the agents keep the numbers"
+    );
+
+    let entry = find(&rt, "waiting-questions");
+    let agent = find(&rt, "ag-t14");
+    let line = find(&rt, "waiting-questions/body/line2");
+    let question = find(&rt, "waiting-questions/body/line2/longest-waiting");
+    assert_eq!(entry.rect[1], 38.0, "right under the top row");
+    assert_eq!(entry.rect[2..], agent.rect[2..], "the size of an agent's");
+    assert!(question.rect[3] <= line.rect[3], "one line");
+    let header = element(&rt, "hdr-pinned").unwrap();
+    assert_eq!(header.rect[1], entry.rect[1] + entry.rect[3]);
+    assert_eq!(header.rect[3], 30.0, "spaced as under a row");
+
+    let focused = rt.state.model.focused_pane();
+    click(&mut rt, "waiting-questions");
+    assert!(has(&rt, "questions-popup"));
+    assert_eq!(
+        rt.state.model.questions().shown().map(|a| &*a.question),
+        Some(longest)
+    );
+    assert_eq!(rt.state.model.focused_pane(), focused);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(has(&rt, "waiting-questions"));
+
+    for address in ["t12", "t14"] {
+        let asker = fake.core().terminals[address].clone();
+        fake.update(fixtures::asking(&asker, &[]));
+    }
+    rt.state.settle();
+    frames(&mut rt, 2);
+    assert!(!has(&rt, "waiting-questions"));
+    assert_eq!(element(&rt, "hdr-pinned").unwrap().rect[1], 38.0);
+}
+
+#[test]
+fn the_questions_row_is_above_the_chief_of_staff() {
+    let (mut rt, fake) = runtime();
+    let mut chief = fixtures::agent("t11", "pi", StatusState::Idle, "π - chief - dotfiles");
+    chief
+        .labels
+        .insert(model::agents::CHIEF_LABEL.into(), "1".into());
+    fake.update(chief);
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(&t12, &[("q1", "Merge #21 now?")]));
+    rt.state.settle();
+    frames(&mut rt, 2);
+    let entry = element(&rt, "waiting-questions").unwrap().rect;
+    let chief = element(&rt, "ag-t11").unwrap().rect;
+    assert_eq!(entry[1] + entry[3], chief[1]);
+}
+
+#[test]
+fn a_waiting_questions_time_is_drawn_again_while_nothing_else_changes() {
+    let (mut rt, fake) = runtime();
+    rt.state.pump(100.0);
+    assert!(!rt.state.pump(200.0), "nothing to draw");
+    let t12 = fake.core().terminals["t12"].clone();
+    fake.update(fixtures::asking(&t12, &[("q1", "Merge #21 now?")]));
+    rt.state.pump(300.0);
+    rt.state.pump(400.0);
+    assert!(rt.state.toasts.shown.is_empty());
+    assert!(rt.state.pump(500.0));
+}
+
+#[test]
 fn the_sort_menu_picks_by_click_or_keys() {
     let (mut rt, _) = runtime();
     click(&mut rt, "ag-sort");

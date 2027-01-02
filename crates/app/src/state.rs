@@ -2127,7 +2127,8 @@ impl State {
     }
 
     fn refresh_agents(&mut self, now: f64) -> bool {
-        if now >= self.agents_refresh_at {
+        let due = now >= self.agents_refresh_at;
+        if due {
             self.agents_stale = true;
         }
         if !self.agents_stale {
@@ -2189,7 +2190,8 @@ impl State {
         } else {
             self.agents_refresh_at = f64::INFINITY;
         }
-        changed
+        let waited_longer = due && !self.model.questions().listed().is_empty();
+        changed || waited_longer
     }
 
     pub fn share(&mut self, key: &str, value: Value) {
