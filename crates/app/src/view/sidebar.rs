@@ -166,14 +166,16 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
             .font(s.ui_font(12.0, 400.0))
             .color(c.dim)
             .w_full()
-            .px(12.0)
+            .wrap()
+            .px(ROW_PAD)
+            .pt(4.0)
+            .pb(16.0)
     });
     col()
         .key("agents")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .children(empty)
         .child(wheel::notches_at_once(
             col()
                 .key("ag-list")
@@ -182,6 +184,7 @@ fn agents(s: &State, list: &List, cx: &Cx<State>) -> El {
                 .min_h(0.0)
                 .px(8.0)
                 .scroll(rune::ScrollSpec::default())
+                .children(empty)
                 .children(rows),
             "ag-list",
             Axis::Y,
