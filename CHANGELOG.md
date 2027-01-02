@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.37.1
+
+### Patch Changes
+
+- [#372](https://github.com/eli0shin/horde/pull/372) [`577f3b3`](https://github.com/eli0shin/horde/commit/577f3b394625cffbab6bab844bbc780fd5aab800) Thanks [@eli0shin](https://github.com/eli0shin)! - On iPhone, iPad and Android, the answer box in the questions popup is always at the bottom, right above the keyboard, however short the question is.
+
 ## 0.37.0
 
 ### Minor Changes
