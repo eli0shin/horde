@@ -208,3 +208,42 @@ fn a_swipe_that_starts_on_stop_or_copy_presses_neither() {
     frames(&mut rt, 60);
     assert!(titles(&rt).is_empty(), "it stays away");
 }
+
+#[test]
+fn a_swipe_over_the_questions_popup_leaves_its_list_where_it_was() {
+    let (mut rt, fake, _) = runtime_on("toast-popup", PHONE, fixtures::agents_core());
+    let t12 = fake.core().terminals["t12"].clone();
+    let asked: Vec<(String, String)> = (1..=9)
+        .map(|i| (format!("q{i}"), format!("Merge #{i}?")))
+        .collect();
+    let asked: Vec<(&str, &str)> = asked.iter().map(|(a, b)| (&**a, &**b)).collect();
+    fake.update(fixtures::asking(&t12, &asked));
+    rt.state.settle();
+    rt.state.toasts.shown.clear();
+    rt.update(|s, tx| s.act(Action::Open(Popup::Questions), tx));
+    frames(&mut rt, 10);
+    let list = rt.presented("question-rows").unwrap().0;
+    let from = (list[0] + 40.0, list[1] + list[3] / 2.0);
+    finger(&mut rt, from, &line(0.0, -60.0));
+    frames(&mut rt, 120);
+    let row = |rt: &Runtime<State>| rt.find("qr--o1-q4").expect("the fourth question");
+    let before = row(&rt);
+    for by in [(60.0, 60.0), (0.0, -60.0), (-150.0, 0.0)] {
+        let id = toast(&mut rt, "t");
+        let at = middle(&rt, id);
+        finger(&mut rt, at, &line(by.0, by.1));
+        assert!(titles(&rt).is_empty(), "{by:?}");
+        assert_eq!(row(&rt), before, "{by:?}");
+    }
+    let id = toast(&mut rt, "t");
+    let (x, y) = middle(&rt, id);
+    touch_now(&mut rt, 1, TouchPhase::Started, x, y);
+    touch_now(&mut rt, 1, TouchPhase::Moved, x, y + 20.0);
+    frames(&mut rt, 9 * 60);
+    assert!(titles(&rt).is_empty(), "its time ran out");
+    touch_now(&mut rt, 1, TouchPhase::Moved, x, y + 70.0);
+    frames(&mut rt, 1);
+    touch_now(&mut rt, 1, TouchPhase::Ended, x, y + 70.0);
+    frames(&mut rt, 2);
+    assert_eq!(row(&rt), before, "the rest of a swipe whose toast went");
+}
