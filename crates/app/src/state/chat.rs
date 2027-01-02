@@ -30,8 +30,6 @@ pub struct Chats {
     store: Store,
     /// Read while nothing is connected yet, the last one read first.
     known: Option<Vec<Known>>,
-    /// The saved one he opened.
-    chosen: Option<Key>,
     reading: Vec<Key>,
     rows: BTreeMap<Key, Range<usize>>,
     images: BTreeMap<(Key, Copy), Image>,
@@ -63,8 +61,6 @@ pub struct Chats {
     /// Changes with the theme and the fonts.
     pub(crate) looks: u64,
     sans: Option<Option<&'static str>>,
-    /// Whether chats show, and go on while the window isn't in front.
-    offered: (bool, bool),
     apart: Recalled,
 }
 
@@ -384,15 +380,6 @@ fn tile(picture: &Picture, room: (f32, f32)) -> (f32, f32) {
 }
 
 impl State {
-    pub(super) fn offer_chats(&mut self) {
-        let (on, unfocused) = (self.config.settings.chat_view, self.mobile.is_none());
-        if (on, unfocused) != self.chats.offered {
-            self.chats.offered = (on, unfocused);
-            self.step(self.now, Event::Chat(chat::Event::On { on, unfocused }));
-            self.redraw = true;
-        }
-    }
-
     /// Whether a terminal shows as its chat, and nowhere as itself.
     pub(super) fn behind_chat(&self, address: &str) -> bool {
         self.model.peeked() != Some(address) && self.model.chat_shown(address).is_some()
@@ -400,9 +387,6 @@ impl State {
 
     /// Detaches from the terminals that show as their chats.
     pub(super) fn leave_to_chats(&mut self) {
-        if !self.model.chats() {
-            return;
-        }
         for (address, viewer) in &mut self.viewers {
             let peeked = self.model.peeked() == Some(address);
             let sending = viewer.typing.holds_any() || viewer.typing.is_mending();
@@ -428,33 +412,22 @@ impl State {
 
     /// The saved session to show while nothing has connected yet.
     pub fn chat_away(&self) -> Option<&Known> {
-        if !self.model.chats() || self.model.shown_tab().is_some() || self.model.listed() {
+        if self.model.shown_tab().is_some() || self.model.listed() {
             return None;
         }
-        let place = self.model.view().place.as_ref()?;
-        let known = self.chats.known.as_ref()?;
-        let mut here = known.iter().filter(|k| k.place() == *place);
-        let chosen = here
-            .clone()
-            .find(|k| self.chats.chosen.as_ref() == Some(&k.key));
-        let terminal = self.model.view().as_terminal.contains(place);
-        chosen.or_else(|| here.next().filter(|_| !terminal))
+        let key = self.model.view().chat.as_ref()?;
+        self.chats.known.as_ref()?.iter().find(|k| k.key == *key)
     }
 
     /// The saved sessions, while nothing has connected yet.
     pub fn chats_away(&self) -> &[Known] {
         match &self.chats.known {
-            Some(known)
-                if self.model.chats() && !self.model.listed() && self.list.cards.is_empty() =>
-            {
-                known
-            }
+            Some(known) if !self.model.listed() && self.list.cards.is_empty() => known,
             _ => &[],
         }
     }
 
     pub fn read_chat_away(&mut self, known: &Known, tx: &mut Tx) {
-        self.chats.chosen = Some(known.key.clone());
         let away = chat::Event::Away(known.key.clone(), known.place());
         self.step(tx.clock(), Event::Chat(away));
         self.open_chat_away();
@@ -600,9 +573,6 @@ impl State {
     }
 
     pub(super) fn show_chats(&mut self) {
-        if !self.model.chats() {
-            return;
-        }
         self.recall_written();
         let recalled = {
             let mut read = (self.chats.apart.lock()).unwrap_or_else(PoisonError::into_inner);
@@ -724,10 +694,8 @@ impl State {
     pub(super) fn chats_taken_from(&mut self, shown: &mut State) {
         self.model.take_chats(&mut shown.model);
         let looks = self.chats.looks.max(shown.chats.looks) + 1;
-        let offered = self.chats.offered;
         self.chats = std::mem::take(&mut shown.chats);
         self.chats.looks = looks;
-        self.chats.offered = offered;
         self.chats.wanted.clear();
         self.chats.going.clear();
     }
@@ -1568,7 +1536,7 @@ impl State {
 
     /// The font the phone's own apps are read in.
     pub(super) fn load_chat_font(&mut self, tx: &mut Tx) {
-        if self.chats.sans.is_some() || !self.model.chats() {
+        if self.chats.sans.is_some() || self.chats_on_screen().is_empty() {
             return;
         }
         let file = crate::config::fonts::files::system_sans();

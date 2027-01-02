@@ -1,16 +1,17 @@
 # A Pi session as a chat
 
-An experiment (map 218, tickets 223, 224 and 226): a Pi session shown as messages instead of its
-terminal. It's off until Chat View is turned on in the phone's Settings, or `chat_view` is `true` in
-`settings.json` (`docs/settings.md`), which is the way on a desktop. The design is Eli's mockups
-(map 218, D3 and D5).
+An experiment (map 218, tickets 223, 224, 226 and 229): a Pi session shown as messages instead of
+its terminal. The design is Eli's mockups (map 218, D3, D5 and D8).
 
 ## When a session can be a chat
 
 Its Pi has the chat extension, which names itself in the terminal's `dotfiles.pi_chat` label. Such a
-session opens as the chat. The two-part switch left of the machine's name goes to the terminal and
-back, and the device remembers which one each session was left on. A session without the extension
-has no switch and is its terminal, as before.
+session has a two-part switch left of the machine's name, on every device, and that's the only way
+to the chat and back: there is no setting. A session without the extension has no switch.
+
+A session is its terminal until it's switched to the chat. The device remembers the sessions left on
+their chat, whichever terminal they're in. So a new session in the same terminal is a terminal again,
+and one resumed elsewhere is still a chat. Nothing is fetched for a session that was never switched.
 
 While the chat shows, the device isn't attached to the terminal and leaves its size alone. What's
 typed or pasted goes in the message box, never to the terminal.
@@ -44,10 +45,11 @@ A right click opens the pane's menu.
   Pi, as one typed in its terminal does. Esc stops Pi too.
 - **Without a connection**, messages say "waiting to send" and go in order once it's back, or at the
   next launch. Each goes in once, however often the connection drops on the way.
-- **A message for a session that ended** isn't sent to the one that took its terminal. It shows
-  there with a choice: send it here, edit it, or delete it. When its terminal closed, it shows in
-  that core's other chats. One that may have reached its session can only be deleted, so Pi never
-  gets it twice.
+- **A message for a session that ended** isn't sent to the one that took its terminal. It shows in
+  that one's chat with a choice: send it here, edit it, or delete it. When its terminal closed, it
+  shows in that core's other chats. A toast names it when the session in its terminal isn't showing
+  its chat, or the terminal closed. One that may have reached its session can only be deleted, so Pi
+  never gets it twice.
 - **Photos and files** come from the plus and the key bar's share and paste keys. They go to Pi's
   machine when the message does, as files sent to a terminal do (`docs/send-files.md`), and the
   message starts with their paths.
@@ -79,9 +81,9 @@ Nothing is asked while the phone's Horde is in the background. A desktop's goes 
 windows, where it may still be seen.
 
 When another session finishes a turn, what it said is fetched and saved, so it's there when the
-session is opened. That's only for sessions read on this device before, and not for one left on its
-terminal. They go one at a time, after what the session on screen waits for. Turns that ended without
-a connection are caught up once it's back.
+session is opened. That's only for sessions left on their chat and read on this device before. They
+go one at a time, after what the session on screen waits for. Turns that ended without a connection
+are caught up once it's back.
 
 ## Testing
 

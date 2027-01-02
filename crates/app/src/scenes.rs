@@ -403,11 +403,14 @@ fn mobile_chat(s: &mut State) -> Chatting {
 type Chatting = (Fake, model::chat::Key);
 
 fn shell_chat(s: &mut State) -> Chatting {
-    let mut config = s.config.clone();
-    config.settings.chat_view = true;
-    s.configure(config);
     let fake = fixtures::chat_core();
     s.connect(Box::new(fake.clone()));
+    s.settle();
+    let show = model::chat::Event::Show {
+        terminal: "t1".into(),
+        chat: true,
+    };
+    s.step(0.0, model::Event::Chat(show));
     s.settle();
     let first = serde_json::json!({
         "a": null, "h": "21", "i": fixtures::chat_items(), "t": {"v": "1", "now": 0},

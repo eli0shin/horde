@@ -23,14 +23,11 @@ struct Phone {
     home: PathBuf,
 }
 
-fn launch(home: &Path, link: Option<Fake>, on: bool) -> Runtime<State> {
+fn launch(home: &Path, link: Option<Fake>) -> Runtime<State> {
     let mut rt = app().headless_runtime(CLOSED, Env::new(true, 2.0));
     rt.state = State::new(Box::new(Offline), Some(Home::at(home)), Keeper::default());
     State::setup(&mut rt.state, std::sync::Arc::new(|| {}));
-    rt.state.with_settings(Settings {
-        chat_view: on,
-        ..Settings::fixture()
-    });
+    rt.state.with_settings(Settings::fixture());
     let mut machines = Machines::default();
     machines.add("MacBook", "eli@macbook.local").unwrap();
     machines.last = Some("MacBook".into());
@@ -56,16 +53,29 @@ fn frames(rt: &mut Runtime<State>, n: usize) {
 }
 
 impl Phone {
+    /// Where he left the session on its chat before.
     fn new(name: &str) -> Phone {
-        Phone::with(name, true)
+        let home = Phone::home(name);
+        let key = json!({"core": "core-tides", "session": fixtures::CHAT_SESSION});
+        let view = json!({"as_chat": [key]}).to_string();
+        std::fs::write(home.join("view.json"), view).unwrap();
+        Phone::at(home, fixtures::chat_core())
     }
 
-    fn on(name: &str, fake: Fake) -> Phone {
+    fn installed(name: &str, fake: Fake) -> Phone {
+        Phone::at(Phone::home(name), fake)
+    }
+
+    fn home(name: &str) -> PathBuf {
         let home = std::env::temp_dir().join(format!("horde-chat-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+
+    fn at(home: PathBuf, fake: Fake) -> Phone {
         Phone {
-            rt: launch(&home, Some(fake.clone()), true),
+            rt: launch(&home, Some(fake.clone())),
             fake,
             home,
         }
@@ -77,6 +87,14 @@ impl Phone {
         t.labels.insert(model::chat::LABEL.into(), label);
         self.fake.update(t);
         self.frames(3);
+    }
+
+    /// Another session in the terminal, on its chat.
+    fn reads(&mut self, session: &str) {
+        self.session(session);
+        if element(&self.rt, "chat-talk").is_none() {
+            self.tap("chat-switch-chat");
+        }
     }
 
     /// Waits until so many conversations are on the device, with where he is.
@@ -112,18 +130,6 @@ impl Phone {
         let list: Value = serde_json::from_str(&text.unwrap_or("[]".into())).unwrap();
         let of = |k: &Value| k["session"].as_str().unwrap().to_owned();
         list.as_array().unwrap().iter().rev().map(of).collect()
-    }
-
-    fn with(name: &str, on: bool) -> Phone {
-        let home = std::env::temp_dir().join(format!("horde-chat-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
-        let fake = fixtures::chat_core();
-        Phone {
-            rt: launch(&home, Some(fake.clone()), on),
-            fake,
-            home,
-        }
     }
 
     /// On the session, with its whole conversation here.
@@ -234,12 +240,38 @@ fn texts(rt: &Runtime<State>) -> String {
 }
 
 #[test]
-fn off_a_pi_session_is_its_terminal_and_has_no_switch() {
-    let phone = Phone::with("off", false);
+fn a_session_is_its_terminal_and_nothing_is_fetched_until_its_switched() {
+    let mut phone = Phone::installed("installed", fixtures::chat_core());
+    phone.status(StatusState::Working, "");
+    phone.status(StatusState::Idle, "");
     assert!(element(&phone.rt, "chat-talk").is_none());
-    assert!(element(&phone.rt, "chat-switch").is_none());
     assert_eq!(phone.attaches(), 1);
     assert!(phone.fake.core().feed_asked.is_empty());
+    phone.tap("chat-switch-chat");
+    phone.says(
+        "new?n=5",
+        json!({"a": null, "h": "21", "i": fixtures::chat_items()}),
+    );
+    assert!(texts(&phone.rt).contains("Both are done. All 48 tests pass."));
+    assert_eq!(phone.fake.core().detached, ["t1"]);
+    phone.view_kept();
+    let again = launch(&phone.home, Some(fixtures::chat_core()));
+    assert!(element(&again, "chat-talk").is_some(), "it's remembered");
+}
+
+#[test]
+fn a_new_session_in_the_terminal_of_one_read_as_a_chat_is_its_terminal() {
+    let mut phone = Phone::reading("taken-over");
+    phone.kept(1);
+    let before = phone.fake.core().feed_asked.len();
+    phone.session("another");
+    assert!(element(&phone.rt, "chat-talk").is_none());
+    assert_eq!(phone.attaches(), 1);
+    assert_eq!(phone.fake.core().feed_asked.len(), before);
+    phone.view_kept();
+    let away = launch(&phone.home, None);
+    assert!(element(&away, "chat-talk").is_none(), "nor its old chat");
+    assert_eq!(phone.saved(), [fixtures::CHAT_SESSION]);
 }
 
 #[test]
@@ -286,7 +318,7 @@ fn the_switch_goes_to_the_terminal_and_back() {
     phone.tap("chat-switch-terminal");
     phone.view_kept();
     let fake = fixtures::chat_core();
-    let again = launch(&phone.home, Some(fake.clone()), true);
+    let again = launch(&phone.home, Some(fake.clone()));
     assert!(element(&again, "chat-talk").is_none(), "it's remembered");
     assert!(element(&again, "chat-switch").is_some());
     assert_eq!(fake.core().attaches.len(), 1);
@@ -468,7 +500,7 @@ fn what_was_read_shows_at_the_next_launch_before_anything_connects() {
         let whole = |f: &std::fs::DirEntry| f.path().extension().is_none_or(|e| e != "tmp");
         inside.any(|files| files.flatten().filter(whole).count() == 3)
     });
-    let rt = launch(&phone.home, None, true);
+    let rt = launch(&phone.home, None);
     let shown = texts(&rt);
     assert!(
         shown.contains("Both are done. All 48 tests pass."),
@@ -483,7 +515,7 @@ fn what_was_read_shows_at_the_next_launch_before_anything_connects() {
     assert_eq!(saved.filter(|k| k.starts_with("chat-saved-")).count(), 1);
 
     let fake = fixtures::chat_core();
-    let again = launch(&phone.home, Some(fake.clone()), true);
+    let again = launch(&phone.home, Some(fake.clone()));
     assert!(texts(&again).contains("Both are done. All 48 tests pass."));
     let asked = fake.core().feed_asked.clone();
     assert_eq!(asked, ["new?h=21&wait=25"], "only what's missing");
@@ -704,7 +736,7 @@ fn messages_written_offline_wait_there_and_go_at_the_next_launch_too() {
     let phone = Phone::reading("waits");
     phone.kept(1);
     let home = phone.home.clone();
-    let mut rt = launch(&home, None, true);
+    let mut rt = launch(&home, None);
     for text in ["Make the labels bigger.", "Then put it on my phone."] {
         types(&mut rt, text);
         let (x, y) = rt.find("chat-send").unwrap();
@@ -720,7 +752,7 @@ fn messages_written_offline_wait_there_and_go_at_the_next_launch_too() {
     drop(rt);
 
     let fake = fixtures::chat_core();
-    let again = launch(&home, Some(fake.clone()), true);
+    let again = launch(&home, Some(fake.clone()));
     assert_eq!(written(&again), "And a draft");
     let sent = fake.core().feed_sent.clone();
     assert_eq!(sent.len(), 1, "one at a time");
@@ -871,7 +903,7 @@ fn a_file_kept_from_before_the_launch_still_goes() {
     };
     phone.until(|home| file(home).as_deref() == Some(b"tides"));
     let fake = fixtures::chat_core();
-    let mut rt = launch(&phone.home, Some(fake.clone()), true);
+    let mut rt = launch(&phone.home, Some(fake.clone()));
     let (x, y) = rt.find("chat-send").unwrap();
     rt.touch(9, TouchPhase::Started, x, y, 0.0);
     rt.touch(9, TouchPhase::Ended, x, y, 0.05);
@@ -893,6 +925,9 @@ fn a_message_for_the_session_before_asks_where_it_goes() {
     phone.session("another");
     phone.fake.come_back();
     phone.frames(4);
+    assert!(element(&phone.rt, "chat-talk").is_none());
+    assert!(texts(&phone.rt).contains("A message waits for a closed session"));
+    phone.tap("chat-switch-chat");
     phone.says("new?n=5", json!({"a": null, "h": "0", "i": []}));
     let asks = |phone: &Phone| texts(&phone.rt).matches("another session was here").count();
     assert_eq!(asks(&phone), 3);
@@ -933,22 +968,6 @@ fn a_popup_over_the_chat_gives_the_keyboard_back_to_the_box() {
 }
 
 #[test]
-fn turned_on_while_connected_the_session_on_screen_becomes_its_chat() {
-    let mut phone = Phone::with("turned-on", false);
-    let mut config = phone.rt.state.config.clone();
-    config.settings.chat_view = true;
-    phone.rt.state.configure(config);
-    assert!(phone.rt.state.model.chats());
-    phone.frames(1);
-    phone.says(
-        "new?n=5",
-        json!({"a": null, "h": "21", "i": fixtures::chat_items()}),
-    );
-    assert!(texts(&phone.rt).contains("Both are done. All 48 tests pass."));
-    assert_eq!(phone.fake.core().detached, ["t1"]);
-}
-
-#[test]
 fn the_message_box_is_as_low_as_the_clock_leaves_it_connected_or_not() {
     let mut phone = Phone::reading("low");
     beside_the_clock(&mut phone.rt);
@@ -964,7 +983,7 @@ fn the_message_box_is_as_low_as_the_clock_leaves_it_connected_or_not() {
     phone.rt.update(|s, tx| s.mobile_sidebar(false, tx));
     phone.kept(1);
 
-    let mut rt = launch(&phone.home, None, true);
+    let mut rt = launch(&phone.home, None);
     beside_the_clock(&mut rt);
     assert_eq!(message_box(&rt), connected);
     rt.state.window_sized(CLOSED.1, CLOSED.0);
@@ -1006,7 +1025,9 @@ fn pi_on_an_added_machine_stops_working_on_screen_while_that_machine_is_away() {
             })
             .collect();
     }
-    let mut phone = Phone::on("added", fake);
+    let mut phone = Phone::installed("added", fake);
+    assert!(element(&phone.rt, "chat-talk").is_none());
+    phone.tap("chat-switch-chat");
     phone.says(
         "new?n=5",
         json!({"a": null, "h": "21", "i": fixtures::chat_items(),
@@ -1037,7 +1058,7 @@ fn a_session_read_long_ago_asks_again_for_the_pictures_that_never_came() {
     assert_eq!(asked(&phone), 1);
     phone.kept(1);
     for i in 0..9 {
-        phone.session(&format!("other-{i}"));
+        phone.reads(&format!("other-{i}"));
     }
     phone.session(fixtures::CHAT_SESSION);
     assert!(texts(&phone.rt).contains("Both are done."));
@@ -1049,7 +1070,7 @@ fn every_session_read_is_listed_offline_the_last_one_read_first() {
     let mut phone = Phone::reading("listed");
     let one = |x: &str| json!({"a": null, "h": "1", "i": [{"d": "1.0", "k": "a", "x": x}]});
     for name in ["second", "third"] {
-        phone.session(name);
+        phone.reads(name);
         phone.says("new?n=5", one(name));
     }
     assert_eq!(phone.saved(), ["third", "second", fixtures::CHAT_SESSION]);
@@ -1057,7 +1078,7 @@ fn every_session_read_is_listed_offline_the_last_one_read_first() {
     assert_eq!(phone.saved(), ["second", "third", fixtures::CHAT_SESSION]);
     phone.kept(3);
 
-    let mut rt = launch(&phone.home, None, true);
+    let mut rt = launch(&phone.home, None);
     assert!(texts(&rt).contains("second"));
     rt.state.sidebar.hidden = false;
     frames(&mut rt, 2);
@@ -1079,13 +1100,13 @@ fn every_session_read_is_listed_offline_the_last_one_read_first() {
 fn however_many_saved_sessions_he_opens_offline_the_last_ones_show() {
     let mut phone = Phone::reading("nine");
     for i in 0..10 {
-        phone.session(&format!("s{i}"));
+        phone.reads(&format!("s{i}"));
         let said = json!([{"d": "1.0", "k": "a", "x": format!("Said in {i}")}]);
         phone.says("new?n=5", json!({"a": null, "h": "1", "i": said}));
     }
     phone.kept(11);
 
-    let mut rt = launch(&phone.home, None, true);
+    let mut rt = launch(&phone.home, None);
     assert!(texts(&rt).contains("Said in 9"));
     let mut open = |i: usize| {
         rt.state.sidebar.hidden = false;

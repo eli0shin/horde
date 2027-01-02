@@ -33,8 +33,7 @@ changes in one frame. The palette's and cmd-,'s Settings and Machines open them 
 the desktop's popups:
 - **Settings**: Font (the family in use, a page of its own), Font Size (a stepper, half points
   from 8 to 32; a pinch on a terminal too), Agent Finished (a switch for the "<name> finished"
-  toasts, `docs/attention.md`), Machines, Logs, and Chat View (an experiment, off by default,
-  `docs/chat.md`).
+  toasts, `docs/attention.md`), Machines and Logs.
 - **Font**: the families to pick from, SF Mono's and those of the files picked in Files, the one
   in use checked, and Add from Files….
 - **Machines**: the saved machines, each with its status dot (green is connected, orange is being

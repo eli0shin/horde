@@ -79,7 +79,14 @@ define_class!(
 
         #[unsafe(method(switched:))]
         fn switched(&self, switch: &UISwitch) {
-            self.perform(Act::FinishedNotifications(switch.isOn()));
+            let Some(table) = self.tableView() else {
+                return;
+            };
+            let at = switch.convertPoint_toView(switch.bounds().origin, Some(&table));
+            let row = table.indexPathForRowAtPoint(at).and_then(|at| self.row(&at));
+            if let Some(act) = row.and_then(|row| row.switched(switch.isOn())) {
+                self.perform(act);
+            }
         }
 
         #[unsafe(method(viewWillAppear:))]

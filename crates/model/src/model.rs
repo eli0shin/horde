@@ -2133,6 +2133,7 @@ impl Model {
             self.view.machine_spaces.insert(machine, space_id.clone());
             let address = pane.as_deref().and_then(|p| self.world.address_of(p));
             self.view.place = address.and_then(|a| self.world.place_of(a));
+            self.view.chat = address.and_then(|a| self.chat_shown(a));
         }
         self.view.spaces.insert(space_id, tab_id.clone());
         if let Some(pane) = pane {
