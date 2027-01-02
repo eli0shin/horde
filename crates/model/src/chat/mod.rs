@@ -66,13 +66,6 @@ pub(crate) enum Ask {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Whether sessions can show as chats at all.
-    On {
-        on: bool,
-        /// Whether they go on while the window isn't in front, as on a desktop, where it can still
-        /// be seen.
-        unfocused: bool,
-    },
     /// What was saved of the session, after [`Told::Open`].
     Saved(Key, Option<Conversation>),
     /// The same after [`Told::Recall`].
@@ -86,7 +79,7 @@ pub enum Event {
     File(Key, String),
     /// Opened with nothing connected, with the terminal to be on once its machine has.
     Away(Key, Place),
-    /// How a terminal shows: as its chat or as itself.
+    /// How a terminal's session shows: as its chat or as the terminal.
     Show {
         terminal: String,
         chat: bool,
@@ -357,7 +350,7 @@ impl Chat {
 /// The sessions read as messages on this device.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Chats {
-    pub(crate) on: bool,
+    /// Whether they go on while the window isn't in front.
     unfocused: bool,
     quiet: quiet::Quiet,
     reads: BTreeMap<Key, Chat>,
@@ -395,14 +388,13 @@ fn wall_ms() -> u64 {
 }
 
 impl Model {
-    pub fn chats(&self) -> bool {
-        self.chats.on
+    /// Whether chats go on while the window isn't in front, as on a desktop, where it can still be
+    /// seen.
+    pub fn set_chats_unfocused(&mut self, on: bool) {
+        self.chats.unfocused = on;
     }
 
     fn feed_of(&self, address: &str) -> Option<(Key, Feed)> {
-        if !self.chats.on {
-            return None;
-        }
         let terminal = self.world.terminal(address).filter(|t| t.is_live())?;
         let feed = Feed::of(terminal)?;
         let machine = machine_of(address);
@@ -424,8 +416,7 @@ impl Model {
     /// The session a terminal shows as its chat.
     pub fn chat_shown(&self, address: &str) -> Option<Key> {
         let key = self.chat_offered(address)?;
-        let place = self.world.place_of(address)?;
-        (!self.view.as_terminal.contains(&place)).then_some(key)
+        self.view.as_chat.contains(&key).then_some(key)
     }
 
     pub fn chat(&self, key: &Key) -> Option<&Chat> {
@@ -457,7 +448,7 @@ impl Model {
 
     /// Goes on with what another core's model has read, as both know the sessions by their cores.
     pub fn take_chats(&mut self, from: &mut Model) {
-        self.view.as_terminal = std::mem::take(&mut from.view.as_terminal);
+        self.view.as_chat = std::mem::take(&mut from.view.as_chat);
         let mut taken = std::mem::take(&mut from.chats);
         for chat in taken.reads.values_mut() {
             chat.lost();
@@ -497,7 +488,6 @@ impl Model {
 
     pub(crate) fn chat_event(&mut self, event: Event, fx: &mut Effects) {
         match event {
-            Event::On { on, unfocused } => (self.chats.on, self.chats.unfocused) = (on, unfocused),
             Event::Saved(key, saved) => {
                 self.chats.read_last(&key);
                 let chat = self.chats.reads.entry(key).or_default();
@@ -546,15 +536,16 @@ impl Model {
             Event::Away(key, place) => {
                 self.chats.read_last(&key);
                 self.view.place = Some(place);
+                self.view.chat = Some(key);
             }
             Event::Show { terminal, chat } => {
-                let Some(place) = self.world.place_of(&terminal) else {
+                let Some(key) = self.chat_offered(&terminal) else {
                     return;
                 };
                 if chat {
-                    self.view.as_terminal.remove(&place);
+                    self.view.as_chat.insert(key);
                 } else {
-                    self.view.as_terminal.insert(place);
+                    self.view.as_chat.remove(&key);
                 }
             }
             Event::Written(written) => self.chats_written(written),
@@ -623,9 +614,6 @@ impl Model {
     }
 
     pub(crate) fn settle_chats(&mut self, fx: &mut Effects) {
-        if !self.chats.on {
-            return;
-        }
         let machines = self.world.machines();
         let away: Vec<MachineKey> = machines
             .filter(|(_, m)| !m.reachable())
@@ -981,17 +969,8 @@ pub(crate) struct Sent {
 }
 
 impl Model {
-    /// Forgets how closed terminals showed.
     pub(crate) fn prune_chats(&mut self) {
         let world = &self.world;
-        let closed = |place: &Place| {
-            let address = world.address_at(place)?;
-            let machine = world.machine(machine_of(&address))?;
-            Some(machine.reachable() && world.terminal(&address).is_none())
-        };
-        self.view
-            .as_terminal
-            .retain(|place| closed(place) != Some(true));
         self.chats.quiet.prune(|address| world.is_live(address));
     }
 }

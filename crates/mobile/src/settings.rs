@@ -28,7 +28,6 @@ pub enum Act {
     PickFont(String),
     AddFontFiles,
     FinishedNotifications(bool),
-    ChatView(bool),
     CopyKey,
     CopySetup,
     Connect(String),
@@ -98,6 +97,14 @@ impl Row {
             action: true,
             select: Some(act),
             ..Row::new(title, Kind::Plain)
+        }
+    }
+
+    /// What moving the row's switch to `on` does.
+    pub fn switched(&self, on: bool) -> Option<Act> {
+        match self.accessory {
+            Accessory::Switch { on: was } if was != on => self.select.clone(),
+            _ => None,
         }
     }
 }
@@ -238,19 +245,6 @@ pub fn sections(page: &Page, s: &Settings, log: &Log) -> Vec<Section> {
                     ..Row::new("Logs", Kind::Plain)
                 }],
                 ..Section::default()
-            },
-            Section {
-                header: Some("Experimental".into()),
-                footer: Some(
-                    "Shows a Pi session as a chat, kept on this device to read without a \
-                     connection. Its Pi needs Horde's chat extension."
-                        .into(),
-                ),
-                rows: vec![Row {
-                    accessory: Accessory::Switch { on: s.chat_view },
-                    select: Some(Act::ChatView(!s.chat_view)),
-                    ..Row::new("Chat View", Kind::Plain)
-                }],
             },
         ],
         Page::Font => vec![
@@ -434,7 +428,6 @@ pub fn carry_out(act: &Act, s: &mut State) -> Option<String> {
     match act {
         Act::PickFont(family) => s.mobile_font(Some(family.clone())),
         Act::FinishedNotifications(on) => s.mobile_finished_notifications(*on),
-        Act::ChatView(on) => s.mobile_chat_view(*on),
         Act::CopyKey => return Some(s.mobile()?.key.public.clone()),
         Act::CopySetup => return Some(s.mobile()?.key.authorize.clone()),
         Act::Connect(name) => {
@@ -546,7 +539,6 @@ mod tests {
             size: 12.5,
             fonts: vec!["Operator Mono".into(), "SF Mono".into()],
             finished_notifications: true,
-            chat_view: false,
             machines: vec![
                 MachineRow {
                     name: "MacBook".into(),
@@ -590,8 +582,7 @@ mod tests {
                 vec!["Font", "Font Size"],
                 vec!["Agent Finished"],
                 vec!["Machines"],
-                vec!["Logs"],
-                vec!["Chat View"]
+                vec!["Logs"]
             ]
         );
         assert_eq!(page[0].rows[0].kind, Kind::Value("SF Mono".into()));
@@ -631,25 +622,24 @@ mod tests {
     }
 
     #[test]
-    fn the_chat_view_is_off_until_its_switch_turns_it_on() {
-        use herdr_frontend::mobile::Device;
-
-        let folder = Folder::new("chat-view");
-        let start = || {
-            let boot = crate::boot::Boot::new(&folder.0, Device::Phone, "a phone", "iOS 27.2");
-            Session::start(boot).2
+    fn a_switch_does_its_own_rows_action() {
+        let switch = |title: &str, act: Act| Row {
+            accessory: Accessory::Switch { on: false },
+            select: Some(act),
+            ..Row::new(title, Kind::Plain)
         };
-        let mut state = start();
-        assert!(!state.model.chats());
-        for on in [true, false] {
-            let page = sections(&Page::Settings, &state.mobile_settings().unwrap(), &log());
-            let row = &page.last().unwrap().rows[0];
-            assert_eq!(row.accessory, Accessory::Switch { on: !on });
-            assert_eq!(row.select, Some(Act::ChatView(on)));
-            carry_out(&Act::ChatView(on), &mut state);
-            assert_eq!(state.model.chats(), on);
-            assert_eq!(start().model.chats(), on, "kept");
+        for act in [Act::FinishedNotifications(true), Act::CopyKey] {
+            let row = switch("Any", act.clone());
+            assert_eq!(row.switched(true), Some(act));
+            assert_eq!(row.switched(false), None, "it's there already");
         }
+        let page = sections(&Page::Settings, &settings(), &log());
+        let finished = &page[1].rows[0];
+        assert_eq!(
+            finished.switched(false),
+            Some(Act::FinishedNotifications(false))
+        );
+        assert_eq!(page[0].rows[0].switched(true), None, "it has no switch");
     }
 
     #[test]

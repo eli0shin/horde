@@ -4,6 +4,7 @@ use herdr_proto::StatusState;
 use herdr_shared::{Node, Space, Tab, labels};
 use serde::{Deserialize, Serialize};
 
+use crate::chat::Key;
 use crate::moves::Unfinished;
 use crate::world::{Place, SpaceExt, World};
 
@@ -197,9 +198,12 @@ pub struct View {
     pub machine_spaces: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub moves: BTreeMap<String, Unfinished>,
-    /// The Pi sessions he switched from their chat to their terminal.
+    /// The chat the focused pane shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Key>,
+    /// The Pi sessions he left on their chat.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    pub as_terminal: BTreeSet<Place>,
+    pub as_chat: BTreeSet<Key>,
     #[serde(skip)]
     pub jumps: JumpList,
 }

@@ -49,8 +49,6 @@ pub struct Settings {
     pub pane_scrollbars: bool,
     pub copy_on_select: bool,
     pub finished_notifications: bool,
-    /// Pi sessions show as chats, on a phone. An experiment.
-    pub chat_view: bool,
     pub appearance: Appearance,
     pub theme: String,
     pub colors: BTreeMap<String, String>,
@@ -75,7 +73,6 @@ impl Default for Settings {
             pane_scrollbars: false,
             copy_on_select: true,
             finished_notifications: true,
-            chat_view: false,
             appearance: Appearance::Dark,
             theme: "arctic".into(),
             colors: BTreeMap::new(),
@@ -246,7 +243,6 @@ mod tests {
         assert!(!s.pane_scrollbars);
         assert!(s.copy_on_select);
         assert!(s.finished_notifications);
-        assert!(!s.chat_view);
         assert_eq!(s.appearance, Appearance::Dark);
         assert_eq!(s.theme, "arctic");
         assert_eq!(s.update_check_minutes, 60.0);
@@ -274,6 +270,16 @@ mod tests {
         let (s, problems) = Settings::parse(text).unwrap();
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn the_chat_views_old_key_does_nothing() {
+        for old in ["true", "false", r#""on""#] {
+            let text = format!(r#"{{"chat_view": {old}}}"#);
+            let (s, problems) = Settings::parse(&text).unwrap();
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(s, Settings::default());
+        }
     }
 
     #[test]

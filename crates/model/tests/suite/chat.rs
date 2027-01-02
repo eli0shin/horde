@@ -356,7 +356,8 @@ fn key() -> Key {
 }
 
 impl Rig {
-    fn new(on: bool) -> Rig {
+    /// Showing its terminal, as no session here has been a chat.
+    fn new() -> Rig {
         let mut core = Core::new(
             doc(vec![space(
                 "sp1",
@@ -369,12 +370,7 @@ impl Rig {
         );
         core.exec_held = true;
         core.label_elsewhere("t1", chat::LABEL, LABEL);
-        let mut m = connected(&mut core);
-        let on = chat::Event::On {
-            on,
-            unfocused: false,
-        };
-        m.step(0.0, Event::Chat(on));
+        let m = connected(&mut core);
         let mut rig = Rig {
             m,
             core,
@@ -388,8 +384,15 @@ impl Rig {
         rig
     }
 
+    /// On its chat.
+    fn chatting() -> Rig {
+        let mut rig = Rig::new();
+        rig.show("t1", true);
+        rig
+    }
+
     fn opened() -> Rig {
-        let mut rig = Rig::new(true);
+        let mut rig = Rig::chatting();
         assert_eq!(rig.told(), [Told::Open(key())]);
         rig.hear(chat::Event::Saved(key(), None));
         rig
@@ -406,6 +409,11 @@ impl Rig {
 
     fn hear(&mut self, event: chat::Event) {
         self.step(Event::Chat(event));
+    }
+
+    fn show(&mut self, terminal: &str, chat: bool) {
+        let terminal = terminal.into();
+        self.hear(chat::Event::Show { terminal, chat });
     }
 
     fn told(&mut self) -> Vec<Told> {
@@ -453,10 +461,13 @@ impl Rig {
 }
 
 #[test]
-fn off_it_is_only_the_terminal_and_on_a_session_opens_with_its_newest() {
-    let rig = Rig::new(false);
+fn a_session_is_its_terminal_until_its_switched_and_then_opens_with_its_newest() {
+    let mut rig = Rig::new();
+    finishes(&mut rig, "t1", 1);
+    rig.at(600.0);
     assert!(rig.asked().is_empty() && rig.told.is_empty());
-    assert_eq!(rig.m.chat_offered("t1"), None);
+    assert_eq!(rig.m.chat_offered("t1"), Some(key()));
+    assert_eq!(rig.m.chat_shown("t1"), None);
     assert_eq!(rig.m.terminals_on_screen(), ["t1"]);
 
     let mut rig = Rig::opened();
@@ -492,7 +503,7 @@ fn off_it_is_only_the_terminal_and_on_a_session_opens_with_its_newest() {
 
 #[test]
 fn what_was_saved_shows_at_once_and_only_what_is_missing_is_asked_for() {
-    let mut rig = Rig::new(true);
+    let mut rig = Rig::chatting();
     assert!(
         rig.asked().is_empty(),
         "nothing before the saved copy is in"
@@ -579,6 +590,7 @@ fn no_feed_keeps_what_shows_and_a_changed_label_asks_at_once() {
     let (_, exec) = rig.core.held.last().unwrap();
     assert!(exec.argv[5].ends_with("00000001.sock"));
 
+    rig.told();
     let other = reloaded.replace(SESSION, "another-session");
     let event = rig.core.label_elsewhere("t1", chat::LABEL, &other);
     rig.step(event);
@@ -586,8 +598,14 @@ fn no_feed_keeps_what_shows_and_a_changed_label_asks_at_once() {
         session: "another-session".into(),
         ..key()
     };
-    assert_eq!(rig.m.chat_shown("t1"), Some(other.clone()));
-    assert!(rig.told().contains(&Told::Open(other)));
+    assert_eq!(rig.m.chat_offered("t1"), Some(other.clone()));
+    assert_eq!(rig.m.chat_shown("t1"), None, "a new session is a terminal");
+    assert!(rig.told().is_empty() && rig.asked().len() == 1);
+    rig.show("t1", true);
+    assert_eq!(rig.told(), [Told::Open(other)]);
+    let event = rig.core.label_elsewhere("t2", chat::LABEL, LABEL);
+    rig.step(event);
+    assert_eq!(rig.m.chat_shown("t2"), Some(key()), "wherever it's resumed");
 }
 
 #[test]
@@ -612,23 +630,17 @@ fn only_the_chat_on_screen_asks_and_switching_to_the_terminal_is_remembered() {
     assert_eq!(rig.asked().len(), 1);
 
     rig.says("new", json!({"a": null, "h": "1", "i": []}));
-    rig.hear(chat::Event::Show {
-        terminal: "t1".into(),
-        chat: false,
-    });
+    rig.show("t1", false);
     assert_eq!(rig.m.chat_shown("t1"), None);
     assert!(rig.m.chat_offered("t1").is_some());
     assert_eq!(rig.m.terminals_on_screen(), ["t1"]);
     let view = model::View::from_json(&rig.m.saved_view().to_json()).unwrap();
-    assert_eq!(view.as_terminal.len(), 1);
+    assert!(view.as_chat.is_empty() && view.chat.is_none());
     rig.core.now = 50.0;
     rig.says("new", json!({}));
     assert!(rig.asked().is_empty());
 
-    rig.hear(chat::Event::Show {
-        terminal: "t1".into(),
-        chat: true,
-    });
+    rig.show("t1", true);
     assert_eq!(rig.asked(), ["new?h=1&wait=25"]);
     rig.step(Event::WindowActive(false));
     rig.core.now = 75.0;
@@ -851,7 +863,7 @@ fn another_cores_model_goes_on_with_what_was_read() {
         "new",
         json!({"a": null, "h": "1", "i": [{"d": "1.0", "k": "a", "x": "One"}]}),
     );
-    let mut there = Rig::new(true);
+    let mut there = Rig::chatting();
     there.m.take_chats(&mut rig.m);
     there.step(Event::Tick);
     assert_eq!(there.chat().conversation().entries().len(), 1);
@@ -1008,7 +1020,7 @@ fn messages_written_offline_wait_in_order_and_go_one_at_a_time() {
     assert!(sending(&rig).is_empty());
 
     let saved = serde_json::to_string(&rig.m.written()).unwrap();
-    let mut rig = Rig::new(true);
+    let mut rig = Rig::chatting();
     rig.hear(chat::Event::Written(serde_json::from_str(&saved).unwrap()));
     let texts = |rig: &Rig| {
         let all = sending(rig).into_iter();
@@ -1134,7 +1146,7 @@ fn files_land_one_by_one_before_the_message_that_names_them() {
 
     // The first one is there, so a launch in between doesn't send it again.
     let saved = serde_json::to_string(&rig.m.written()).unwrap();
-    let mut next = Rig::new(true);
+    let mut next = Rig::chatting();
     next.hear(chat::Event::Written(serde_json::from_str(&saved).unwrap()));
     assert_eq!(upload(&mut next).1, files[1]);
 
@@ -1191,6 +1203,10 @@ fn a_message_for_a_session_thats_no_longer_there_asks_where_it_goes() {
         session: other.into(),
         ..key()
     };
+    assert_eq!(rig.m.chat_shown("t1"), None, "it was never switched");
+    let said = "A message waits for a closed session".to_owned();
+    assert_eq!(toasts(&mut rig), [(said, "For the old one".to_owned())]);
+    rig.show("t1", true);
     assert_eq!(rig.m.chat_shown("t1"), Some(new.clone()));
     assert!(sending(&rig).is_empty(), "it isn't sent there");
     let left = rig.m.chat(&new).unwrap().outgoing().to_vec();
@@ -1235,7 +1251,7 @@ fn a_message_whose_session_closed_says_so_once() {
     assert_eq!(toasts(&mut rig), [said]);
     let saved = serde_json::to_string(&rig.m.written()).unwrap();
 
-    let mut rig = Rig::new(true);
+    let mut rig = Rig::chatting();
     rig.step(Event::Lost);
     rig.core.terminals.remove("t1");
     let written = serde_json::from_str(&saved).unwrap();
@@ -1251,6 +1267,7 @@ fn another(rig: &mut Rig) -> Key {
     let label = LABEL.replace(SESSION, other);
     rig.core.label_elsewhere("t1", chat::LABEL, &label);
     back(rig);
+    rig.show("t1", true);
     Key {
         session: other.into(),
         ..key()
@@ -1365,6 +1382,7 @@ fn a_message_of_a_closed_session_shows_in_the_others() {
     rig.core.terminals.insert("t2".into(), other);
     rig.step(model::Action::ShowTab("tb2".into()));
     back(&mut rig);
+    rig.show("t2", true);
     let new = rig.m.chat_shown("t2").expect("a chat");
     let how = chat::How::Elsewhere {
         from: key(),
@@ -1448,6 +1466,7 @@ fn beside(others: &[&str]) -> Rig {
         let label = format!("1 {name} /tmp/{name}.sock");
         let event = rig.core.label_elsewhere(&address, chat::LABEL, &label);
         rig.step(event);
+        rig.show(&address, true);
     }
     assert!(rig.told().iter().all(|t| matches!(t, Told::Save(..))));
     rig
@@ -1537,12 +1556,13 @@ fn sessions_are_caught_up_one_at_a_time_the_last_to_finish_first() {
 
 #[test]
 fn what_he_waits_for_comes_before_the_other_sessions() {
-    let mut rig = Rig::new(true);
+    let mut rig = Rig::chatting();
     rig.told();
     let event = rig
         .core
         .label_elsewhere("t2", chat::LABEL, "1 two /tmp/two.sock");
     rig.step(event);
+    rig.show("t2", true);
     rig.hear(chat::Event::Saved(key(), None));
     finishes(&mut rig, "t2", 1);
     assert!(rig.told().is_empty(), "the chat on screen is loading");
@@ -1611,10 +1631,7 @@ fn a_session_opened_while_its_caught_up_goes_on_by_itself() {
 #[test]
 fn a_session_he_reads_as_its_terminal_isnt_caught_up() {
     let mut rig = beside(&["two"]);
-    rig.hear(chat::Event::Show {
-        terminal: "t2".into(),
-        chat: false,
-    });
+    rig.show("t2", false);
     finishes(&mut rig, "t2", 1);
     assert!(rig.told().is_empty());
 }
@@ -1623,10 +1640,7 @@ fn a_session_he_reads_as_its_terminal_isnt_caught_up() {
 fn a_window_that_isnt_in_front_goes_on_asking_only_on_a_desktop() {
     for unfocused in [false, true] {
         let mut rig = Rig::opened();
-        rig.hear(chat::Event::On {
-            on: true,
-            unfocused,
-        });
+        rig.m.set_chats_unfocused(unfocused);
         rig.says("new", json!({"a": null, "h": "1", "i": []}));
         rig.step(Event::WindowActive(false));
         rig.core.now = 25.0;
@@ -1640,12 +1654,7 @@ fn nothing_is_caught_up_before_its_known_whats_on_screen() {
     let mut rig = beside(&["two"]);
     finishes(&mut rig, "t2", 1);
     rig.told();
-    let mut m = Model::new("window");
-    let on = chat::Event::On {
-        on: true,
-        unfocused: false,
-    };
-    m.step(0.0, Event::Chat(on));
+    let mut m = Model::with_view("window", rig.m.saved_view());
     m.step(0.0, Event::Connected);
     m.step(
         0.0,
@@ -1673,6 +1682,7 @@ fn beside_the_focused_chat_another_is_read_without_a_request_that_waits() {
         .core
         .label_elsewhere("t2", chat::LABEL, "1 two /tmp/two.sock");
     rig.step(event);
+    rig.show("t2", true);
     rig.hear(chat::Event::Saved(session("two"), read_before("5")));
     assert_eq!(rig.asked(), [WAITING, "new?h=5"]);
     rig.says("new?h=5", json!({}));

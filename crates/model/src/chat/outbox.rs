@@ -583,14 +583,26 @@ impl Model {
         wake
     }
 
-    /// Says once that a message's session isn't open in any terminal, when the one it was in closed.
+    /// Whether another session has the terminal at `place`, and shows as its terminal.
+    fn taken_over(&self, place: &Place) -> bool {
+        let address = self.world.address_at(place);
+        address.is_some_and(|a| self.chat_offered(&a).is_some() && self.chat_shown(&a).is_none())
+    }
+
+    /// Says once that a message's session isn't open in any terminal, when the one it was in closed
+    /// or has another that doesn't show the message.
     fn say_its_gone(&mut self, key: &Key, fx: &mut Effects) {
-        let world = &self.world;
+        let Some(outbox) = self.chats.outboxes.get(key) else {
+            return;
+        };
+        let from = outbox.messages.iter().filter_map(|m| m.from.as_ref());
+        let gone = |p: &&Place| closed(&self.world, p) || self.taken_over(p);
+        let gone: Vec<Place> = from.filter(gone).cloned().collect();
         let Some(outbox) = self.chats.outboxes.get_mut(key) else {
             return;
         };
         for message in outbox.messages.iter_mut().filter(|m| !m.held && !m.told) {
-            if message.from.as_ref().is_some_and(|p| closed(world, p)) {
+            if message.from.as_ref().is_some_and(|p| gone.contains(p)) {
                 message.told = true;
                 saved(fx);
                 let text = message.draft.text.chars().take(200).collect::<String>();

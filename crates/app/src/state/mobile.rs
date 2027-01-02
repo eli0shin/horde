@@ -37,8 +37,8 @@ impl State {
             .set_window_id(crate::owner::window_id(Some(device)));
         self.model
             .set_links_open_tabs(mobile.device == Device::Phone);
+        self.model.set_chats_unfocused(false);
         self.mobile = Some(Box::new(mobile));
-        self.offer_chats();
     }
 
     pub fn mobile_add_machine(&mut self, name: &str, destination: &str) -> Result<Machine, String> {
@@ -108,7 +108,6 @@ impl State {
             size: self.config.settings.font_size,
             fonts,
             finished_notifications: self.config.settings.finished_notifications,
-            chat_view: self.config.settings.chat_view,
             machines: self.mobile_machines(),
             connected: mobile.connected.clone(),
             relayed: self
@@ -172,10 +171,6 @@ impl State {
 
     pub fn mobile_finished_notifications(&mut self, on: bool) {
         self.write_settings(&[("finished_notifications", serde_json::json!(on))]);
-    }
-
-    pub fn mobile_chat_view(&mut self, on: bool) {
-        self.write_settings(&[("chat_view", serde_json::json!(on))]);
     }
 
     fn write_settings(&mut self, keys: &[(&str, serde_json::Value)]) {

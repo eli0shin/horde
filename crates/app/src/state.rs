@@ -661,6 +661,7 @@ impl State {
             .unwrap_or_default();
         let mut model = Model::with_view(user_home(), view);
         model.set_window_id(crate::owner::window_id(None));
+        model.set_chats_unfocused(true);
         model.set_shell(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
         if let Some(every) = crate::e2e::dead_space_sweep() {
             model.set_dead_space_sweep(every);
@@ -959,7 +960,6 @@ impl State {
             p.shell || p.agent
         }));
         self.config = config;
-        self.offer_chats();
     }
 
     pub fn ui_font(&self, size: f32, weight: f32) -> TextStyle {

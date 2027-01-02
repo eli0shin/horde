@@ -26,17 +26,21 @@ impl Drop for Desk {
     }
 }
 
-fn with(name: &str, on: bool, fake: Fake) -> Desk {
+/// With the sessions he left on their chats.
+fn with(name: &str, chats: &[&str], fake: Fake) -> Desk {
     let home = std::env::temp_dir().join(format!("horde-desk-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
+    let key = |session: &&str| json!({"core": "core-tides", "session": session});
+    let chats: Vec<Value> = chats.iter().map(key).collect();
+    let view = json!({"as_chat": chats}).to_string();
+    std::fs::write(home.join("view.json"), view).unwrap();
     let mut rt = app().headless_runtime(WINDOW, Env::new(true, 2.0));
     let board = memory();
     rt.use_clipboard(&board);
     rt.state = State::new(Box::new(Offline), Some(Home::at(&home)), Keeper::default());
     State::setup(&mut rt.state, std::sync::Arc::new(|| {}));
     rt.state.with_settings(Settings {
-        chat_view: on,
         zoom: 1.0,
         ..Settings::fixture()
     });
@@ -54,7 +58,7 @@ fn with(name: &str, on: bool, fake: Fake) -> Desk {
 
 /// On the session, with its whole conversation here.
 fn reading(name: &str) -> Desk {
-    let mut desk = with(name, true, fixtures::chat_core());
+    let mut desk = with(name, &[fixtures::CHAT_SESSION], fixtures::chat_core());
     let first =
         json!({"a": null, "h": "21", "i": fixtures::chat_items(), "t": {"v": "1", "now": 0}});
     desk.says("new?n=5", first);
@@ -161,10 +165,15 @@ fn shift() -> Mods {
 }
 
 #[test]
-fn off_a_pi_session_is_its_terminal() {
-    let desk = with("off", false, fixtures::chat_core());
-    assert!(desk.element("chat-talk").is_none() && desk.element("chat-switch").is_none());
+fn a_pi_session_is_its_terminal_with_the_switch_above_it() {
+    let mut desk = with("terminal", &[], fixtures::chat_core());
+    assert!(desk.element("chat-talk").is_none() && desk.element("chat-switch").is_some());
     assert_eq!(desk.rt.state.viewers["t1"].attach, Attach::Attached);
+    assert!(desk.fake.core().feed_asked.is_empty());
+    desk.rt
+        .update(|s, tx| s.act(model::Action::ShowTab("tb-sh".into()), tx));
+    desk.frames(3);
+    assert!(desk.element("chat-switch").is_none(), "no Pi there");
 }
 
 #[test]
@@ -207,13 +216,9 @@ fn in_a_narrow_pane_the_chat_takes_its_width() {
 }
 
 #[test]
-fn turned_on_while_it_runs_the_session_leaves_its_terminal_and_the_switch_goes_back() {
-    let mut desk = with("live", false, fixtures::chat_core());
-    desk.rt.state.with_settings(Settings {
-        chat_view: true,
-        ..Settings::fixture()
-    });
-    desk.frames(3);
+fn the_switch_goes_to_the_chat_and_back() {
+    let mut desk = with("switch", &[], fixtures::chat_core());
+    desk.press("chat-switch-chat");
     assert!(desk.element("chat-talk").is_some());
     assert_eq!(desk.fake.core().detached, ["t1"]);
     assert_eq!(desk.focused(), Some(message_box()));
@@ -381,7 +386,8 @@ fn a_right_click_opens_the_panes_menu() {
 
 #[test]
 fn another_session_is_caught_up_on_the_disk_while_this_one_shows() {
-    let mut desk = with("quiet", true, fixtures::chat_core());
+    let chats = [fixtures::CHAT_SESSION, "other"];
+    let mut desk = with("quiet", &chats, fixtures::chat_core());
     desk.says("new?n=5", json!({"a": null, "h": "21", "i": []}));
     let mut t = desk.fake.core().terminals["t2"].clone();
     let label = "1 other /tmp/pi-chat/other.sock".to_owned();
@@ -431,7 +437,7 @@ fn side_by_side(name: &str) -> Desk {
     second.labels.insert(model::chat::LABEL.into(), label);
     let fake = Fake::new(doc, vec![first, second]);
     fake.core().id = Some("core-tides".into());
-    let mut desk = with(name, true, fake);
+    let mut desk = with(name, &[fixtures::CHAT_SESSION, "other"], fake);
     for have in ["21", "5"] {
         let words = format!("Words of {have}");
         let item = json!({"d": format!("{have}.0"), "k": "a", "x": words});
@@ -472,7 +478,8 @@ fn a_core_that_doesnt_answer_says_why_under_the_saved_messages() {
             .count()
     };
     for _ in 0..500 {
-        if saved() == 1 && desk.home.join("view.json").exists() {
+        let view = std::fs::read_to_string(desk.home.join("view.json"));
+        if saved() == 1 && view.is_ok_and(|v| v.contains("\"chat\"")) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -481,10 +488,7 @@ fn a_core_that_doesnt_answer_says_why_under_the_saved_messages() {
     let home = Some(Home::at(&desk.home));
     rt.state = State::new(Box::new(Offline), home, Keeper::default());
     State::setup(&mut rt.state, std::sync::Arc::new(|| {}));
-    rt.state.with_settings(Settings {
-        chat_view: true,
-        ..Settings::fixture()
-    });
+    rt.state.with_settings(Settings::fixture());
     let fake = fixtures::chat_core();
     rt.state.connect(Box::new(fake.clone()));
     fake.lose_connection();

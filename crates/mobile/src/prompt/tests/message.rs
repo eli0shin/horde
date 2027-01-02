@@ -1,5 +1,3 @@
-use herdr_frontend::config::settings::Settings;
-
 use super::app::App;
 use super::moves::slides;
 use super::*;
@@ -7,17 +5,15 @@ use super::*;
 /// A phone with the keyboard in the message box of Pi's chat.
 fn writing() -> App {
     let mut phone = App::new(2);
-    let rt = &mut phone.horde.rt;
-    rt.state.with_settings(Settings {
-        chat_view: true,
-        ..Settings::fixture()
-    });
     let mut pi = phone.horde.fake.core().terminals[PI].clone();
     let label = "1 tides /tmp/pi-chat/tides.sock".to_owned();
     pi.labels.insert(model::chat::LABEL.into(), label);
     phone.horde.fake.core().id = Some("core".into());
     phone.horde.fake.update(pi);
     phone.horde.fake.drop_connection();
+    phone.wait();
+    let rt = &mut phone.horde.rt;
+    rt.update(|s, tx| s.show_chat(PI, true, tx));
     phone.wait();
     let rt = &mut phone.horde.rt;
     rt.update(|s, _| s.mobile_keyboard_button(true, None));
