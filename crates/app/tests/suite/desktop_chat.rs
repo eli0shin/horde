@@ -290,7 +290,8 @@ fn files_dropped_or_pasted_go_with_the_message_from_where_they_are() {
     std::fs::write(&data, "a,b").unwrap();
     let key = desk.session();
     let paths = vec![data.clone()];
-    desk.rt.update(|s, tx| s.chat_dropped(&key, &paths, tx));
+    desk.rt
+        .update(|s, tx| s.chat_dropped(Some("pn-1"), &key, &paths, tx));
     desk.frames(3);
     assert_eq!(desk.draft().files.len(), 1);
     desk.write("See this");
@@ -496,4 +497,68 @@ fn a_core_that_doesnt_answer_says_why_under_the_saved_messages() {
     let shown = texts.join("\n");
     assert!(shown.contains("All 48 tests pass"), "{shown}");
     assert!(shown.contains("herdr-core unavailable: "), "{shown}");
+}
+
+/// The session `t1` has open is open in `t2` too.
+fn resumed(desk: &mut Desk) {
+    let mut t = desk.fake.core().terminals["t2"].clone();
+    let label = format!("1 {} /tmp/pi-chat/again.sock", fixtures::CHAT_SESSION);
+    t.labels.insert(model::chat::LABEL.into(), label);
+    desk.fake.update(t);
+    desk.frames(4);
+}
+
+fn right_click(desk: &mut Desk, [x, y, ..]: [f32; 4]) {
+    desk.rt.secondary_down(x + 20.0, y + 20.0);
+    desk.rt.secondary_up(x + 20.0, y + 20.0);
+    desk.frames(3);
+}
+
+#[test]
+fn a_session_open_in_two_tabs_stays_in_the_one_he_opens() {
+    let mut desk = reading("two-tabs");
+    resumed(&mut desk);
+    desk.rt
+        .update(|s, tx| s.act(model::Action::ShowTab("tb-sh".into()), tx));
+    desk.frames(6);
+    let pane = |desk: &Desk| desk.rt.state.model.focused_pane();
+    assert_eq!(pane(&desk).as_deref(), Some("pn-2"));
+    assert_eq!(desk.focused(), Some(message_box()));
+    let [x, y, ..] = desk.rect("chat-talk");
+    desk.click((x + 20.0, y + 60.0));
+    assert_eq!(pane(&desk).as_deref(), Some("pn-2"));
+    let at = desk.rect("chat-talk");
+    right_click(&mut desk, at);
+    assert!(desk.rt.state.model.mode().popup().is_some());
+    assert_eq!(pane(&desk).as_deref(), Some("pn-2"));
+}
+
+#[test]
+fn a_session_open_in_two_panes_has_its_message_box_in_the_one_in_use() {
+    let mut desk = side_by_side("two-panes");
+    resumed(&mut desk);
+    let pane = |desk: &Desk| desk.rt.state.model.focused_pane();
+    let middle = desk.rect("slot-pn-2")[0];
+    assert_eq!(desk.focused(), Some(message_box()));
+    assert!(desk.rect(&message_box())[0] < middle);
+
+    desk.press("chat-message-elsewhere");
+    assert_eq!(pane(&desk).as_deref(), Some("pn-2"));
+    assert_eq!(desk.focused(), Some(message_box()));
+    assert!(desk.rect(&message_box())[0] > middle);
+    desk.write("Hi");
+    assert_eq!(desk.draft().text, "Hi");
+    assert!(desk.text("Hi")[0] < middle, "the other shows it too");
+
+    let [x, y, ..] = desk.rect("slot-pn-1");
+    desk.click((x + 20.0, y + 60.0));
+    assert_eq!(pane(&desk).as_deref(), Some("pn-1"));
+    assert!(desk.rect(&message_box())[0] < middle);
+    let other = desk.rect("slot-pn-2");
+    right_click(&mut desk, other);
+    assert!(desk.rt.state.model.mode().popup().is_some());
+    desk.key(Key::Escape, Mods::default());
+    assert_eq!(desk.focused(), Some(message_box()));
+    desk.key(Key::Enter, Mods::default());
+    assert_eq!(desk.sent(), ["Hi"]);
 }

@@ -55,6 +55,8 @@ A right click opens the pane's menu.
   messages leaves it there. The plus opens the system's file dialog, and files can be dropped on the
   chat or pasted. A file already on Pi's machine isn't copied: the message has its own path.
 - A draft stays with its session, its files too.
+- **A session open in two panes** has one message box, in the pane in use. The other shows the same
+  draft, and a click there moves the box to it.
 
 ## What stays on the device
 

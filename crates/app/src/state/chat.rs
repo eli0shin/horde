@@ -747,7 +747,8 @@ impl State {
     }
 
     pub fn chat_to_newest(&mut self, key: &Key, tx: &mut Tx) {
-        tx.scroll_to_bottom_instant(crate::view::chat::scroll_key(key));
+        let pane = self.chat_pane(key);
+        tx.scroll_to_bottom_instant(self.chat_scroll(pane.as_deref(), key));
     }
 
     /// What Pi asks in its terminal and nowhere else: a question of its own is in the questions.
@@ -757,57 +758,85 @@ impl State {
         (!listed.iter().any(|q| q.address == address)).then_some(asked)
     }
 
-    fn pane_with(&self, key: &Key) -> Option<String> {
-        let world = self.model.world();
-        let shows = world
-            .live()
-            .filter(|t| self.model.chat_shown(&t.address).as_ref() == Some(key));
-        shows.filter_map(|t| world.pane_of(&t.address)).next()
+    /// The panes on screen that show a session as its chat.
+    fn panes_with(&self, key: &Key) -> impl Iterator<Item = String> {
+        let panes = self.model.pane_rects().into_iter().map(|(pane, _)| pane);
+        panes.filter(|pane| self.chat_in(pane).as_ref() == Some(key))
     }
 
-    pub fn chat_pressed(&mut self, key: &Key, tx: &mut Tx) {
+    /// The pane a session is used in, when it's on screen.
+    fn chat_pane(&self, key: &Key) -> Option<String> {
+        let focused = self.model.focused_pane();
+        let mut panes = self.panes_with(key);
+        let first = panes.next();
+        let other = panes.find(|p| focused.as_ref() == Some(p));
+        other.or(first)
+    }
+
+    /// Whether the message box is in this pane: a session has one, also when it's open in two.
+    pub fn chat_box_in(&self, pane: Option<&str>, key: &Key) -> bool {
+        let used = self.chat_pane(key);
+        pane.is_none() || used.is_none() || used.as_deref() == pane
+    }
+
+    /// The key of a pane's messages, its own when the session is open in two.
+    pub fn chat_scroll(&self, pane: Option<&str>, key: &Key) -> String {
+        let first = self.panes_with(key).next();
+        let scroll = crate::view::chat::scroll_key(key);
+        match pane.filter(|pane| first.is_some_and(|first| first != *pane)) {
+            Some(pane) => format!("{scroll}@{}", pane.replace('/', ":")),
+            None => scroll,
+        }
+    }
+
+    fn go_to_chat(&mut self, pane: Option<&str>, tx: &mut Tx) {
+        let focused = self.model.focused_pane();
+        if let Some(pane) = pane.filter(|p| focused.as_deref() != Some(p)) {
+            self.act(model::Action::FocusPane(pane.to_owned()), tx);
+        }
+    }
+
+    pub fn chat_pressed(&mut self, pane: Option<&str>, tx: &mut Tx) {
         if self.mobile.is_none() {
-            self.chat_use(key, tx);
+            self.chat_use(pane, tx);
             return;
         }
         self.chats.writing = None;
         if self.chat_tap() {
             return;
         }
-        if let Some(pane) = self
-            .pane_with(key)
-            .filter(|p| self.model.focused_pane().as_ref() != Some(p))
-        {
-            self.act(model::Action::FocusPane(pane), tx);
-        }
+        self.go_to_chat(pane, tx);
     }
 
     /// Goes to a chat's pane, with the keyboard in its message box.
-    fn chat_use(&mut self, key: &Key, tx: &mut Tx) {
-        if let Some(pane) = self
-            .pane_with(key)
-            .filter(|p| self.model.focused_pane().as_ref() != Some(p))
-        {
-            self.act(model::Action::FocusPane(pane), tx);
-        }
+    fn chat_use(&mut self, pane: Option<&str>, tx: &mut Tx) {
+        self.go_to_chat(pane, tx);
         self.write_in_chat();
         self.apply_ui(tx);
     }
 
     /// Text in a chat was selected with the mouse.
-    pub fn chat_dragged(&mut self, key: &Key, change: &rune::SelectionChange, tx: &mut Tx) {
-        let elsewhere = change.started() && self.chat_writing_to().as_ref() != Some(key);
+    pub fn chat_dragged(
+        &mut self,
+        pane: Option<&str>,
+        key: &Key,
+        change: &rune::SelectionChange,
+        tx: &mut Tx,
+    ) {
+        let here = self.chat_writing_to().as_ref() == Some(key)
+            && self.model.focused_pane().as_deref() == pane;
+        let elsewhere = change.started() && !here;
         if elsewhere {
-            self.chat_use(key, tx);
+            self.chat_use(pane, tx);
         }
         if !self.copy_selected(change, tx) && !elsewhere {
             tx.live_only();
         }
     }
 
-    pub fn chat_menu(&mut self, key: &Key, tx: &mut Tx) {
-        if let Some(pane) = self.pane_with(key) {
-            self.act(model::Action::TerminalMenu(pane), tx);
+    pub fn chat_menu(&mut self, pane: Option<&str>, tx: &mut Tx) {
+        if let Some(pane) = pane {
+            self.act(model::Action::TerminalMenu(pane.to_owned()), tx);
         }
     }
 
@@ -1183,16 +1212,11 @@ impl State {
         }
     }
 
-    pub fn chat_box_focus(&mut self, key: &Key, gained: bool, tx: &mut Tx) {
+    pub fn chat_box_focus(&mut self, pane: Option<&str>, key: &Key, gained: bool, tx: &mut Tx) {
         if !gained {
             return;
         }
-        if let Some(pane) = self
-            .pane_with(key)
-            .filter(|p| self.model.focused_pane().as_ref() != Some(p))
-        {
-            self.act(model::Action::FocusPane(pane), tx);
-        }
+        self.go_to_chat(pane, tx);
         self.chats.writing = Some(key.clone());
     }
 
@@ -1273,9 +1297,9 @@ impl State {
         }
     }
 
-    pub fn chat_dropped(&mut self, key: &Key, paths: &[PathBuf], tx: &mut Tx) {
+    pub fn chat_dropped(&mut self, pane: Option<&str>, key: &Key, paths: &[PathBuf], tx: &mut Tx) {
         self.chat_add_files(key, paths);
-        self.chat_use(key, tx);
+        self.chat_use(pane, tx);
     }
 
     /// Opens the phone's pickers, or the desktop's file dialog, for files to go with the message.
@@ -1288,6 +1312,7 @@ impl State {
             title: "Attach".into(),
             ..Default::default()
         };
+        let pane = self.chat_pane(key);
         let key = key.clone();
         tx.open_files(options, move |s: &mut State, picked, tx| {
             match picked {
@@ -1298,7 +1323,7 @@ impl State {
                     error.to_string(),
                 )),
             }
-            s.chat_use(&key, tx);
+            s.chat_use(pane.as_deref(), tx);
         });
     }
 
@@ -1400,6 +1425,7 @@ impl State {
         let Some(key) = self.chat_writing_to() else {
             return false;
         };
+        let pane = self.model.focused_pane();
         let field = field_key(&key);
         let in_box = focused == Some(&*field);
         if !in_box && focused.is_some_and(|f| !f.starts_with("pane-") && f != "chat-away") {
@@ -1424,7 +1450,7 @@ impl State {
             {
                 tx.read_clipboard(move |s: &mut State, content, tx| {
                     s.chat_paste(&key, content);
-                    s.chat_use(&key, tx);
+                    s.chat_use(pane.as_deref(), tx);
                 });
                 true
             }
