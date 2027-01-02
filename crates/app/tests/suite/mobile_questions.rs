@@ -1287,7 +1287,7 @@ fn on_every_phone_and_tablet_the_answer_stays_at_the_bottom_of_the_popup() {
                 same(&rt, id);
             }
             let one = element(&rt, "answer").unwrap().rect[3];
-            rt.paste(&["line"; 12].join("\n"));
+            rt.paste(["line"; 12].join("\n"));
             frames(&mut rt, 60);
             let grown = element(&rt, "answer").unwrap().rect[3];
             assert!(grown > one, "{what}: the box grew, {one} to {grown}");
