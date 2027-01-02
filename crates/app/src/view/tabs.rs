@@ -96,6 +96,7 @@ pub fn view(s: &State, cx: &Cx<State>) -> El {
             Axis::X,
             s,
         ))
+        .children(super::chat::switch(s))
         .children(space.map(|space| machine(s, space)))
 }
 

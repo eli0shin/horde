@@ -27,6 +27,7 @@ mod logout;
 mod look;
 mod machines;
 mod migrate;
+mod mobile_chat;
 mod mobile_input;
 mod mobile_pictures;
 mod mobile_questions;

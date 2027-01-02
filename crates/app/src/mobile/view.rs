@@ -40,7 +40,7 @@ pub fn view(s: &State, shell: impl FnOnce(&State, &mut Cx<State>) -> El, cx: &mu
         .pb(match (keyboard > 0.0, &bar) {
             (true, _) => keyboard.max(bottom),
             (false, Some(_)) => 0.0,
-            (false, None) => strip(s).map_or(0.0, |strip| strip.under(s.zoom())),
+            (false, None) => under(s, cx),
         })
         .child(behind)
         .child(
@@ -60,7 +60,10 @@ pub fn swipes(s: &State, el: El) -> El {
     // A selection's handle is cut off at the terminal's edge, and a finger meant for it can land
     // just outside.
     let free = |mobile: &Mobile| {
-        mobile.selection.is_none() && s.sidebar.shown().is_none() && s.model.pictures().is_none()
+        mobile.selection.is_none()
+            && !s.chat_selecting()
+            && s.sidebar.shown().is_none()
+            && s.model.pictures().is_none()
     };
     if !s.mobile().is_some_and(free) {
         return el;
@@ -86,6 +89,15 @@ pub fn room(s: &State, cx: &Cx<State>) -> [f32; 4] {
         || safe_area(s, cx),
         |strip| strip.room(cx.safe_area(), s.zoom()),
     )
+}
+
+/// What's left free under the shell with nothing else there.
+pub fn under(s: &State, cx: &Cx<State>) -> f32 {
+    let beside = matches!(strip(s), Some(Strip::Side { .. }));
+    if keyboard_inset(s, cx) > 0.0 || (bar_shown(s) && !beside) {
+        return 0.0;
+    }
+    strip(s).map_or(0.0, |strip| strip.under(s.zoom()))
 }
 
 /// Rune gives the window's points, whatever the zoom.
@@ -522,11 +534,10 @@ pub fn drawer(s: &State, w: f32, cx: &mut Cx<State>) -> El {
     use rune::row;
     let w = drawer_width(s, w);
     let close = |s: &mut State, tx: &mut rune::Tx| s.mobile_sidebar(false, tx);
+    let under = -crate::view::chat::reach(s, cx);
     row()
         .key("mobile-drawer")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(under))
         .child(
             // Rune hands a touch the sidebar doesn't take to whatever is behind it.
             el().key("mobile-drawer-behind")

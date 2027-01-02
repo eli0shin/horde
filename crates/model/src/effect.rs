@@ -147,6 +147,7 @@ pub enum Effect {
     },
     ClearAnswer,
     SaveView,
+    Chat(crate::chat::Told),
     Answer {
         id: CallId,
         reply: serde_json::Value,

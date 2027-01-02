@@ -37,6 +37,10 @@ pub struct FakeCore {
     pub writes: usize,
     pub exec: Option<Result<ExecResult, RpcError>>,
     pub exec_by: BTreeMap<Vec<String>, Result<ExecResult, RpcError>>,
+    /// What a Pi's chat feed answers, by the rest of the address after `/v1/`. What isn't here waits.
+    pub feed: BTreeMap<String, Result<ExecResult, RpcError>>,
+    pub feed_asked: Vec<String>,
+    feed_waits: Vec<(Token, String)>,
     pub files: BTreeMap<(Option<String>, String), Vec<u8>>,
     pub hold_files: bool,
     held_files: Vec<News>,
@@ -99,6 +103,26 @@ impl FakeCore {
             },
         }))
     }
+}
+
+/// An answer as a chat feed packs it.
+pub fn packed(answer: &Value) -> Result<ExecResult, RpcError> {
+    use base64::Engine;
+    let text = answer.to_string();
+    let pieces: Vec<&[u8]> = text.as_bytes().chunks(usize::from(u16::MAX)).collect();
+    let mut deflated = Vec::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        let len = u16::try_from(piece.len()).expect("a chunk's length");
+        deflated.push(u8::from(i + 1 == pieces.len()));
+        deflated.extend(len.to_le_bytes());
+        deflated.extend((!len).to_le_bytes());
+        deflated.extend(*piece);
+    }
+    Ok(ExecResult {
+        code: Some(0),
+        stdout: base64::engine::general_purpose::STANDARD.encode(deflated),
+        ..Default::default()
+    })
 }
 
 pub fn printed(stdout: &str) -> Result<ExecResult, RpcError> {
@@ -243,6 +267,19 @@ impl Fake {
         core.hold_files = false;
         let held = std::mem::take(&mut core.held_files);
         core.news.extend(held);
+    }
+
+    /// Answers the chat request that waits, by how it starts.
+    pub fn feed_says(&self, call: &str, result: Result<ExecResult, RpcError>) {
+        let mut core = self.core();
+        let at = core
+            .feed_waits
+            .iter()
+            .position(|(_, c)| c.starts_with(call));
+        let at = at.unwrap_or_else(|| panic!("no {call} waits: {:?}", core.feed_waits));
+        let (token, _) = core.feed_waits.remove(at);
+        core.news
+            .push_back(News::Event(Event::Executed { token, result }));
     }
 
     pub fn update(&self, t: Terminal) {
@@ -650,6 +687,19 @@ impl Link for Fake {
                 core.held_files.push(answer);
             } else {
                 core.news.push_back(answer);
+            }
+            return;
+        }
+        if let Request::Exec(exec) = &request
+            && let Some(url) = exec.argv.last()
+            && let Some(asked) = url.strip_prefix("http://pi/v1/")
+        {
+            core.feed_asked.push(asked.to_owned());
+            match core.feed.get(asked).cloned() {
+                Some(result) => core
+                    .news
+                    .push_back(News::Event(Event::Executed { token, result })),
+                None => core.feed_waits.push((token, asked.to_owned())),
             }
             return;
         }

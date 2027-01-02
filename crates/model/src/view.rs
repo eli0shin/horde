@@ -197,6 +197,9 @@ pub struct View {
     pub machine_spaces: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub moves: BTreeMap<String, Unfinished>,
+    /// The Pi sessions he switched from their chat to their terminal.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub as_terminal: BTreeSet<Place>,
     #[serde(skip)]
     pub jumps: JumpList,
 }

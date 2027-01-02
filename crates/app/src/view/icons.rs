@@ -120,6 +120,18 @@ pub static MENU_CLOSE: Icon = Icon {
     body: lucide!(r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#),
 };
 
+pub static CHAT: Icon = Icon {
+    name: "herdr-message-square",
+    view: 24.0,
+    body: lucide!(r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#),
+};
+
+pub static ARROW_UP: Icon = Icon {
+    name: "herdr-arrow-up",
+    view: 24.0,
+    body: lucide!(r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#),
+};
+
 pub static SEARCH: Icon = Icon {
     name: "herdr-search",
     view: 24.0,

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use model::{Carried, Event, Place};
 use rune::{Key, KeyEvent};
 
-use super::{Attach, State};
+use super::State;
 use crate::config::fonts::files::DEFAULT_NAME;
 use crate::config::{Config, SETTINGS};
 use crate::mobile::{
@@ -13,7 +13,7 @@ use crate::mobile::{
 use terminal::{MouseAction, MouseButton, MouseEvent, SelectAction, SelectEvent, SelectionEnd};
 
 use super::TerminalCommand;
-use crate::link::{Offline, Out};
+use crate::link::Offline;
 
 pub const NO_MACHINE: &str = "No machine";
 
@@ -38,6 +38,7 @@ impl State {
         self.model
             .set_links_open_tabs(mobile.device == Device::Phone);
         self.mobile = Some(Box::new(mobile));
+        self.offer_chats();
     }
 
     pub fn mobile_add_machine(&mut self, name: &str, destination: &str) -> Result<Machine, String> {
@@ -107,6 +108,7 @@ impl State {
             size: self.config.settings.font_size,
             fonts,
             finished_notifications: self.config.settings.finished_notifications,
+            chat_view: self.config.settings.chat_view,
             machines: self.mobile_machines(),
             connected: mobile.connected.clone(),
             relayed: self
@@ -170,6 +172,10 @@ impl State {
 
     pub fn mobile_finished_notifications(&mut self, on: bool) {
         self.write_settings(&[("finished_notifications", serde_json::json!(on))]);
+    }
+
+    pub fn mobile_chat_view(&mut self, on: bool) {
+        self.write_settings(&[("chat_view", serde_json::json!(on))]);
     }
 
     fn write_settings(&mut self, keys: &[(&str, serde_json::Value)]) {
@@ -742,7 +748,7 @@ impl State {
             .as_ref()
             .and_then(|mobile| mobile.selection.clone());
         if let Some(viewer) = pane
-            .and_then(|p| self.surface_address(&p))
+            .and_then(|p| self.address_in(&p))
             .and_then(|a| self.viewers.get(&a))
         {
             viewer.terminal.clear_selection();
@@ -782,7 +788,7 @@ impl State {
         };
         let put_away = mobile.dismissed.as_deref() == Some(focused.unwrap_or_default());
         let field = !put_away && focused.is_some_and(crate::view::overlay::is_text_field);
-        let terminal = mobile.keyboard && self.keyboard_surface().is_some();
+        let terminal = mobile.keyboard && self.keyboard_surface().is_some() && !self.chat_focused();
         field || terminal
     }
 
@@ -806,6 +812,9 @@ impl State {
 
     fn mobile_close_top(&mut self, tx: &mut rune::Tx) -> bool {
         use model::{Action, CopyAction, Mode, PopupAction};
+        if self.chat_tap() {
+            return true;
+        }
         let Some(mobile) = self.mobile.as_ref() else {
             return false;
         };
@@ -1094,6 +1103,7 @@ impl State {
             }
         }
         self.prompts = std::mem::take(&mut shown.prompts);
+        self.chats_taken_from(shown);
         self.typing_in = shown.typing_in.as_ref().and_then(|a| moved.get(a)).cloned();
         for toast in shown.unsent("herdr-core isn't connected") {
             self.toast(toast);
@@ -1127,20 +1137,8 @@ impl State {
         self.paused = true;
         self.model.set_away(true);
         self.in_use = None;
-        for (address, viewer) in &mut self.viewers {
-            if matches!(viewer.attach, Attach::Attaching | Attach::Attached) {
-                if viewer.focus_sent && viewer.attach == Attach::Attached {
-                    self.link.send(address, Out::Focus(false));
-                }
-                self.link.detach(address);
-                viewer.want();
-            }
-            viewer.retry_at = 0.0;
-            viewer.focus_sent = false;
-            viewer.told_grid = None;
-            viewer.told_facts = None;
-            viewer.taken.clear();
-            viewer.sized = false;
+        for viewer in self.viewers.values_mut() {
+            viewer.let_go(self.link.as_mut());
         }
     }
 

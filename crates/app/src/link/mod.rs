@@ -4,7 +4,7 @@ mod live;
 mod logout;
 mod put;
 
-pub use fake::{Fake, FakeCore, printed};
+pub use fake::{Fake, FakeCore, packed, printed};
 pub use live::Live;
 
 use std::time::Duration;

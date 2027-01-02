@@ -2450,6 +2450,7 @@ version = "0.37.2"
 dependencies = [
  "base64",
  "copy-mode",
+ "flate2",
  "herdr-proto",
  "herdr-shared",
  "serde",

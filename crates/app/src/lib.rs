@@ -1,3 +1,4 @@
+pub mod chats;
 pub mod chord;
 pub mod config;
 pub mod control;

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use herdr_proto::methods::{DocGetResult, DocSetResult, ExecResult, ReadResult};
+use herdr_proto::methods::{DocGetResult, DocSetResult, ExecResult, MachineExec, ReadResult};
 use herdr_proto::{ErrorKind, RpcError, Status, StatusState, Terminal, TerminalState};
 use herdr_shared::{Document, Round};
 use model::{Chord, Effect, Event, Input, Model, Request, TerminalUpdate, Token};
@@ -22,6 +22,7 @@ pub struct Core {
     pub exec: Result<ExecResult, RpcError>,
     pub exec_by: BTreeMap<Vec<String>, Result<ExecResult, RpcError>>,
     pub exec_held: bool,
+    pub held: Vec<(Token, MachineExec)>,
     pub files: BTreeMap<(Option<String>, String), Vec<u8>>,
     pub screens: BTreeMap<String, String>,
     pub repos: Vec<(Option<String>, String, Option<String>)>,
@@ -74,6 +75,7 @@ impl Core {
             exec: exited(0),
             exec_by: BTreeMap::new(),
             exec_held: false,
+            held: Vec::new(),
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
             repos: Vec::new(),
@@ -373,6 +375,11 @@ pub fn run_effects(m: &mut Model, core: &mut Core, effects: Vec<Effect>) -> Vec<
                             }
                         }
                         continue;
+                    }
+                    if let Request::Exec(exec) = &request
+                        && core.exec_held
+                    {
+                        core.held.push((token, exec.clone()));
                     }
                     core.calls.push(request);
                     if core.exec_held {

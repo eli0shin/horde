@@ -1,0 +1,754 @@
+pub mod conversation;
+pub mod feed;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use herdr_proto::methods::ExecResult;
+use herdr_proto::{RpcError, StatusState};
+use herdr_shared::machine_of;
+use serde::{Deserialize, Serialize};
+
+pub use conversation::{
+    Applied, Conversation, Entry, Group, Item, Kind, Known, Live, Picture, Queued, Status,
+};
+pub use feed::{Call, Failure, Feed, Full, LABEL, Row};
+
+use crate::effect::{Effect, Effects, Level, Request, Toast, Token};
+use crate::model::{Model, Pending};
+use crate::world::{MachineKey, Place};
+use feed::Again;
+
+const FIRST: u32 = 5;
+const KEPT: usize = 8;
+const PICTURES_AT_ONCE: usize = 2;
+/// An empty answer to a request that waits comes no sooner, unless something is wrong.
+const SOON: f64 = 1.0;
+
+/// A session by the core it runs on, the same whichever core shows it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Key {
+    pub core: String,
+    pub session: String,
+}
+
+/// A small copy of a picture, by the box it fits in.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Copy {
+    pub id: String,
+    pub size: (u32, u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Ask {
+    New,
+    Old,
+    Open(String),
+    Full(String),
+    Picture(Copy),
+    File(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// Whether sessions can show as chats at all.
+    On(bool),
+    /// What was saved of the session, after [`Told::Open`].
+    Saved(Key, Option<Conversation>),
+    Group(Key, String),
+    /// A group's rows after the ones it has.
+    More(Key, String),
+    Full(Key, String),
+    /// The pictures on screen with no copy saved.
+    Pictures(Key, Vec<Copy>),
+    File(Key, String),
+    /// Opened with nothing connected, with the terminal to be on once its machine has.
+    Away(Key, Place),
+    /// How a terminal shows: as its chat or as itself.
+    Show {
+        terminal: String,
+        chat: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Told {
+    Open(Key),
+    Save(Key),
+    Picture(Key, Copy, Arc<[u8]>),
+    Log(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opened {
+    pub open: bool,
+    pub rows: Vec<Row>,
+    /// Rows after the last one that haven't been asked for.
+    pub more: bool,
+    pub gone: bool,
+    /// What to ask for: from a row's ID, or all of it.
+    want: Option<Option<String>>,
+}
+
+impl Opened {
+    pub fn loading(&self) -> bool {
+        self.rows.is_empty() && !self.gone
+    }
+
+    /// Asks again from the last row it has.
+    fn resume(&mut self) {
+        self.want = Some(self.rows.last().map(|r| r.id.clone()));
+    }
+
+    fn grew(&mut self) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let running = self.rows.iter().find(|r| r.running > 0);
+        let from = running.or(self.rows.last().filter(|_| !self.more));
+        if let Some(from) = from {
+            self.want = Some(Some(from.id.clone()));
+        }
+    }
+
+    fn heard(&mut self, from: Option<&str>, open: feed::Open) {
+        let at = from.and_then(|from| self.rows.iter().position(|r| r.id == from));
+        self.rows.truncate(at.unwrap_or(0));
+        self.rows.extend(open.rows);
+        self.more = open.more > 0;
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Whole {
+    pub open: bool,
+    pub full: Option<Full>,
+    pub gone: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chat {
+    conversation: Conversation,
+    loaded: bool,
+    feed: Option<Feed>,
+    status_ms: u64,
+    flying: BTreeMap<Ask, (Token, f64)>,
+    again: Again<Ask>,
+    /// What the feed said makes no sense.
+    stopped: BTreeSet<Ask>,
+    /// Older messages were asked for by one that's no longer there.
+    astray: bool,
+    groups: BTreeMap<String, Opened>,
+    wholes: BTreeMap<String, Whole>,
+    pictures: Vec<Copy>,
+    missing: BTreeSet<String>,
+}
+
+impl Chat {
+    pub fn conversation(&self) -> &Conversation {
+        &self.conversation
+    }
+
+    /// Whether what was saved of it is in.
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn group(&self, id: &str) -> Option<&Opened> {
+        self.groups.get(id).filter(|g| g.open)
+    }
+
+    pub fn whole(&self, id: &str) -> Option<&Whole> {
+        self.wholes.get(id).filter(|w| w.open)
+    }
+
+    pub fn status(&self) -> Option<&Status> {
+        self.conversation.status()
+    }
+
+    /// For how many seconds Pi has worked, by its machine's clock.
+    pub fn worked(&self, now_ms: u64) -> Option<u64> {
+        let status = self.status()?;
+        let before = (status.now - status.working?).max(0.0) as u64;
+        Some((before + now_ms.saturating_sub(self.status_ms)) / 1000)
+    }
+
+    fn lost(&mut self) {
+        for ask in std::mem::take(&mut self.flying).into_keys() {
+            if let Ask::Open(id) = ask
+                && let Some(group) = self.groups.get_mut(&id)
+                && group.want.is_none()
+            {
+                group.resume();
+            }
+        }
+        self.again.now();
+        self.astray = false;
+    }
+
+    fn follow(&mut self, feed: &Feed) {
+        if self.feed.as_ref() != Some(feed) {
+            self.lost();
+            self.stopped.clear();
+            self.missing.clear();
+            self.feed = Some(feed.clone());
+        }
+    }
+
+    fn free(&self, ask: &Ask, now: f64) -> bool {
+        !self.flying.contains_key(ask) && !self.stopped.contains(ask) && self.again.due(ask, now)
+    }
+
+    fn wants(&self, now: f64) -> Vec<(Ask, Call)> {
+        let mut wants = Vec::new();
+        if !self.loaded {
+            return wants;
+        }
+        let (have, live, status) = self.conversation.says();
+        let started = have.is_some();
+        let new = Call::New {
+            have,
+            live,
+            status,
+            most: (!started).then_some(FIRST),
+            wait: if started { feed::WAIT } else { 0 },
+        };
+        wants.push((Ask::New, new));
+        if started
+            && !self.astray
+            && let Some((before, after)) = self.conversation.hole()
+        {
+            let old = Call::Old {
+                before: before.to_owned(),
+                after: after.map(str::to_owned),
+            };
+            wants.push((Ask::Old, old));
+        }
+        for (id, group) in self.groups.iter().filter(|(_, g)| g.open && !g.gone) {
+            if let Some(from) = &group.want {
+                let open = Call::Open {
+                    group: id.clone(),
+                    from: from.clone(),
+                };
+                wants.push((Ask::Open(id.clone()), open));
+            }
+        }
+        for (id, whole) in &self.wholes {
+            if whole.open && whole.full.is_none() && !whole.gone {
+                wants.push((Ask::Full(id.clone()), Call::Full(id.clone())));
+            }
+        }
+        wants.retain(|(ask, _)| self.free(ask, now));
+        let loading = |ask: &&Ask| matches!(ask, Ask::Picture(_));
+        let room = PICTURES_AT_ONCE.saturating_sub(self.flying.keys().filter(loading).count());
+        let pictures = self.pictures.iter().filter(|copy| {
+            !self.missing.contains(&copy.id) && self.free(&Ask::Picture((*copy).clone()), now)
+        });
+        wants.extend(pictures.take(room).map(|copy| {
+            let call = Call::Picture {
+                id: copy.id.clone(),
+                size: copy.size,
+            };
+            (Ask::Picture(copy.clone()), call)
+        }));
+        wants
+    }
+}
+
+/// The sessions read as messages on this device.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Chats {
+    pub(crate) on: bool,
+    reads: BTreeMap<Key, Chat>,
+    /// The last one shown comes last.
+    recent: Vec<Key>,
+    no_curl: BTreeSet<MachineKey>,
+    /// The picture to open when it comes, while its session stays on screen.
+    picture: Option<(Key, Token)>,
+    wake: Option<f64>,
+}
+
+impl Chats {
+    fn read_last(&mut self, key: &Key) {
+        self.recent.retain(|k| k != key);
+        self.recent.push(key.clone());
+    }
+}
+
+fn wall_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+impl Model {
+    pub fn chats(&self) -> bool {
+        self.chats.on
+    }
+
+    fn feed_of(&self, address: &str) -> Option<(Key, Feed)> {
+        if !self.chats.on {
+            return None;
+        }
+        let terminal = self.world.terminal(address).filter(|t| t.is_live())?;
+        let feed = Feed::of(terminal)?;
+        let machine = machine_of(address);
+        if self.chats.no_curl.contains(&machine.map(str::to_owned)) {
+            return None;
+        }
+        let key = Key {
+            core: self.world.core_of(machine)?.to_owned(),
+            session: feed.session.clone(),
+        };
+        Some((key, feed))
+    }
+
+    /// The session a terminal can show as its chat.
+    pub fn chat_offered(&self, address: &str) -> Option<Key> {
+        self.feed_of(address).map(|(key, _)| key)
+    }
+
+    /// The session a terminal shows as its chat.
+    pub fn chat_shown(&self, address: &str) -> Option<Key> {
+        let key = self.chat_offered(address)?;
+        let place = self.world.place_of(address)?;
+        (!self.view.as_terminal.contains(&place)).then_some(key)
+    }
+
+    pub fn chat(&self, key: &Key) -> Option<&Chat> {
+        self.chats.reads.get(key)
+    }
+
+    /// Whether a session on screen has its machine connected.
+    pub fn chat_reached(&self, key: &Key) -> bool {
+        let reachable = |address: &str| {
+            let machine = self.world.machine(machine_of(address));
+            machine.is_some_and(|m| m.reachable())
+        };
+        let shown = self.chats_on_screen();
+        self.connected && shown.iter().any(|(a, k, _)| k == key && reachable(a))
+    }
+
+    /// What Pi asks in its terminal and nowhere else.
+    pub fn chat_blocked(&self, address: &str) -> Option<&str> {
+        let status = self.world.terminal(address)?.status.as_ref()?;
+        (status.state == StatusState::Blocked).then_some(status.msg.as_str())
+    }
+
+    /// The terminals drawn as terminals.
+    pub fn terminals_on_screen(&self) -> Vec<String> {
+        let mut shown = self.visible_terminals();
+        shown.retain(|a| self.peek.as_ref() == Some(a) || self.chat_shown(a).is_none());
+        shown
+    }
+
+    /// Goes on with what another core's model has read, as both know the sessions by their cores.
+    pub fn take_chats(&mut self, from: &mut Model) {
+        self.view.as_terminal = std::mem::take(&mut from.view.as_terminal);
+        let mut taken = std::mem::take(&mut from.chats);
+        for chat in taken.reads.values_mut() {
+            chat.lost();
+            chat.feed = None;
+        }
+        self.chats.reads = taken.reads;
+        self.chats.recent = taken.recent;
+        self.chats.wake = None;
+    }
+
+    pub(crate) fn chats_connected(&mut self) {
+        self.chats.no_curl.clear();
+        self.chats_lost();
+    }
+
+    pub(crate) fn chats_lost(&mut self) {
+        self.chats.wake = None;
+        for chat in self.chats.reads.values_mut() {
+            chat.lost();
+        }
+    }
+
+    pub(crate) fn chat_event(&mut self, event: Event, fx: &mut Effects) {
+        match event {
+            Event::On(on) => self.chats.on = on,
+            Event::Saved(key, saved) => {
+                self.chats.read_last(&key);
+                let chat = self.chats.reads.entry(key).or_default();
+                if !chat.loaded {
+                    chat.conversation = saved.unwrap_or_default();
+                    chat.loaded = true;
+                }
+            }
+            Event::Group(key, id) => {
+                let Some(chat) = self.chats.reads.get_mut(&key) else {
+                    return;
+                };
+                let group = chat.groups.entry(id).or_default();
+                group.open = !group.open;
+                if group.open && (group.gone || group.rows.is_empty()) {
+                    group.gone = false;
+                    group.want = Some(None);
+                }
+            }
+            Event::More(key, id) => {
+                let chat = self.chats.reads.get_mut(&key);
+                if let Some(group) = chat.and_then(|c| c.groups.get_mut(&id)) {
+                    group.resume();
+                }
+            }
+            Event::Full(key, id) => {
+                let Some(chat) = self.chats.reads.get_mut(&key) else {
+                    return;
+                };
+                let whole = chat.wholes.entry(id).or_default();
+                whole.open = !whole.open;
+                whole.gone = false;
+            }
+            Event::Pictures(key, wanted) => {
+                if let Some(chat) = self.chats.reads.get_mut(&key) {
+                    chat.pictures = wanted;
+                }
+            }
+            Event::File(key, id) => self.open_chat_picture(&key, id, fx),
+            Event::Away(key, place) => {
+                self.chats.read_last(&key);
+                self.view.place = Some(place);
+            }
+            Event::Show { terminal, chat } => {
+                let Some(place) = self.world.place_of(&terminal) else {
+                    return;
+                };
+                if chat {
+                    self.view.as_terminal.remove(&place);
+                } else {
+                    self.view.as_terminal.insert(place);
+                }
+            }
+        }
+    }
+
+    fn open_chat_picture(&mut self, key: &Key, id: String, fx: &mut Effects) {
+        let shown = self.chats_on_screen();
+        let found = shown.into_iter().find(|(_, k, _)| k == key);
+        let Some((address, _, feed)) = found.filter(|_| self.connected) else {
+            fx.push(Effect::Toast(Toast::new(
+                Level::Error,
+                "Can't open the picture",
+                "Its machine isn't connected",
+            )));
+            return;
+        };
+        let ask = Ask::File(id.clone());
+        let flying = |chats: &Chats| Some(chats.reads.get(key)?.flying.get(&ask)?.0);
+        if self.chats.reads.contains_key(key) && flying(&self.chats).is_none() {
+            self.ask_chat(key, &address, &feed, ask.clone(), &Call::File(id), fx);
+        }
+        self.chats.picture = flying(&self.chats).map(|token| (key.clone(), token));
+    }
+
+    fn chats_on_screen(&self) -> Vec<(String, Key, Feed)> {
+        let tab = self.shown_tab().map(|tab| self.view.shown_root(tab));
+        let addresses = tab.map(|root| root.addresses()).unwrap_or_default();
+        addresses
+            .into_iter()
+            .filter(|a| self.chat_shown(a).is_some())
+            .filter_map(|a| {
+                let (key, feed) = self.feed_of(&a)?;
+                Some((a, key, feed))
+            })
+            .collect()
+    }
+
+    pub(crate) fn settle_chats(&mut self, fx: &mut Effects) {
+        if !self.chats.on {
+            return;
+        }
+        let machines = self.world.machines();
+        let away: Vec<MachineKey> = machines
+            .filter(|(_, m)| !m.reachable())
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.chats.no_curl.retain(|m| !away.contains(m));
+        let shown = self.chats_on_screen();
+        let left = |(key, _): &mut (Key, Token)| !shown.iter().any(|(_, k, _)| k == key);
+        self.chats.picture.take_if(left);
+        for (_, key, _) in &shown {
+            if self.chats.recent.last() != Some(key) {
+                self.chats.read_last(key);
+            }
+            if !self.chats.reads.contains_key(key) {
+                self.chats.reads.insert(key.clone(), Chat::default());
+                fx.push(Effect::Chat(Told::Open(key.clone())));
+            }
+        }
+        while self.chats.recent.len() > KEPT.max(shown.len()) {
+            let oldest = self.chats.recent.remove(0);
+            self.chats.reads.remove(&oldest);
+        }
+        if !(self.connected && self.listed && self.window_active) {
+            return;
+        }
+        let mut wake: Option<f64> = None;
+        for (address, key, feed) in shown {
+            if away.contains(&machine_of(&address).map(str::to_owned)) {
+                continue;
+            }
+            let now = self.now;
+            let Some(chat) = self.chats.reads.get_mut(&key) else {
+                continue;
+            };
+            chat.follow(&feed);
+            let wants = chat.wants(now);
+            let next = chat.again.next(now);
+            wake = wake.into_iter().chain(next).reduce(f64::min);
+            for (ask, call) in wants {
+                self.ask_chat(&key, &address, &feed, ask, &call, fx);
+            }
+        }
+        if wake.is_some() && wake != self.chats.wake {
+            fx.push(Effect::WakeAt(wake.unwrap_or(self.now)));
+        }
+        self.chats.wake = wake;
+    }
+
+    fn ask_chat(
+        &mut self,
+        key: &Key,
+        address: &str,
+        feed: &Feed,
+        ask: Ask,
+        call: &Call,
+        fx: &mut Effects,
+    ) {
+        let exec = call.exec(feed, machine_of(address));
+        let token = self.token();
+        let from = match call {
+            Call::Open { from, .. } => from.clone(),
+            Call::Old { before, .. } => Some(before.clone()),
+            _ => None,
+        };
+        let after = match call {
+            Call::Old { after, .. } => after.clone(),
+            _ => None,
+        };
+        let pending = Pending::Chat(Box::new(Sent {
+            key: key.clone(),
+            machine: machine_of(address).map(str::to_owned),
+            ask: ask.clone(),
+            from,
+            after,
+        }));
+        self.pending.insert(token, pending);
+        if let Some(chat) = self.chats.reads.get_mut(key) {
+            if let Ask::Open(id) = &ask
+                && let Some(group) = chat.groups.get_mut(id)
+            {
+                group.want = None;
+            }
+            chat.flying.insert(ask, (token, self.now));
+        }
+        fx.push(Effect::Call {
+            token,
+            request: Request::Exec(exec),
+        });
+    }
+
+    pub(crate) fn chat_answered(
+        &mut self,
+        token: Token,
+        sent: Sent,
+        ran: &Result<ExecResult, RpcError>,
+        fx: &mut Effects,
+    ) {
+        let now = self.now;
+        let Sent {
+            key,
+            machine,
+            ask,
+            from,
+            after,
+        } = sent;
+        let Some(chat) = self.chats.reads.get_mut(&key) else {
+            return;
+        };
+        let asked = match chat.flying.get(&ask) {
+            Some((flying, at)) if *flying == token => *at,
+            _ => return,
+        };
+        chat.flying.remove(&ask);
+        let failed = match &ask {
+            Ask::New => feed::answer::<feed::New>(ran).map(|new| {
+                let empty = new == feed::New::default();
+                if new.status.is_some() {
+                    chat.status_ms = wall_ms();
+                }
+                let fresh: Vec<(String, bool)> = new
+                    .items
+                    .iter()
+                    .flatten()
+                    .filter_map(|i| {
+                        let Some(Known::Group(now)) = i.known() else {
+                            return None;
+                        };
+                        let had = chat.conversation.item(&i.id);
+                        let less = had.is_some_and(|had| match had.known() {
+                            Some(Known::Group(had)) => now.lost_some_of(had),
+                            _ => false,
+                        });
+                        Some((i.id.clone(), less))
+                    })
+                    .collect();
+                let started = chat.conversation.started();
+                if chat.conversation.apply(new) == Applied::Saved {
+                    fx.push(Effect::Chat(Told::Save(key.clone())));
+                }
+                for (id, less) in fresh {
+                    match chat.groups.get_mut(&id) {
+                        Some(group) if less => group.want = Some(None),
+                        Some(group) => group.grew(),
+                        None => {}
+                    }
+                }
+                chat.astray = false;
+                !(empty && started && now - asked < SOON)
+            }),
+            Ask::Old => feed::answer::<feed::Old>(ran).map(|old| {
+                let before = from.as_deref().unwrap_or_default();
+                if chat.conversation.fill(before, after.as_deref(), old) {
+                    fx.push(Effect::Chat(Told::Save(key.clone())));
+                }
+                true
+            }),
+            Ask::Open(id) => feed::answer::<feed::Open>(ran).map(|open| {
+                if let Some(group) = chat.groups.get_mut(id) {
+                    let ran = |id: &str| group.rows.iter().any(|r| r.id == id && r.running > 0);
+                    // All of it was all there was while it ran.
+                    for row in open.rows.iter().filter(|r| r.running == 0 && ran(&r.id)) {
+                        if let Some(whole) = chat.wholes.get_mut(&row.id) {
+                            whole.full = None;
+                        }
+                        chat.flying.remove(&Ask::Full(row.id.clone()));
+                    }
+                    group.heard(from.as_deref(), open);
+                }
+                true
+            }),
+            Ask::Full(id) => feed::answer::<Full>(ran).map(|full| {
+                chat.wholes.entry(id.clone()).or_default().full = Some(full);
+                true
+            }),
+            Ask::Picture(copy) => feed::sent(ran).map(|bytes| {
+                chat.pictures.retain(|c| c != copy);
+                let told = Told::Picture(key.clone(), copy.clone(), bytes.into());
+                fx.push(Effect::Chat(told));
+                true
+            }),
+            Ask::File(_) => match feed::answer::<feed::File>(ran) {
+                _ if self.chats.picture.take_if(|(_, t)| *t == token).is_none() => return,
+                Ok(file) => {
+                    self.open_pictures(machine, &file.list, fx);
+                    return;
+                }
+                Err(failure) => {
+                    let why = match &failure {
+                        Failure::Refused(r) if r.name == "gone" => "It can't be opened any more",
+                        Failure::NoFeed => "Pi isn't running",
+                        _ => "No answer from its machine",
+                    };
+                    fx.push(Effect::Toast(Toast::new(
+                        Level::Error,
+                        "Can't open the picture",
+                        why,
+                    )));
+                    return;
+                }
+            },
+        };
+        let failure = match failed {
+            Ok(true) => {
+                chat.again.answered(&ask);
+                return;
+            }
+            Ok(false) => {
+                chat.again.failed(ask, now);
+                return;
+            }
+            Err(failure) => failure,
+        };
+        match failure {
+            Failure::NoChat => {
+                self.chats.no_curl.insert(machine);
+                return;
+            }
+            Failure::NoFeed => {
+                chat.conversation.no_feed();
+            }
+            Failure::Lost => {}
+            Failure::Refused(refusal) => {
+                let log = format!("the chat's {ask:?}: {}: {}", refusal.name, refusal.why);
+                fx.push(Effect::Chat(Told::Log(log)));
+                match (refusal.name.as_str(), &ask) {
+                    ("bad" | "call", _) => {
+                        chat.stopped.insert(ask);
+                        return;
+                    }
+                    ("nopic", Ask::Picture(copy)) => {
+                        chat.missing.insert(copy.id.clone());
+                        return;
+                    }
+                    ("gone", Ask::Old) => {
+                        chat.astray = true;
+                        return;
+                    }
+                    ("gone", Ask::Open(id)) => {
+                        let group = chat.groups.entry(id.clone()).or_default();
+                        // The row it asked from may have left the group, and the group not.
+                        group.gone = from.is_none();
+                        group.want = from.map(|_| None);
+                        return;
+                    }
+                    ("gone", Ask::Full(id)) => {
+                        chat.wholes.entry(id.clone()).or_default().gone = true;
+                        return;
+                    }
+                    ("gone", Ask::Picture(copy)) => {
+                        chat.missing.insert(copy.id.clone());
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Ask::Open(id) = &ask
+            && let Some(group) = chat.groups.get_mut(id)
+        {
+            group.want.get_or_insert(from);
+        }
+        chat.again.failed(ask, now);
+    }
+}
+
+/// What an answer is for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Sent {
+    key: Key,
+    machine: MachineKey,
+    ask: Ask,
+    from: Option<String>,
+    after: Option<String>,
+}
+
+impl Model {
+    /// Forgets how closed terminals showed.
+    pub(crate) fn prune_chats(&mut self) {
+        let world = &self.world;
+        let closed = |place: &Place| {
+            let address = world.address_at(place)?;
+            let machine = world.machine(machine_of(&address))?;
+            Some(machine.reachable() && world.terminal(&address).is_none())
+        };
+        self.view
+            .as_terminal
+            .retain(|place| closed(place) != Some(true));
+    }
+}

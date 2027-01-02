@@ -121,7 +121,8 @@ const MAIN: &str = "main";
 
 fn main(s: &State, cx: &mut Cx<State>) -> El {
     let c = &s.chrome;
-    let area = el().key(MAIN).grow(1.0).min_h(0.0).w_full().clip_soft(0.0);
+    let area = el().key(MAIN).grow(1.0).min_h(0.0).w_full();
+    let under = super::chat::reach(s, cx);
     let laid = laid(s, cx);
     let world = s.model.world();
     let shown: Vec<_> = laid
@@ -135,6 +136,24 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
             )
         })
         .collect();
+    if let Some(known) = s.chat_away().filter(|_| shown.is_empty()) {
+        let rect = match cx.layout_size(WORK) {
+            Some(column) => s.tab_area(column, cx.env().scale),
+            None => s.model.geometry().area,
+        };
+        let size = (rect.w, rect.h + under);
+        let chat = super::chat::view(s, None, None, &known.key, size, cx);
+        let slot = el().key("slot-away").absolute(rect.x, rect.y);
+        return area
+            .fill(c.canvas)
+            .child(slot.size(size.0, size.1).child(chat));
+    }
+    let low = |rect: &model::Rect| rect.y + rect.h;
+    let lowest = shown.iter().map(|(_, r, _)| low(r)).fold(0.0, f32::max);
+    let area = match under > 0.0 {
+        true => area,
+        false => area.clip_soft(0.0),
+    };
     if shown.is_empty() {
         let message = match &s.status {
             Status::Offline => "Not connected".to_owned(),
@@ -150,6 +169,26 @@ fn main(s: &State, cx: &mut Cx<State>) -> El {
     let face = s.face(cx.env().scale);
     let background = s.theme.background.map_or(c.canvas, color);
     let panes = shown.into_iter().map(|(pane, rect, address)| {
+        if let Some(key) = s.chat_in(&pane) {
+            let more = if low(&rect) + 1.0 > lowest {
+                under
+            } else {
+                0.0
+            };
+            let size = (rect.w, rect.h + more);
+            return el()
+                .key(format!("slot-{}", pane.replace('/', ":")))
+                .absolute(rect.x, rect.y)
+                .size(size.0, size.1)
+                .child(super::chat::view(
+                    s,
+                    Some(&pane),
+                    address.as_deref(),
+                    &key,
+                    size,
+                    cx,
+                ));
+        }
         let viewer = address.as_deref().and_then(|a| s.viewers.get(a));
         let body = match viewer.and_then(|v| v.pane.as_ref()) {
             Some(terminal) => terminal.view_in(rect.h, s.composes(), &face, &s.look, background),

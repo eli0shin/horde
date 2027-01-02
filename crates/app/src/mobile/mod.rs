@@ -187,6 +187,7 @@ pub struct Settings {
     pub size: f32,
     pub fonts: Vec<String>,
     pub finished_notifications: bool,
+    pub chat_view: bool,
     pub machines: Vec<MachineRow>,
     pub connected: Option<String>,
     pub relayed: Vec<(String, bool)>,

@@ -158,6 +158,7 @@ pub enum Event {
     PopupRows(usize),
     PopupCursor(usize),
     Questions(Vec<questions::Asking>),
+    Chat(crate::chat::Event),
     Carried(Box<Carried>),
 }
 
@@ -242,6 +243,7 @@ pub(crate) enum Pending {
     },
     Questions(questions::Lookup),
     Picture(u64),
+    Chat(Box<crate::chat::Sent>),
 }
 
 #[derive(Clone, Debug)]
@@ -293,6 +295,7 @@ pub struct Model {
     pub(crate) questions: Questions,
     pub(crate) pictures: Option<Pictures>,
     pub(crate) openings: u64,
+    pub(crate) chats: crate::chat::Chats,
     pub(crate) checks: BTreeMap<String, Check>,
     pub(crate) front: Front,
     checks_due: Option<f64>,
@@ -378,6 +381,7 @@ impl Model {
             questions: Questions::default(),
             pictures: None,
             openings: 0,
+            chats: crate::chat::Chats::default(),
             checks: BTreeMap::new(),
             front: Front::default(),
             checks_due: None,
@@ -654,7 +658,14 @@ impl Model {
         }
     }
 
+    /// The terminal that gets what's typed. One shown as its chat doesn't.
     pub fn keyboard_terminal(&self) -> Option<&str> {
+        let chat = |address: &&str| self.chat_shown(address).is_some();
+        let focused = || self.focused_terminal().filter(|a| !chat(a));
+        self.peek.as_deref().or_else(focused)
+    }
+
+    pub(crate) fn front_terminal(&self) -> Option<&str> {
         self.peek.as_deref().or_else(|| self.focused_terminal())
     }
 
@@ -1007,12 +1018,14 @@ impl Model {
                     m.refresh();
                 }
                 self.pictures_reconnected(fx);
+                self.chats_connected();
             }
             Event::Lost => {
                 self.connected = false;
                 self.listed = false;
                 self.owners_lost();
                 self.drop_answers(fx);
+                self.chats_lost();
             }
             Event::Terminals(update) => self.terminals(update, fx),
             Event::Machines(mut list) => {
@@ -1100,6 +1113,7 @@ impl Model {
                 _ => {}
             },
             Event::Carried(carried) => self.go_on(*carried, fx),
+            Event::Chat(event) => self.chat_event(event, fx),
             Event::Questions(open) => {
                 let showing = self.questions_showing();
                 let had = !self.questions.is_empty();
@@ -1162,6 +1176,9 @@ impl Model {
             self.share_since(fx);
         }
         self.scan = true;
+        if update.resynced {
+            self.prune_chats();
+        }
         self.navigator_requests(update.resynced);
         self.open_requests(update.resynced, fx);
 
@@ -1391,7 +1408,8 @@ impl Model {
             | Pending::Checkout { .. }
             | Pending::DeadSpaces { .. }
             | Pending::Questions(_)
-            | Pending::Picture(_) => {}
+            | Pending::Picture(_)
+            | Pending::Chat(_) => {}
         }
     }
 
@@ -1423,6 +1441,7 @@ impl Model {
             Pending::DeadSpaces { before, paths } => self.swept(before, &paths, &result, fx),
             Pending::Questions(lookup) => self.questions_answered(lookup, &result, fx),
             Pending::Picture(opening) => self.picture_read(opening, &result, fx),
+            Pending::Chat(sent) => self.chat_answered(token, *sent, &result, fx),
             Pending::Launch { .. }
             | Pending::Adopt(_)
             | Pending::Kill(_)
@@ -2082,6 +2101,7 @@ impl Model {
                 self.sweep_dead_spaces(fx);
             }
         }
+        self.settle_chats(fx);
         let saved = self.saved_view();
         if saved != self.last_saved {
             self.last_saved = saved;
