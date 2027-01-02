@@ -1,5 +1,11 @@
 # herdr-frontend
 
+## 0.40.0
+
+### Minor Changes
+
+- [#381](https://github.com/eli0shin/horde/pull/381) [`b4346ca`](https://github.com/eli0shin/horde/commit/b4346ca2661ac9a220466e23a9d640152de84efb) Thanks [@eli0shin](https://github.com/eli0shin)! - The two-part switch beside the machine's name is now the only way to a Pi session's chat and back. It's there on every device, for every Pi with the chat extension, and the Chat View setting is gone. A session stays its terminal until you switch it, and each device remembers which one you left it on. On iPhone and iPad, the switches in Settings do what their own row says: turning on Chat View used to change Agent Finished instead.
+
 ## 0.39.0
 
 ### Minor Changes
