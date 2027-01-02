@@ -1707,3 +1707,32 @@ fn beside_the_focused_chat_another_is_read_without_a_request_that_waits() {
     rig.says("new?h=1", json!({}));
     assert_eq!(rig.asked(), ["new?h=5&wait=25"], "one waits");
 }
+
+#[test]
+fn a_session_open_in_two_panes_is_asked_about_once() {
+    let mut rig = Rig::opened();
+    rig.says("new", json!({"a": null, "h": "1", "i": []}));
+    let both = tab("tb1", vec![pane("p1", "t1"), pane("p2", "t2")]);
+    let both = doc(vec![space("sp1", vec![both])]);
+    let event = rig.core.write_elsewhere(None, both);
+    rig.step(event);
+    let again = format!("1 {SESSION} /tmp/again.sock");
+    let event = rig.core.label_elsewhere("t2", chat::LABEL, &again);
+    rig.step(event);
+    for now in [1.0, 2.0, 3.0] {
+        rig.at(now);
+        assert_eq!(rig.asked(), [WAITING]);
+    }
+    rig.at(30.0);
+    rig.says("new", json!({}));
+    assert_eq!(rig.asked(), [WAITING]);
+
+    rig.step(model::Action::FocusPane("p2".into()));
+    rig.at(31.0);
+    assert_eq!(rig.asked(), [WAITING, WAITING], "the other pane's Pi");
+    rig.says("new", json!({}));
+    rig.at(32.0);
+    assert_eq!(rig.asked(), [WAITING]);
+    let (_, exec) = &rig.core.held[0];
+    assert!(exec.argv.contains(&"/tmp/again.sock".to_owned()));
+}

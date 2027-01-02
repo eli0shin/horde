@@ -606,9 +606,12 @@ impl Model {
         self.chats.picture = flying(&self.chats).map(|token| (key.clone(), token));
     }
 
+    /// The focused one comes first.
     fn chats_on_screen(&self) -> Vec<(String, Key, Feed)> {
         let tab = self.shown_tab().map(|tab| self.view.shown_root(tab));
-        let addresses = tab.map(|root| root.addresses()).unwrap_or_default();
+        let mut addresses = tab.map(|root| root.addresses()).unwrap_or_default();
+        let focused = self.focused_terminal();
+        addresses.sort_by_key(|a| Some(a.as_str()) != focused);
         addresses
             .into_iter()
             .filter(|a| self.chat_shown(a).is_some())
@@ -652,9 +655,10 @@ impl Model {
             self.wake_chats(wake, fx);
             return;
         }
-        let waiting = self.waiting_chat(&shown, &away);
+        // A session open in two panes is asked about in one.
+        let mut asked = BTreeSet::new();
         for (address, key, feed) in &shown {
-            if away.contains(&machine_of(address).map(str::to_owned)) {
+            if away.contains(&machine_of(address).map(str::to_owned)) || !asked.insert(key) {
                 continue;
             }
             let now = self.now;
@@ -663,7 +667,8 @@ impl Model {
                 continue;
             };
             chat.follow(feed);
-            let waits = waiting.as_ref() == Some(key);
+            // Only one waits, as herdr-core runs few commands at once for everyone.
+            let waits = asked.len() == 1;
             let wants = chat.wants(now, waits, &stood);
             if wants.iter().any(|(ask, _)| *ask == Ask::New) {
                 chat.looked = Some((stood.clone(), now));
@@ -678,18 +683,6 @@ impl Model {
         let quiet = self.settle_quiet(&shown, fx);
         wake = wake.into_iter().chain(quiet).reduce(f64::min);
         self.wake_chats(wake, fx);
-    }
-
-    /// The one chat whose request may wait, as herdr-core runs few commands at once for everyone.
-    fn waiting_chat(&self, shown: &[(String, Key, Feed)], away: &[MachineKey]) -> Option<Key> {
-        let focused = self.focused_terminal();
-        let near = |a: &str| !away.contains(&machine_of(a).map(str::to_owned));
-        let mut chats = shown.iter().filter(|(a, ..)| near(a));
-        let chat = chats
-            .clone()
-            .find(|(a, ..)| Some(a.as_str()) == focused)
-            .or_else(|| chats.next());
-        chat.map(|(_, key, _)| key.clone())
     }
 
     fn wake_chats(&mut self, wake: Option<f64>, fx: &mut Effects) {
